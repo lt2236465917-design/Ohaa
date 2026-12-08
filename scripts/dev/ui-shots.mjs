@@ -498,7 +498,17 @@ async function shotsPages() {
         await page.waitForSelector("text=Gemini 3.6 Flash");
       },
     },
-    { name: "history", ready: (page) => page.waitForSelector("article.card") },
+    {
+      name: "history",
+      ready: (page) => page.waitForSelector("article"),
+      // 展开第一行的"详情"和"型号"：Collapsible 的 trigger 自带 aria-expanded，不看文案
+      extra: async (page) => {
+        for (const trigger of await page.locator("article").first().locator("button[aria-expanded]").all())
+          await trigger.click();
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "history-expanded");
+      },
+    },
     { name: "vocabulary", ready: (page) => page.waitForSelector(".card ul li") },
   ];
 
@@ -511,6 +521,7 @@ async function shotsPages() {
       await spec.ready(page);
       await page.waitForTimeout(SETTLE_MS);
       await shot(page, spec.name);
+      if (spec.extra) await spec.extra(page);
       if (spec.name === "models") {
         // "划词"那一段：切过去，等划词的模型选择器出来（语音那段没有这几个字）再拍
         await page.locator("button.segment").nth(1).click();
