@@ -1,3 +1,4 @@
+import { Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { PromptInput, PromptInputActions, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { Button } from "@/components/ui/button";
@@ -14,6 +15,7 @@ import {
 } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
+import { cn } from "@/lib/utils";
 import { PageHeader } from "@/shell";
 import { limitDetail, limitText, matchTerms } from "../../../hub/vocabulary.mjs";
 import { platformName } from "../../../shared/dom.mjs";
@@ -195,7 +197,25 @@ export function Vocabulary({ active, tick, say }) {
       <PageHeader
         id="vocabulary-title"
         title={t("vocabulary.title")}
-        lede={<span title={data ? t("vocabulary.localTip", { file: data.file }) : undefined}>{localText}</span>}
+        lede={
+          <span className="inline-flex items-baseline gap-1.5">
+            <span title={data ? t("vocabulary.localTip", { file: data.file }) : undefined}>{localText}</span>
+            {data?.terms.length ? (
+              <>
+                <span aria-hidden="true">·</span>
+                <span>{t("vocabulary.count", { count: data.terms.length })}</span>
+              </>
+            ) : null}
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="rounded-sm underline-offset-2 outline-none hover:text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() => setSupportOpen(true)}
+            >
+              {t("vocabulary.supportTrigger")}
+            </button>
+          </span>
+        }
         tools={
           <>
             <Button variant="secondary" disabled={Boolean(blocked)} title={blocked ?? ""} onClick={startImport}>
@@ -247,7 +267,7 @@ export function Vocabulary({ active, tick, say }) {
         </Empty>
       ) : !first ? (
         <>
-          <div className="mb-4 flex items-center gap-3">
+          <div className="mb-3.5 flex">
             <Input
               type="search"
               value={query}
@@ -255,15 +275,9 @@ export function Vocabulary({ active, tick, say }) {
               aria-label={t("vocabulary.search")}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <p className="shrink-0 text-sm text-muted-foreground">
-              {data?.terms.length ? t("vocabulary.count", { count: data.terms.length }) : ""}
-            </p>
-            <Button variant="secondary" onClick={() => setSupportOpen(true)}>
-              {t("vocabulary.supportTrigger")}
-            </Button>
           </div>
           {selected.size > 0 ? (
-            <div className="mb-3 flex items-center gap-3 text-sm">
+            <div className="mb-3.5 flex items-center gap-3 text-sm">
               <span>{t("vocabulary.selection.count", { count: selected.size })}</span>
               <Button size="sm" variant="ghost" onClick={() => setSelected(new Set(shown))}>
                 {t("vocabulary.selection.all")}
@@ -285,15 +299,21 @@ export function Vocabulary({ active, tick, say }) {
               <EmptyTitle>{t("vocabulary.noResults")}</EmptyTitle>
             </Empty>
           ) : (
-            <div className="card overflow-hidden p-0">
-              <ul aria-label={t("vocabulary.title")}>
+            <div className="card">
+              <ul className="-mx-2" aria-label={t("vocabulary.title")}>
                 {shown.map((term) => (
                   <li
                     key={term}
-                    className="group flex items-center gap-3 border-t border-border/70 px-4 py-3 first:border-t-0"
+                    className="group flex items-center gap-3 rounded-[var(--radius-control)] px-2 py-2 transition-colors hover:bg-[var(--fill-hover)]"
                   >
                     <input
                       type="checkbox"
+                      className={cn(
+                        "transition-opacity",
+                        selected.size > 0
+                          ? "opacity-100"
+                          : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+                      )}
                       aria-label={`${t("vocabulary.select")} ${term}`}
                       checked={selected.has(term)}
                       onChange={() => toggle(term)}
@@ -320,22 +340,33 @@ export function Vocabulary({ active, tick, say }) {
                     ) : (
                       <span className="min-w-0 flex-1 truncate text-sm">{term}</span>
                     )}
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`${t("vocabulary.edit")} ${term}`}
-                      onClick={() => setEditing(term)}
+                    <span
+                      className={cn(
+                        "flex items-center gap-1 transition-opacity",
+                        editing === term
+                          ? "opacity-100"
+                          : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+                      )}
                     >
-                      {t("vocabulary.edit")}
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      aria-label={`${t("vocabulary.delete")} ${term}`}
-                      onClick={() => setDialog({ kind: "remove", terms: [term] })}
-                    >
-                      {t("vocabulary.delete")}
-                    </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`${t("vocabulary.edit")} ${term}`}
+                        title={`${t("vocabulary.edit")} ${term}`}
+                        onClick={() => setEditing(term)}
+                      >
+                        <Pencil className="size-3.5" aria-hidden="true" />
+                      </Button>
+                      <Button
+                        size="icon-sm"
+                        variant="ghost"
+                        aria-label={`${t("vocabulary.delete")} ${term}`}
+                        title={`${t("vocabulary.delete")} ${term}`}
+                        onClick={() => setDialog({ kind: "remove", terms: [term] })}
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </span>
                   </li>
                 ))}
               </ul>

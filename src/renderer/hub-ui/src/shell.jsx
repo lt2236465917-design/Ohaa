@@ -73,7 +73,7 @@ export function Shell({ route, onNavigate, onSettings, flagged, children }) {
 
 export function PageHeader({ title, id, lede, tools }) {
   return (
-    <header className="mb-8 flex items-end justify-between gap-6">
+    <header className="mb-8 flex items-center justify-between gap-6">
       <div className="min-w-0">
         <h1 id={id} className="text-[1.75rem] font-semibold tracking-tight">
           {title}
