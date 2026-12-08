@@ -15,21 +15,17 @@ npm run check                 # 代码检查 + 全部测试（不联网、不开
 npm run test:electron         # 单测在 Electron 自带的 Node 上再跑一遍（只在 Mac 上用）：装到使用者手里的程序都跑在它上面
 node scripts/dev/mac-hotkeys.mjs   # Mac 小帮手的回归：真的 tap 和 Carbon，合成按键全在末尾接住、不到任何应用；改了 native/mac/ 跑一遍（锁屏、别的应用开着安全输入时不发键）
 node scripts/build/hotkey-fixtures.mjs   # 改了按键轨迹样例或键表后重新生成两个系统各一份（npm test 会查生成的和提交的一样）
-npm run release               # 打发布：dist/release/ 下是更新用的块和清单、首次安装用的包和两个安装脚本，摆成下载地址上的样子
+npm run release               # 打发布：dist/release/ 下是整包、校验值、channel.json 和两个安装脚本
 ```
 
-GitHub Releases 的下载布局尚未适配；下述 COS 发布流程仅供参考，适配完成前不要用于发布。
-
-**发布新版本**：改 `package.json` 里的版本号和两份 README（中文 README.md、英文 README.en.md）里安装包的下载链接（测试会核对它们对得上）并提交，打一个同名的带说明的标签，只推标签（比如 `git tag -a v0.4.1 -m "…" && git push origin v0.4.1`；main 等包传完再推，不然 README 的下载链接会先 404），然后在本机运行 `npm run ship`。它先核对工作区干净、当前提交就是那个标签、标签已经推上去，再跑全部检查、打包（安装包要签名、公证，本机没配就不往下走，每个包等苹果公证几分钟），先和下载地址上现在的版本比一遍每种装法要下多少（`scripts/release/delta-report.mjs`：Electron 没换、却有哪种装法要下 20 MB 以上，多半是打包出了问题，拦下来），再传到下载地址 `github.com/lt2236465917-design/Ohaa/releases/`（腾讯云 COS + CDN），然后从下载地址核对 channel.json、各个包的校验值、两个安装脚本和五份更新清单，最后公开 GitHub 上这一版的 Release（`scripts/release/github-release.sh publish`）。GitHub 上的 Release 是代码层面的发版，只有源码和说明，不放安装包：推标签时 CI（`.github/workflows/release.yml`）在干净的 Mac 上跑一遍检查（和 PR、推 main 时跑的 `ci.yml` 是同一套，也和 ship 跑的一样），过了建成草稿，说明由 `scripts/release/release-notes.mjs` 从标签说明和上一个版本以来合进主干的分支、PR 生成（本机预览：`node scripts/release/release-notes.mjs v0.4.1`）。包齐了没有只在 ship 那头判断：公开前核对下载地址上有这一版最后传的那个文件，CI 还没跑完就等它；只有下载地址上的最新版标成 Latest。这一步没成不影响已经发好的包，ship 会说清楚，处理好后单独跑 `scripts/release/github-release.sh publish v0.4.1`；补发某个以前发过的版本也是这一行（CI 没给它跑过就在本机建草稿再公开）。桶和密钥从哪来写在 `.machine.env` 里。发布包只放在 COS 这一处；发布过的版本号不会被覆盖，要改就升版本号。传到一半断了，不要重新打包，再运行一次 `scripts/release/with-cos-key.sh npm run publish-release`，传好的会跳过。安装包交给苹果公证时连不上、超时（没拿到苹果的结论），隔 30 秒重交，最多三次；苹果判了不通过的不重交。应用本身那次公证由 @electron/packager 做，不重试。打包要用的 Electron 从国内镜像 npmmirror 下（`scripts/build/electron-mirror.mjs`，本机连 GitHub 太慢），按 electron 包自带的校验值核对；镜像出问题时设环境变量 `ELECTRON_MIRROR=https://github.com/electron/electron/releases/download/` 换回 GitHub。签名时每个文件都要向苹果要时间戳，偶尔一次没连上，签名库也不重试；打包时 PATH 最前面换成了 `scripts/build/codesign-retry/codesign`，碰到时间戳服务没连上就隔 5 秒重签，最多 5 次。发完再部署一次官网（`cd website && npm run deploy`，见[官网说明](../website/README.md#上线)），官网上的下载链接才指向新版本。最后验收线上的包，两份都不碰真在用的那一份：`scripts/release/accept-mac.sh` 下载 Apple 芯片的 dmg、核对校验值和公证，挂载后用隔离的家目录真启动一次，再照终端安装那一行装进临时目录、`update` 应说已是最新；`scripts/release/accept-win.sh` 在 Windows 开发机的隔离用户目录里先装上一个版本并开着，再照 `irm` 那一行升上来，看旧版本停掉、删掉，`update` 应说已是最新，起来看日志（经 ssh 跑，不碰桌面会话）。
+**发布新版本**：修改 `package.json` 和锁文件中的版本号并提交，打同名的带说明标签并推送到 origin；推标签后 CI 检查并创建 GitHub Release 草稿。在本机配置 Developer ID 签名和公证档案后运行 `npm run ship`。它核对干净工作区、HEAD 标签、远端标签和账号，跑全部检查及 Electron 测试，然后打包、等待草稿、上传资产，逐项核对远端大小后公开，再确认 latest 的 `channel.json` 和本机一致。已公开版本不能重发；上传中断后保留 `dist/release/` 并重跑 `npm run ship`，只有本地 `build.json` 的版本、提交、签名身份和公证状态一致且资产完整时才复用。签名并公证的打包要求开始和结束时工作区干净，未签名的本地测试包不受此限制。`build.json` 只留在本机，不上传。公证和签名重试仍由 `scripts/build/` 管理。发布后用 `scripts/release/accept-mac.sh`、`scripts/release/accept-win.sh` 在隔离目录验收。
 
 **下载地址上的摆法**（`src/update/layout.mjs`，打包、上传、更新、安装脚本共用）：
 
-- `channel.json`：最新的版本号、用哪个 Electron，每种装法用哪份更新清单。装法有五种：两种芯片的 Mac 终端安装、两种芯片的 Ohaa.app、Windows。只缓存一分钟，传的时候最后传。
-- `store/<sha256>`：块和清单，名字是原始内容的 sha256，存的是 zstd 压过的，传上去就不再变。打包时每棵目录树按内容切成平均 128 KiB 的块（FastCDC，`src/update/chunker.mjs`），同一块只存一份。
-- `v<版本>/`：首次安装用的包和同名的 `.sha256`：Mac 终端安装的 `ohaa-darwin-<芯片>.tar.xz`、Mac 的 `Ohaa-<芯片>.dmg`（ULMO）、Windows 一行命令装的 `ohaa-win32-x64.zip`、Windows 的安装程序 `Ohaa-Setup-x64.exe`（身上带着 zstd 压的同一棵树）。
-- `install.sh`、`install.ps1`：安装脚本。
+- `latest/download/channel.json`：最新版本、Electron 版本和五种装法的包名、SHA-256、大小；同目录还有 `install.sh`、`install.ps1`。
+- `download/v<版本>/`：Mac 家目录整包 `ohaa-darwin-<芯片>.tar.xz`、App 更新包 `Ohaa-darwin-<芯片>-app.tar.xz`、安装镜像 `Ohaa-<芯片>.dmg`、Windows 的 `ohaa-win32-x64.zip` 和 `Ohaa-Setup-x64.exe`，每个包有同名 `.sha256`。
 
-**更新**只下本机缺的块：照新版本的清单拼出整棵树，本机装着的几份里有的块直接拷，每块写进去前核对 sha256，拼出来的和发布的逐字节相同，所以拼完照旧核对 App 的签名和开发者、照旧让安装脚本试跑。0.10.0 → 0.10.1 实测要下的：Mac App 1.31 MB、Windows 0.25 MB、Mac 终端 0.13 MB（整包是一两百兆）。换 Electron 的那一版要多下 Electron 里变了的部分。0.10.1 及以前的版本读的是已经不再更新的 `latest`，看不到之后的版本，要用一行命令或安装包重新装一次。
+**更新**下载对应的整包，断线可续传；核对大小和 SHA-256 后解包。App 仍要核对标识、版本、签名及开发者；家目录版本仍由新包自带的安装脚本试跑并替换。
 
 从源码跑的和装好的用的是同一个家目录（定位文件说的那个，没有定位文件就是 `~/.ohaa`），想分开就设 `OHAA_HOME`：它只管这一次，从不改定位文件。
 
@@ -93,11 +89,11 @@ node scripts/dev/replay.mjs 块1.ogg 块2.ogg                         # 把现�
 | `src/storage/` | 家目录里的东西：放在哪（`paths.mjs`、定位文件 `location.mjs`）、设置、历史库、词典、旧数据的迁移。命令和后台应用共用 |
 | `src/move/` | 搬家：检查新位置（`target.mjs`）、试盘（`probe.mjs`）、只拷我们的（`copy.mjs`）、交给安装脚本换家（`installer.mjs`）、整个流程和断在半路的收拾（`index.mjs`）。命令行 `ohaa move` 和 App 的"存储位置"只调这里 |
 | `src/vocabulary/` | 词典：词怎么规整、导入怎么解析，各模型收词的三种做法和挑词（`fitTerms`） |
-| `src/update/` | 版本检查和更新，命令行（`ohaa status`、`update`）和 App（设置 › 通用 › 软件更新）只调这里，壳里不写更新的逻辑。查新版本一天最多问一次下载地址，记在 `run/update-check.json`，两边共用；更新进行到哪、失败原因记在 `run/update.json`，`run/update.lock` 不让两边同时换。更新把本机装着的每一份都换成最新：家目录里的那一份（`home.mjs`，拼好后交给新版本自带的安装脚本装），Mac 上还有 Ohaa.app（`bundle.mjs`，拼在旁边，核对签名和开发者后对调）。拼（`assemble.mjs`）只下本机缺的块，下到的块放在 `run/update-cache`，换成了才删。下载和核对都在停掉正在运行的那个之前做完，停着的只有换程序那几秒；换完只重新打开原来在运行的那个。App 点了更新另起一个进程（`background.mjs`，借 App 自己的 Electron 当 Node 跑）：它要让 App 退出、换掉、再打开。下载地址上的摆法在 `layout.mjs`，打包和更新共用 |
+| `src/update/` | 版本检查和更新：下载、续传并核对整包，家目录版交给新包的安装脚本，Mac App 在旁边解包并核对签名后对调。锁和进度分别记在 `run/update.lock`、`run/update.json`，下载缓存放在 `run/update-cache`。下载地址摆法由 `layout.mjs` 共用 |
 | `src/control.mjs`、`src/instance.mjs`、`src/log.mjs` | 命令和后台应用之间的控制通道；问正在运行的那个的状态、请它退出（命令行和更新共用）；日志 |
 | `test/` | 自动测试，目录和 `src/` 对应 |
 | `.github/workflows/` | CI：`ci.yml` 在 PR、推 main 时跑检查（Mac 上，和 `npm run ship` 发版前跑的同一套）；`release.yml` 推版本标签时检查过了建 GitHub 上的 Release |
-| `scripts/` | 开发用的脚本，按用途分五组：`build/` 编译小程序、打 .app；`release/` 发新版本（`ship.sh`：把关、打包、上传、核对、公开 GitHub 上的 Release）、把本地模型传到国内源（`sync-models.mjs`）；`dev/` 端到端、回放录音、按本机配置加载 key、在 Windows 开发机上跑（`win-*.sh`，见上面的 Windows 一节）；`checks/` 核对 GitHub 账号、检查本机信息有没有漏进仓库（配置样板是 `.machine.env.example`）；`ops/` 看下载量和余额（`stats.mjs`）、下载地址按小时封顶（`cdn-cap.mjs`） |
+| `scripts/` | 开发用的脚本：`build/` 编译小程序、打 .app；`release/` 发布到 GitHub 和同步模型；`dev/` 端到端及开发机工具；`checks/` 核对 GitHub 账号和本机信息 |
 | `docs/` | [实现笔记](implementation-notes.md)、这份开发说明、README 的图在图片桶上的清单（`media.json`，见下面的"README 的图"） |
 | `website/` | 官网（[说明](../website/README.md)）：React + Tailwind CSS v4 的单页静态站，中英双语，Docker 部署；截图从 App 的真页面离屏截、放在单独的 COS 桶 |
 
@@ -152,39 +148,16 @@ node scripts/release/release.mjs windows      # 只打 Windows 的（更新清�
 
 ## README 的图
 
-README 里的图不进仓库，和官网的截图放在同一个 COS 图片桶里（官网、宣传片也用），在 `readme/` 下；传上去的记在 `docs/media.json`，测试会查 README 引用的都在这份清单里、中文版只用中文的图。
+README 和官网的截图目前暂停显示；准备好新的图片桶后可重新上传，清单分别记在 `docs/media.json` 和 `website/src/media.json`。
 
 1. 截图：在 `website/` 下 `../scripts/dev/with-key.sh gemini ../scripts/dev/with-key.sh deepseek ../scripts/dev/with-key.sh bailian node scripts/readme-shots.mjs <截图目录>`。它用 `/tmp` 下的临时家目录（靛青主题、默认热键、造好的历史和词典）中英文各起两次 App：一次不带 key，从首次引导一步步点下去；一次带 key（引擎页才显示成配好、检查过的样子），截主窗口各页和设置。存成两倍图的 PNG，文件名 `<en|zh>-<序号>-<名字>.png`（01–09 是首次引导，`settings-` 开头的是设置对话框）；同时记下官网要的局部怎么裁（`photos.json`，边上会露半截东西的先藏起来另拍到 `crops/` 下）。App 的日志也写在这个目录里，截不对时看它。
 2. 加窗口外框、画下载速度对比和厂商标志墙：`../node_modules/.bin/electron scripts/readme-media.mjs -- <截图目录> <输出目录>`。
 3. 功能配图和官网的局部：`../node_modules/.bin/electron scripts/readme-scenes.mjs -- <photos.json> <输出目录>`。语音输入、语音翻译两张是代码画的场景；局部按 `photos.json` 裁、加圆角和阴影（引导各步 `setup-*`、引擎页 `polish-crop`/`polish-card`，窄屏用的带 `-sm` 或 `-card`）。划词那几张是在 Mac 上截的全屏实拍，不在仓库里：要重做就重截，把它们的裁法写进另一份 `photos.json`、合在一起跑。官网除了整张，每张还要一块窄屏用的 `<名字>-card`（选区加卡片），下面两张小图另要 `<名字>-crop`（同一种语言的两张裁成一样的宽高比，并排才一样高；比裁切还长的行加 `"fade": 48` 在右边渐隐）；2026-11 卡片改版时没重截，是把新版卡片页离屏画出来、贴回原来的实拍上的。
-4. 上传（第 2、3 步的输出目录各传一次）：`../scripts/release/with-cos-key.sh node scripts/upload-media.mjs <输出目录> --prefix readme --manifest ../docs/media.json`。对象名带内容指纹，图变了地址就变，README 里的地址照新的清单换。推上 GitHub 后把页面上每张图（经 camo 代理）取一遍，字节数和桶上的那张比：代理第一次从桶上取图偶尔拿到空的或者只拿到一半（0.17.0 时词典页那张只缓存了 66 KB 里的 24 KB），还会缓存一年，光看"不是空的"查不出来。对不上的就在那张图的地址后面加 `?v=2` 之类的查询串让它重取。
+4. 图片目前暂停显示；准备好新的图片桶后，从凭据管理器设置图片桶、地域和密钥环境变量，再运行 `node scripts/upload-media.mjs <输出目录> --prefix readme --manifest ../docs/media.json`。
 
 ## 下载量与流量
 
-`scripts/release/with-cos-key.sh npm run stats` 一次出齐（只读，不改云上任何配置）：
-
-- **下载量**：从下载地址的 CDN 访问日志算，按"传出去的字节 ÷ 包的大小"折算成完整下载次数，分段下载、下到一半断掉、安全软件预扫都不会把数撑大。同一个 IP 同一种包一天最多算一次（不分版本）：多线程下载器会分段重复拉同一个包，不封顶会被算成十几次；代价是公司、学校这类多人共用出口的，同一天同一种包只算一次。自测的下载会被扣掉，单独列出来；另外报按天、按包的数字，真实来源 IP 有多少，有多少次是在手机上点的，以及真用户拿到的 404。更新按块下（`store/`），只按字节加起来、报来自几个 IP，不折算次数。0.10.1 及以前更新也是整包下 `tar.gz` 和 `zip`，那时的"终端安装"里含着更新。
-- **流量**：两个 CDN 域名（发布包、图片）最近 14 天每天的境内和境外流量、请求数、4xx、5xx、回源流量、回源失败，以及用量封顶的配置。还会报两个 COS 桶的文件数和存储量。GB 和腾讯云控制台一样按 1024 算。本机模型从魔搭下，不经过这里（老的 COS 国内源 2026-10-20 已撤掉）。
-- **告警**：
-  - 封顶按天时，今天的流量到了每天封顶的七成会提醒，到顶会告警（封顶按境内、境外分别算，到顶后返回 404）。下载地址现在是按小时封顶（`scripts/ops/cdn-cap.mjs`：每小时 4 GB，到下一个小时自动恢复），按天的流量对照不了，只报最近触发过没有。
-  - 没开封顶会提醒，最近触发过封顶会告警。
-  - 出现 5xx 会提醒；回源失败平时也有零星几次，某天至少失败 10 次、失败率到 5% 才提醒。
-  - 同一个不存在的文件有两个以上真用户点到，而且昨天以来还有人点到，会提醒，多半是哪里的链接写坏了。报告里会列出它最近一次被点到的时间，改好之后看这个时间不再往后走就行。
-
-选项：`-- --days 30` 流量看更多天（最多 90）；`-- --offline` 不连云，只拿缓存重算下载量，不用密钥；`-- --json` 输出 JSON。
-
-自测靠下面四条特征认出来源 IP，命中的 IP 在整段时间里都算自测（算法和单测在 `scripts/ops/stats-core.mjs`）：
-
-| 特征 | 来自哪 |
-|---|---|
-| curl 在两分钟内拉了至少 4 个不同的 `.sha256` | ship 收尾时从下载地址逐个核对校验值 |
-| 请求了预发版（版本号带 `-`） | 发正式版前试链路 |
-| 不带 UA 拉 `Ohaa-Setup-x64.exe.sha256` | Windows 开发机上的验收脚本用 WebClient 核对校验值 |
-| 这台电脑的出口 IP | 每次跑都记一次（只存哈希） |
-
-往后加了新的自测方式，比如换一种验收脚本，先看它在日志里留下什么痕迹，在 `findSelf` 里补一条特征和测试。不然它的下载会被当成真用户。正式版本号哪怕没发过，也不算自测特征：README 指错版本时真用户拿到的 404 要报出来。
-
-缓存在 `.stats/`，不进仓库：日志里有真实用户的 IP，自己的出口只存哈希。CDN 的访问日志只留 30 天，缓存一直在，所以一个月内跑一次，下载量就能一直往前算。日志按小时出包，大约晚一两个小时才有，所以最近一两个小时的下载还没进来；流量统计晚几分钟。
+发布资产的下载次数可在 GitHub Release 页面查看；旧的对象存储流量统计不再使用。
 
 ## 验证到哪一步
 
@@ -270,7 +243,7 @@ README 里的图不进仓库，和官网的截图放在同一个 COS 图片桶�
   - Intel：x64 的应用同样签了名，在 Apple 芯片上用 Rosetta 跑，四个模型都装载、转写得了（transcribe.cpp 是 CPU 版），一段系统合成的中英夹杂录音转出来的字和 arm64 的一样，只有 Qwen3 int8 把 GitHub 听成了 "G Tech"。Rosetta 下的速度不代表 Intel 的机器。
   - 下载源换着下：拿一个国内源上没有的 id 造出真的 404，国内源回 404 之后自动改从 Hugging Face 下，200，校验通过、装好；同一个文件用真的 id 从国内源第一下就是 200。
   - `ohaa config set` 留作手动改设置的后门：照旧直接写设置、不经过模式那一层的检查；改模式管的几项时说平时用哪个命令换，写的不是现在这种模式的设置时说切过去才用上（真跑过一遍，中英文各看了）。
-  - **没验证的**：公证（本机打发布包要把应用传给苹果公证，留到发版时 `npm run ship` 一起做）；真的 Intel 机器；超了每天 50 GB 封顶时 CDN 回的那个 404（造不出这么大的流量，只验了国内源 404 时会换源）。
+  - **没验证的**：公证（本机打发布包要把应用传给苹果公证，留到发版时 `npm run ship` 一起做）；真的 Intel 机器。
 - 模型手动下载、检查、按模型记账（2026-10-16，0.7.1 还没发，从源码跑的；作者自己那台用本机打的未公证包 `0.7.1-dev.1` 先用着）：
   - 单测 754 → 799 条全过，安装脚本 19 条全过；lint 和本机信息检查都过。
   - 本机模型改成用户点了才下：真后台加真命令行（临时目录），国内源下 253 MB 用 29.8 秒；中途取消、没下载时拒绝切过去、正在用的拒绝删除都对；`config set` 改成没下载的模型后重启，停在缺模型、不自己下。设置窗口里下载进度、取消、下完能选、两步删除都看过，中英文各一遍。

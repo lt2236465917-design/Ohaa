@@ -114,7 +114,7 @@ export function resolvePaths(env = process.env, userHome = homedir(), platform =
     updateLock: join(home, "run", "update.lock"),
     /** 正在进行的、或者上一次的搬家（src/move）：进行到哪、谁发起的、搬去哪；进行中时也是"别在这里启动"的记号 */
     moveFile: join(home, "run", "move.json"),
-    /** 更新时下到的块（src/update/assemble.mjs）：中途断了留着，下次只补剩下的；换成了就删 */
+    /** 更新时下到的包：中途断了留着，下次续传；换成了就删 */
     updateCacheDir: join(home, "run", "update-cache"),
     /** 运行环境（Chromium）自己的缓存和状态，和我们的数据分开放。停掉之后可以随时删 */
     cacheDir: join(home, "cache"),

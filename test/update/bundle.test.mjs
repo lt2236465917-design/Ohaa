@@ -16,8 +16,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { createTranslator, LocalizedError } from "../../src/i18n/index.mjs";
 import { bundleOfPackage, createBundles } from "../../src/update/bundle.mjs";
-import { appTarget } from "../../src/update/layout.mjs";
-import { packObject } from "../../src/update/objects.mjs";
+import { appTarget, versionDir } from "../../src/update/layout.mjs";
 import { createRelease } from "../../src/update/release.mjs";
 import { publishTrees } from "../helpers/release.mjs";
 
@@ -61,7 +60,7 @@ function fakeApp(parent, version, { sign = true, bundleId = "com.lt2236465917-de
   return app;
 }
 
-/** 照发布的样子把一个 App 切块放到下载地址上（channel.json 只写这一种装法） */
+/** 照发布的样子把一个 App 打成整包（channel.json 只写这一种装法） */
 const publishApp = (release, version, app) => publishTrees(release, version, { [appTarget(ARCH)]: app });
 
 const versionOf = (app) =>
@@ -95,7 +94,15 @@ test("找 App：正在跑的那个在哪就是哪（按进程号找到它的应�
   }
 });
 
-test("换 App：照清单拼好、核对签名，放在旁边（装着的这时不动）；没变的块从本机拷，换上之后不留下半截的东西", {
+test("清掉中断的暂存和解包目录，但不碰可能保存着旧应用的 .old", macOnly, () => {
+  const applications = mkdtempSync(join(dir, "Applications-"));
+  const app = join(applications, "Ohaa.app");
+  for (const name of [".Ohaa.app.new", ".Ohaa.app.new.extract", ".Ohaa.app.old"]) mkdirSync(join(applications, name));
+  assert.equal(bundlesFrom(process.env).clean(app), null);
+  assert.deepEqual(readdirSync(applications), [".Ohaa.app.old"]);
+});
+
+test("换 App：解包并核对签名，放在旁边（装着的这时不动）；换上之后不留下半截的东西", {
   ...macOnly,
   timeout: 60_000,
 }, async () => {
@@ -106,13 +113,11 @@ test("换 App：照清单拼好、核对签名，放在旁边（装着的这时�
   const bundles = bundlesFrom({ ...process.env, OHAA_INSTALL_BASE: release });
 
   const channel = await publishApp(release, "0.2.0", fakeApp(mkdtempSync(join(dir, "new-")), "0.2.0"));
-  const staged = await bundles.stage(channel, installed, { seeds: [], cacheDir });
+  const staged = await bundles.stage(channel, installed, { cacheDir });
   // 拼好了还没换：装着的照旧，新的藏在旁边（名字带点开头，访达里看不见）
   assert.equal(versionOf(installed), "0.1.0");
   assert.deepEqual(readdirSync(applications).sort(), [".Ohaa.app.new", "Ohaa.app"]);
-  // 程序没变的那几块是从装着的那个里拷的
-  assert.ok(staged.reusedBytes > 0, `reused ${staged.reusedBytes}`);
-  assert.ok(staged.downloadedBytes > 0, `downloaded ${staged.downloadedBytes}`);
+  assert.equal(staged.downloadedBytes, channel.targets[appTarget(ARCH)].size);
   staged.commit();
   assert.equal(versionOf(installed), "0.2.0");
   execFileSync("codesign", ["--verify", "--deep", "--strict", installed]);
@@ -120,12 +125,16 @@ test("换 App：照清单拼好、核对签名，放在旁边（装着的这时�
 
   // 不换了：待换的删掉，装着的不动
   const newer = await publishApp(release, "0.2.1", fakeApp(mkdtempSync(join(dir, "newer-")), "0.2.1"));
-  (await bundles.stage(newer, installed, { seeds: [], cacheDir })).discard();
+  (await bundles.stage(newer, installed, { cacheDir })).discard();
   assert.equal(versionOf(installed), "0.2.0");
   assert.deepEqual(readdirSync(applications), ["Ohaa.app"]);
 
   // 拼出来的版本和 channel.json 说的对不上：不装
-  await assert.rejects(bundles.stage({ ...channel, version: "0.3.0" }, installed, { seeds: [], cacheDir }), (error) => {
+  const wrongVersionDir = join(release, versionDir("0.3.0"));
+  mkdirSync(wrongVersionDir, { recursive: true });
+  const file = channel.targets[appTarget(ARCH)].file;
+  copyFileSync(join(release, versionDir(channel.version), file), join(wrongVersionDir, file));
+  await assert.rejects(bundles.stage({ ...channel, version: "0.3.0" }, installed, { cacheDir }), (error) => {
     assert.ok(error instanceof LocalizedError);
     assert.match(zh.text(error.problem), /不是 0\.3\.0 版的 Ohaa\.app/);
     return true;
@@ -134,7 +143,7 @@ test("换 App：照清单拼好、核对签名，放在旁边（装着的这时�
   assert.deepEqual(readdirSync(applications), ["Ohaa.app"]);
 });
 
-test("换 App：下到的块不对、没签名的、发布里没有这种芯片的，都不装，装着的原样留着", {
+test("换 App：下到的包不对、没签名的、发布里没有这种芯片的，都不装，装着的原样留着", {
   ...macOnly,
   timeout: 60_000,
 }, async () => {
@@ -144,15 +153,13 @@ test("换 App：下到的块不对、没签名的、发布里没有这种芯片�
   const cacheDir = join(dir, "cache");
   const bundles = bundlesFrom({ ...process.env, OHAA_INSTALL_BASE: release });
 
-  // 下载地址上的块全换成别的内容（压法照旧，解得开，但 sha256 对不上）
+  // 下载地址上的包被换掉，长度相同但 sha256 对不上
   const channel = await publishApp(release, "0.2.0", fakeApp(mkdtempSync(join(dir, "new-")), "0.2.0"));
-  const manifestSha = channel.targets[appTarget(ARCH)];
-  for (const name of readdirSync(join(release, "store"))) {
-    if (name !== manifestSha) writeFileSync(join(release, "store", name), packObject(Buffer.from(`被换掉的 ${name}`)));
-  }
-  await assert.rejects(bundles.stage(channel, installed, { seeds: [], cacheDir }), (error) => {
+  const entry = channel.targets[appTarget(ARCH)];
+  writeFileSync(join(release, versionDir(channel.version), entry.file), Buffer.alloc(entry.size));
+  await assert.rejects(bundles.stage(channel, installed, { cacheDir }), (error) => {
     assert.ok(error instanceof LocalizedError);
-    assert.match(zh.text(error.problem), /下载的更新数据（[0-9a-f]{12}）与发布的不符/);
+    assert.match(zh.text(error.problem), /下载的更新数据（Ohaa-darwin-.*-app\.tar\.xz）与发布的不符/);
     return true;
   });
 
@@ -162,13 +169,25 @@ test("换 App：下到的块不对、没签名的、发布里没有这种芯片�
     fakeApp(mkdtempSync(join(dir, "unsigned-")), "0.2.1", { sign: false }),
   );
   const fromUnsigned = bundlesFrom({ ...process.env, OHAA_INSTALL_BASE: join(dir, "release-unsigned") });
-  await assert.rejects(fromUnsigned.stage(unsigned, installed, { seeds: [], cacheDir }), (error) => {
+  await assert.rejects(fromUnsigned.stage(unsigned, installed, { cacheDir }), (error) => {
     assert.ok(error instanceof LocalizedError);
     assert.match(zh.text(error.problem), /签名/);
     return true;
   });
 
-  await assert.rejects(bundles.stage({ ...channel, targets: {} }, installed, { seeds: [], cacheDir }), (error) => {
+  const wrongId = await publishApp(
+    join(dir, "release-wrong-id"),
+    "0.2.2",
+    fakeApp(mkdtempSync(join(dir, "wrong-id-")), "0.2.2", { bundleId: "com.example.other" }),
+  );
+  const fromWrongId = bundlesFrom({ ...process.env, OHAA_INSTALL_BASE: join(dir, "release-wrong-id") });
+  await assert.rejects(fromWrongId.stage(wrongId, installed, { cacheDir }), (error) => {
+    assert.ok(error instanceof LocalizedError);
+    assert.match(zh.text(error.problem), /不是 0\.2\.2 版的 Ohaa\.app/);
+    return true;
+  });
+
+  await assert.rejects(bundles.stage({ ...channel, targets: {} }, installed, { cacheDir }), (error) => {
     assert.match(zh.text(error.problem), new RegExp(`0\\.2\\.0 的发布中没有这台电脑用的更新（darwin-${ARCH}-app）`));
     return true;
   });

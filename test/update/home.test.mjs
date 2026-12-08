@@ -6,7 +6,6 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -16,7 +15,7 @@ import { afterEach, beforeEach, test } from "node:test";
 import { createTranslator, LocalizedError } from "../../src/i18n/index.mjs";
 import { resolvePaths } from "../../src/storage/paths.mjs";
 import { createHomes, homeArch, isHomeCopy } from "../../src/update/home.mjs";
-import { packObject } from "../../src/update/objects.mjs";
+import { versionDir } from "../../src/update/layout.mjs";
 import { createRelease } from "../../src/update/release.mjs";
 import { publishTrees } from "../helpers/release.mjs";
 
@@ -35,7 +34,7 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
 /**
  * 在 release 下摆一个假的发布：一棵家目录的树（app 里带着安装脚本和 package.json，runtime 里一个大一点的文件），
- * 切块放到下载地址上
+ * 压成更新包放到下载地址上
  */
 async function publish(release, version, { script, scriptName, target }) {
   const tree = mkdtempSync(join(dir, "tree-"));
@@ -47,7 +46,7 @@ async function publish(release, version, { script, scriptName, target }) {
   return publishTrees(release, version, { [target]: tree });
 }
 
-/** 运行环境：几块大小，各版本一样（更新时从本机拷） */
+/** 一份假的运行环境 */
 const RUNTIME = Buffer.from(Array.from({ length: 300_000 }, (_, i) => (i * 7919) % 251));
 
 const homesFor = (release, options = {}) => {
@@ -110,66 +109,56 @@ test("按什么芯片取清单：和 install.sh 一样，Apple 芯片上转译�
   assert.equal(homeArch("win32", "x64"), "x64");
 });
 
-test(
-  "先拼好：照清单拼进家目录里一个 .update- 开头的目录，本机有的块拷、缺的才下；上次留下的先清掉，坏了的不留下",
-  macOnly,
-  async () => {
-    const release = join(dir, "release");
-    const channel = await publish(release, "9.9.9", {
-      script: "exit 0\n",
-      scriptName: "install.sh",
-      target: "darwin-arm64",
-    });
-    const homes = homesFor(release);
-    const cacheDir = paths.updateCacheDir;
-    // 装着的那一份：运行环境一样
-    mkdirSync(paths.runtimeDir, { recursive: true });
-    writeFileSync(join(paths.runtimeDir, "electron"), RUNTIME);
-    // 上次被杀掉留下的
-    mkdirSync(join(paths.home, ".update-9.9.8-deadbeef"), { recursive: true });
+test("先解包到家目录里的 .update- 目录；上次留下的先清掉，坏包不留下", macOnly, async () => {
+  const release = join(dir, "release");
+  const channel = await publish(release, "9.9.9", {
+    script: "exit 0\n",
+    scriptName: "install.sh",
+    target: "darwin-arm64",
+  });
+  const homes = homesFor(release);
+  const cacheDir = paths.updateCacheDir;
+  // 装着的那一份：运行环境一样
+  mkdirSync(paths.runtimeDir, { recursive: true });
+  writeFileSync(join(paths.runtimeDir, "electron"), RUNTIME);
+  // 上次被杀掉留下的
+  mkdirSync(join(paths.home, ".update-9.9.8-deadbeef"), { recursive: true });
 
-    // 更新那一层拿到锁以后先清上次留下的
-    assert.equal(homes.clean(), null);
-    assert.equal(existsSync(join(paths.home, ".update-9.9.8-deadbeef")), false);
-    const staged = await homes.stage(channel, { seeds: homes.seeds(), cacheDir });
-    assert.match(staged.dir, /\.update-9\.9\.9-[0-9a-f]{8}$/);
-    assert.equal(join(staged.dir, ".."), paths.home);
-    assert.deepEqual(readdirSync(staged.dir).sort(), ["app", "runtime"]);
-    assert.deepEqual(readFileSync(join(staged.dir, "runtime", "electron")), RUNTIME);
-    assert.equal(staged.reusedBytes, RUNTIME.length);
-    // 下了多少：缺的块（在缓存里）加上清单本身
-    const fetched = readdirSync(cacheDir).reduce((sum, name) => sum + statSync(join(cacheDir, name)).size, 0);
-    const manifestBytes = statSync(join(release, "store", channel.targets["darwin-arm64"])).size;
-    assert.equal(staged.downloadedBytes, fetched + manifestBytes);
-    assert.equal(existsSync(join(paths.home, ".update-9.9.8-deadbeef")), false);
-    staged.discard();
-    assert.equal(existsSync(staged.dir), false);
+  // 更新那一层拿到锁以后先清上次留下的
+  assert.equal(homes.clean(), null);
+  assert.equal(existsSync(join(paths.home, ".update-9.9.8-deadbeef")), false);
+  const staged = await homes.stage(channel, { cacheDir });
+  assert.match(staged.dir, /\.update-9\.9\.9-[0-9a-f]{8}$/);
+  assert.equal(join(staged.dir, ".."), paths.home);
+  assert.deepEqual(readdirSync(staged.dir).sort(), ["app", "runtime"]);
+  assert.deepEqual(readFileSync(join(staged.dir, "runtime", "electron")), RUNTIME);
+  assert.equal(staged.downloadedBytes, channel.targets["darwin-arm64"].size);
+  assert.equal(existsSync(join(paths.home, ".update-9.9.8-deadbeef")), false);
+  staged.discard();
+  assert.equal(existsSync(staged.dir), false);
 
-    // 下载地址上的块坏了：报哪个对象坏了，拼了一半的不留下
-    rmSync(cacheDir, { recursive: true, force: true });
-    rmSync(paths.runtimeDir, { recursive: true });
-    const manifestSha = channel.targets["darwin-arm64"];
-    for (const name of readdirSync(join(release, "store"))) {
-      if (name !== manifestSha) writeFileSync(join(release, "store", name), packObject(Buffer.from(`坏的 ${name}`)));
-    }
-    await assert.rejects(homes.stage(channel, { seeds: homes.seeds(), cacheDir }), (error) => {
-      assert.ok(error instanceof LocalizedError);
-      assert.match(zh.text(error.problem), /下载的更新数据（[0-9a-f]{12}）与发布的不符/);
-      return true;
-    });
-    assert.deepEqual(
-      readdirSync(paths.home).filter((name) => name.startsWith(".update-")),
-      [],
-      "拼了一半的删掉了",
-    );
+  // 下载地址上的包坏了：报校验失败，解了一半的不留下
+  rmSync(cacheDir, { recursive: true, force: true });
+  rmSync(paths.runtimeDir, { recursive: true });
+  const entry = channel.targets["darwin-arm64"];
+  writeFileSync(join(release, versionDir(channel.version), entry.file), Buffer.alloc(entry.size));
+  await assert.rejects(homes.stage(channel, { cacheDir }), (error) => {
+    assert.ok(error instanceof LocalizedError);
+    assert.match(zh.text(error.problem), /下载的更新数据（ohaa-darwin-arm64\.tar\.xz）与发布的不符/);
+    return true;
+  });
+  assert.deepEqual(
+    readdirSync(paths.home).filter((name) => name.startsWith(".update-")),
+    [],
+    "拼了一半的删掉了",
+  );
 
-    // 发布里没有这种芯片的
-    await assert.rejects(homes.stage({ ...channel, targets: {} }, { seeds: [], cacheDir }), (error) => {
-      assert.match(zh.text(error.problem), /9\.9\.9 的发布中没有这台电脑用的更新（darwin-arm64）/);
-      return true;
-    });
-  },
-);
+  // 发布里没有这种芯片的
+  await assert.rejects(homes.stage({ ...channel, targets: {} }, { cacheDir }), (error) => {
+    assert.match(zh.text(error.problem), /9\.9\.9 的发布中没有这台电脑用的更新（darwin-arm64）/);
+    return true;
+  });
+});
 
 test(
   "装：让拼好的那一份自带的安装脚本从它装（不再联网），指定装到哪、只装不启动，不带版本和下载地址",
@@ -191,7 +180,7 @@ test(
       OHAA_PREVIOUS_HOME: "/old/.ohaa",
     };
     const homes = homesFor(release, { env });
-    const staged = await homes.stage(channel, { seeds: [], cacheDir: paths.updateCacheDir });
+    const staged = await homes.stage(channel, { cacheDir: paths.updateCacheDir });
     assert.equal(await homes.install(staged), 0);
     assert.equal(readFileSync(record, "utf8"), `--no-start|${paths.home}||||${staged.dir}||\n`);
 
@@ -225,7 +214,7 @@ test(
       stdio: ["ignore", "ignore", "ignore"],
       arch: "arm64",
     });
-    const staged = await homes.stage(channel, { seeds: [], cacheDir: paths.updateCacheDir });
+    const staged = await homes.stage(channel, { cacheDir: paths.updateCacheDir });
     assert.equal(await homes.install(staged), 0);
     assert.equal(readFileSync(record, "utf8"), linkDir);
     staged.discard();
@@ -258,7 +247,7 @@ test(
       target: "win32-x64",
     });
     const homes = homesFor(release, { platform: "win32", arch: "x64", env: { RECORD: record, FAKE_EXIT: "0" } });
-    const staged = await homes.stage(channel, { seeds: [], cacheDir: paths.updateCacheDir });
+    const staged = await homes.stage(channel, { cacheDir: paths.updateCacheDir });
     // 直接拼进 versions 下一个新目录，名字和 install.ps1 起的同一种
     assert.equal(join(staged.dir, ".."), paths.versionsDir);
     assert.match(staged.dir, /9\.9\.9-[0-9a-f]{8}$/);

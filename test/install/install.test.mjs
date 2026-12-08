@@ -11,13 +11,14 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { afterEach, beforeEach, test } from "node:test";
+import { join, relative, resolve } from "node:path";
+import { after, afterEach, before, beforeEach, test } from "node:test";
 
 // 安装脚本的测试：拿一个假的发布包（里面的"Electron"是个记下自己怎么被调用的小脚本）真的跑 install.sh，
 // 装进临时的家目录。系统信息（系统版本、芯片、磁盘、是不是 root、连不连得上各家模型）用排在 PATH 前面的
@@ -59,6 +60,15 @@ const SHIMS = {
   curl: `#!/bin/sh\ncase "$*" in *generativelanguage.googleapis.com*) exit "\${FAKE_GEMINI_EXIT:-0}" ;; *api.openai.com*) exit "\${FAKE_OPENAI_EXIT:-0}" ;; *dashscope.aliyuncs.com*) exit "\${FAKE_BAILIAN_EXIT:-0}" ;; esac\nexec /usr/bin/curl "$@"\n`,
 };
 
+before(() => {
+  shims = realpathSync(mkdtempSync(join(tmpdir(), "ohaa-install-shims-")));
+  for (const [name, script] of Object.entries(SHIMS)) {
+    writeFileSync(join(shims, name), script);
+    chmodSync(join(shims, name), 0o755);
+  }
+});
+after(() => rmSync(shims, { recursive: true, force: true }));
+
 /** 摆一棵和包里一样的树（app/ 和 runtime/）：假的 Electron 报这个版本 */
 function makeTree(version) {
   const staging = mkdtempSync(join(root, "pkg-"));
@@ -74,14 +84,21 @@ function makeTree(version) {
 
 function makeArchive(arch, version = "9.9.9") {
   const staging = makeTree(version);
-  // 和真的下载地址一个样子：每个版本的包在各自的目录里，根上的 channel.json 记着最新的是哪个（release.mjs 写的那种）
-  mkdirSync(join(release, `v${version}`), { recursive: true });
-  const archive = join(release, `v${version}`, `ohaa-darwin-${arch}.tar.xz`);
+  mkdirSync(join(release, "download", `v${version}`), { recursive: true });
+  mkdirSync(join(release, "latest", "download"), { recursive: true });
+  const archive = join(release, "download", `v${version}`, `ohaa-darwin-${arch}.tar.xz`);
   execFileSync("tar", ["-cJf", archive, "-C", staging, "app", "runtime"]);
   const digest = createHash("sha256").update(readFileSync(archive)).digest("hex");
   writeFileSync(`${archive}.sha256`, `${digest}  ohaa-darwin-${arch}.tar.xz\n`);
-  const channel = { version, electron: "44.0.0", targets: { [`darwin-${arch}`]: "a".repeat(64) } };
-  writeFileSync(join(release, "channel.json"), `${JSON.stringify(channel, null, 2)}\n`);
+  const channel = {
+    format: 1,
+    version,
+    electron: "44.0.0",
+    targets: {
+      [`darwin-${arch}`]: { file: `ohaa-darwin-${arch}.tar.xz`, sha256: digest, size: statSync(archive).size },
+    },
+  };
+  writeFileSync(join(release, "latest", "download", "channel.json"), `${JSON.stringify(channel, null, 2)}\n`);
   rmSync(staging, { recursive: true });
 }
 
@@ -90,13 +107,8 @@ beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "smi-")));
   userHome = join(root, "u");
   release = join(root, "release");
-  shims = join(root, "shims");
   callLog = join(root, "calls.log");
-  for (const dir of [userHome, release, shims]) mkdirSync(dir);
-  for (const [name, script] of Object.entries(SHIMS)) {
-    writeFileSync(join(shims, name), script);
-    chmodSync(join(shims, name), 0o755);
-  }
+  for (const dir of [userHome, release]) mkdirSync(dir);
   makeArchive("arm64");
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
@@ -250,13 +262,23 @@ test("默认装下载地址上标着最新的那个版本；OHAA_VERSION 可以�
   assert.equal(installedVersion(), "10.0.0");
 });
 
+test("本机发布目录支持相对路径、空格、中文和 URL 特殊字符", () => {
+  const special = join(root, "发布 #1 [test]");
+  renameSync(release, special);
+  for (const base of [special, relative(process.cwd(), special)]) {
+    const result = install({ env: { OHAA_INSTALL_BASE: base } });
+    assert.equal(result.code, 0, result.all);
+    assert.equal(installedVersion(), "9.9.9");
+  }
+});
+
 test("问不到最新版本、问到的不像版本号、指定的版本不存在：都在下载之前说清楚，不装", () => {
-  writeFileSync(join(release, "channel.json"), '{ "version": "<html>出错了</html>" }\n');
+  writeFileSync(join(release, "latest", "download", "channel.json"), '{ "version": "<html>出错了</html>" }\n');
   assertRefused(install(), /returned a bad version number/);
-  writeFileSync(join(release, "channel.json"), "<html>出错了</html>\n");
+  writeFileSync(join(release, "latest", "download", "channel.json"), "<html>出错了</html>\n");
   assertRefused(install(), /Couldn't find the latest version/);
 
-  rmSync(join(release, "channel.json"));
+  rmSync(join(release, "latest", "download", "channel.json"));
   assertRefused(install(), /Couldn't find the latest version/);
 
   assertRefused(install({ env: { OHAA_VERSION: "v1.2.3" } }), /Couldn't reach the release package[\s\S]*v1\.2\.3/);
@@ -299,7 +321,7 @@ test("能用的几家模型都查一遍连不连得上：连得上的打勾，�
 test("下到的包和发布时的不一样（校验不过）：不装，已经装着的那一份不动", () => {
   assert.equal(install().code, 0);
   makeArchive("arm64", "10.0.0");
-  writeFileSync(join(release, "v10.0.0", "ohaa-darwin-arm64.tar.xz.sha256"), `${"0".repeat(64)}  x\n`);
+  writeFileSync(join(release, "download", "v10.0.0", "ohaa-darwin-arm64.tar.xz.sha256"), `${"0".repeat(64)}  x\n`);
   assertRefused(install(), /Checksum mismatch/);
   assert.equal(installedVersion(), "9.9.9");
   assert.deepEqual(readdirSync(home()).sort(), ["app", "bin", "runtime"]);
@@ -596,7 +618,7 @@ test("定位文件指着一个已经在、还空着的文件夹（App 第一次�
   mkdirSync(picked, { recursive: true });
   mkdirSync(join(locationFile(), ".."), { recursive: true });
   writeFileSync(locationFile(), JSON.stringify({ home: picked }));
-  writeFileSync(join(release, "v9.9.9", "ohaa-darwin-arm64.tar.xz.sha256"), `${"0".repeat(64)}  x\n`);
+  writeFileSync(join(release, "download", "v9.9.9", "ohaa-darwin-arm64.tar.xz.sha256"), `${"0".repeat(64)}  x\n`);
   assertRefused(install(), /Checksum mismatch/);
   assert.equal(existsSync(picked), true, "不是这一次建的，不删");
   assert.equal(recorded(), picked);
@@ -638,7 +660,7 @@ test("启动脚本里不写死路径：整个目录搬到别处、链接改指�
 test("0.11.0 及以前装的（启动脚本里写死了路径）：升级时启动脚本换成新的，你的东西不动，默认位置不多出定位文件", () => {
   // 照 0.11.0 的安装脚本摆出来的样子
   mkdirSync(join(home(), "bin"), { recursive: true });
-  execFileSync("tar", ["-xJf", join(release, "v9.9.9", "ohaa-darwin-arm64.tar.xz"), "-C", home()]);
+  execFileSync("tar", ["-xJf", join(release, "download", "v9.9.9", "ohaa-darwin-arm64.tar.xz"), "-C", home()]);
   const old = `#!/bin/sh\ninstalled_in='${home()}'\nOHAA_HOME="\${OHAA_HOME:-$installed_in}"\nexport OHAA_HOME\nELECTRON_RUN_AS_NODE=1 exec '${home()}/runtime/Electron.app/Contents/MacOS/Electron' '${home()}/app/bin/ohaa.mjs' "$@"\n`;
   writeFileSync(join(home(), "bin", "ohaa"), old);
   chmodSync(join(home(), "bin", "ohaa"), 0o755);

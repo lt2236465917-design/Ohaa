@@ -110,7 +110,6 @@ function setup({
         stageApp();
         return {
           downloadedBytes: 1_200_000,
-          reusedBytes: 300_000_000,
           commit() {
             steps.push("commit-app");
             commitApp();
@@ -130,7 +129,6 @@ function setup({
     homes: {
       find: () => home,
       clean: () => null,
-      seeds: () => [paths.appDir, paths.runtimeDir],
       async stage(channel, staging) {
         steps.push(`stage-home:${channel.version}`);
         stagings.push(staging);
@@ -138,7 +136,6 @@ function setup({
         return {
           dir: "staged",
           downloadedBytes: 100_000,
-          reusedBytes: 400_000_000,
           discard() {
             steps.push("discard-home");
           },
@@ -507,7 +504,7 @@ test("锁：拿了两小时还没放的不算（进程号可能被别的程序�
   assert.equal(readFileSync(paths.updateLock, "utf8"), "444");
 });
 
-test("更新：拼新版本时本机装着的几份都当种子，下到的块放在家目录的缓存里；换成了删掉缓存，没换成的留着下次接着用", async () => {
+test("更新：整包放在家目录的缓存里；换成了删掉缓存，没换成的留着下次接着用", async () => {
   const said = [];
   const { updates, stagings } = setup({ running: null, app: APP });
   mkdirSync(paths.updateCacheDir, { recursive: true });
@@ -515,12 +512,11 @@ test("更新：拼新版本时本机装着的几份都当种子，下到的块�
   await updates.run({ by: "cli", report: (message) => said.push(zh.text(message)) });
   assert.equal(stagings.length, 2);
   for (const staging of stagings) {
-    assert.deepEqual(staging.seeds, [paths.appDir, paths.runtimeDir, APP.path]);
+    assert.equal(staging.seeds, undefined);
     assert.equal(staging.cacheDir, paths.updateCacheDir);
     assert.equal(staging.onProgress, undefined, "不在终端里时不报进度");
   }
-  // 两份加起来：下 1.2 + 0.1 MB，拷 300 + 400 MB
-  assert.ok(said.includes("已下载 1.3 MB，其余 700 MB 取自本机已有的文件。"), said.join("\n"));
+  assert.ok(said.includes("更新包大小：1.3 MB。"), said.join("\n"));
   assert.equal(existsSync(paths.updateCacheDir), false, "换成了，缓存删掉");
 
   const failing = setup({ running: null, home: { version: "0.1.0" }, installCode: 1 });
@@ -537,8 +533,8 @@ test("更新：在终端里时按两成一档说下载进度，每档只说一�
     progress: true,
     stageHome: () => {
       const { onProgress } = stagings.at(-1);
-      onProgress({ downloadedChunks: 0, totalChunks: 0 });
-      for (const done of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) onProgress({ downloadedChunks: done, totalChunks: 10 });
+      onProgress({ downloadedBytes: 0, totalBytes: 0 });
+      for (const done of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) onProgress({ downloadedBytes: done, totalBytes: 10 });
     },
   });
   await updates.run({ by: "cli", report: (message) => said.push(zh.text(message)) });
@@ -563,6 +559,16 @@ test("更新（Windows）：install.ps1 原地切到拼好的那个版本以后�
   const base = join(dir, "release");
   await publishTrees(base, "0.2.0", { "win32-x64": tree });
   const env = { ...process.env, OHAA_INSTALL_BASE: base };
+  if (process.platform !== "win32") {
+    const commands = join(dir, "commands");
+    mkdirSync(commands);
+    writeFileSync(
+      join(commands, "powershell"),
+      '#!/bin/sh\nexec /usr/bin/unzip -qq "$OHAA_UPDATE_ARCHIVE" -d "$OHAA_UPDATE_DEST"\n',
+      { mode: 0o755 },
+    );
+    env.PATH = `${commands}:${process.env.PATH}`;
+  }
   const release = createRelease({ env });
   const real = createHomes({ paths: winPaths, env, release, stdio: "ignore", platform: "win32", arch: "x64" });
   const homes = {

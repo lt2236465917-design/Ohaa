@@ -38,10 +38,17 @@ test("说明里有标题那句和每一条改动", () => {
 
 test("下载链接指向这个版本的三个安装包，附两行终端安装", () => {
   for (const file of ["Ohaa-arm64.dmg", "Ohaa-x64.dmg", "Ohaa-Setup-x64.exe"]) {
-    assert.ok(notes.includes(`https://github.com/lt2236465917-design/Ohaa/releases/v0.20.0/${file}`), `缺 ${file}`);
+    assert.ok(
+      notes.includes(`https://github.com/lt2236465917-design/Ohaa/releases/download/v0.20.0/${file}`),
+      `缺 ${file}`,
+    );
   }
-  assert.ok(notes.includes("curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/install.sh | bash"));
-  assert.ok(notes.includes("irm https://github.com/lt2236465917-design/Ohaa/releases/install.ps1 | iex"));
+  assert.ok(
+    notes.includes("curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.sh | bash"),
+  );
+  assert.ok(
+    notes.includes("irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.ps1 | iex"),
+  );
 });
 
 test("网址后面不紧跟中文标点：GitHub 会把标点连进链接，点开 404", () => {

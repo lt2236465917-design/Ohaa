@@ -1,10 +1,10 @@
 // 把 scripts/screenshots.mjs 截的图传到官网图片的 COS 桶，再写 src/media.json（页面按它拼图片地址、占位）。
 // README 的图也传到这个桶（官网、宣传片以后都会用），放在 readme/ 下，清单写到 docs/media.json：
 //
-//   ../scripts/release/with-cos-key.sh node scripts/upload-media.mjs <截图目录>     （在 website/ 下）
-//   ../scripts/release/with-cos-key.sh node scripts/upload-media.mjs <图片目录> --prefix readme --manifest ../docs/media.json
+//   node scripts/upload-media.mjs <截图目录>     （在 website/ 下）
+//   node scripts/upload-media.mjs <图片目录> --prefix readme --manifest ../docs/media.json
 //
-// 桶名带着账号的编号，放在本机配置 .machine.env 的 SITE_MEDIA_BUCKET 里，地域用 COS_REGION；密钥由 with-cos-key.sh 给。
+// 桶名、地域和密钥从环境变量传入，不写进仓库。
 // 对象名带内容的指纹（home-light-ink.en.3f2a9c1b.webp）：图变了名字就变，CDN 和浏览器可以放心缓存一年，
 // 不用去刷新缓存。传过的同名对象跳过。
 import { createHash } from "node:crypto";
@@ -13,7 +13,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// COS 的 SDK 用仓库根上发布脚本装的那一份，官网不另装
+// 图片上传的 SDK 用仓库根上的那一份，官网不另装
 const require = createRequire(resolve(fileURLToPath(import.meta.url), "../../../package.json"));
 const COS = require("cos-nodejs-sdk-v5");
 
@@ -24,13 +24,17 @@ const option = (name, fallback) => {
 };
 const prefix = option("prefix", "shots");
 const manifestFile = resolve(option("manifest", resolve(fileURLToPath(import.meta.url), "../../src/media.json")));
-const { SITE_MEDIA_BUCKET: Bucket, COS_REGION: Region, TENCENTCLOUD_SECRET_ID, TENCENTCLOUD_SECRET_KEY } = process.env;
+const {
+  SITE_MEDIA_BUCKET: Bucket,
+  SITE_MEDIA_REGION: Region,
+  TENCENTCLOUD_SECRET_ID,
+  TENCENTCLOUD_SECRET_KEY,
+} = process.env;
 if (!dir || !/^[a-z0-9-]+$/.test(prefix))
   throw new Error("用法：node scripts/upload-media.mjs <截图目录> [--prefix <目录名>] [--manifest <清单文件>]");
-if (!Bucket || !Region)
-  throw new Error("环境里没有 SITE_MEDIA_BUCKET 或 COS_REGION：照 .machine.env.example 配好，用 with-cos-key.sh 跑");
+if (!Bucket || !Region) throw new Error("环境里没有 SITE_MEDIA_BUCKET 或 SITE_MEDIA_REGION：先配置图片桶和地域");
 if (!TENCENTCLOUD_SECRET_ID || !TENCENTCLOUD_SECRET_KEY)
-  throw new Error("环境里没有腾讯云的密钥：用 with-cos-key.sh 跑");
+  throw new Error("环境里没有腾讯云的密钥：请从凭据管理器传入环境");
 
 const cos = new COS({ SecretId: TENCENTCLOUD_SECRET_ID, SecretKey: TENCENTCLOUD_SECRET_KEY });
 const call = (method, params) =>

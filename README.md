@@ -78,12 +78,12 @@
 
 ## 🚀 安装
 
-GitHub Releases 的下载布局尚待适配，以下安装链接和自动更新暂不可用。
+Ohaa 尚未发布，以下安装链接和自动更新暂不可用。
 
 <p align="center">
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-Setup-x64.exe"><img src="https://img.shields.io/badge/下载-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="下载 Windows 版" /></a>
 </p>
 
 **macOS**
@@ -103,12 +103,12 @@ GitHub Releases 的下载布局尚待适配，以下安装链接和自动更新�
 
 ```bash
 # macOS
-curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/install.sh | bash
+curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.sh | bash
 ```
 
 ```powershell
 # Windows（PowerShell）
-irm https://github.com/lt2236465917-design/Ohaa/releases/install.ps1 | iex
+irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.ps1 | iex
 ```
 
 - 下载链接末尾附加 `.sha256`，可获取对应文件的校验值。

@@ -773,7 +773,7 @@ AltTab 就是这么分的：普通键快捷键用 Carbon `RegisterEventHotKey` �
 现在只往前升级，没有"降级"命令。要退回时：
 
 1. 先删掉 shell 配置、launchd 里写了新组合的 `OHAA_HOTKEY`。
-2. 从发布地址下载要退回的那个版本的安装包，照 README 的安装步骤装上；发过的版本不覆盖，历史版本都还在（项目记忆 `ohaa-release-on-cos`）。
+2. 从发布地址下载要退回的那个版本的安装包，照 README 的安装步骤装上；发过的版本不覆盖，历史版本都还在。
 3. 设置文件不用动。热键回到默认键，要用原来的键就在旧版里再选一次。
 
 **对外文字**：README 的设置表（`README.md:426`）改成每个动作一行；`:442, 449, 472` 及英文版（同号）；JSON 输出说明按 D13 写；`website/scripts/screenshots.mjs:112, 140, 164, 287` 里模拟的 `app:info`、`setup.hotkey`、`config:get` 和悬浮条提示。

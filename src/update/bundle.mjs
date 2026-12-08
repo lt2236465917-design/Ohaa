@@ -1,14 +1,13 @@
 import { execFile } from "node:child_process";
-import { existsSync, renameSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, renameSync, rmSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { LocalizedError, msg } from "../i18n/index.mjs";
-import { assembleTree } from "./assemble.mjs";
 import { run } from "./exec.mjs";
 import { appTarget, dmgName, versionDir } from "./layout.mjs";
 
 // Mac 上的 Ohaa.app（拖进"应用程序"的那个）：在哪、是哪个版本，换成新版本，重新打开。
-// 换的时候先在它旁边拼好新的、核对好（这时它还可以照常运行；只下本机缺的块，见 assemble.mjs），
+// 换的时候先在它旁边解开新的、核对好（这时它还可以照常运行），
 // 等它退出了再两次改名对调：换到一半出了错，装着的那个原样留着。Windows 上没有单独的应用包。
 
 /** 打包时写进 App 的应用标识（scripts/build/mac-app.mjs）：名字叫 Ohaa.app 的不一定是我们的 */
@@ -70,7 +69,7 @@ async function teamOf(app) {
  * @param {Record<string, string | undefined>} options.env OHAA_APP 指定 App 在哪（测试用）；打开 App 时交给它
  * @param {ReturnType<import("./release.mjs").createRelease>} options.release
  * @param {NodeJS.Platform} [options.platform]
- * @param {string} [options.arch] 拼哪种芯片的 App：和装着的这一份一样
+ * @param {string} [options.arch] 取哪种芯片的 App：和装着的这一份一样
  */
 export function createBundles({ env, release, platform = process.platform, arch = process.arch }) {
   return {
@@ -99,31 +98,31 @@ export function createBundles({ env, release, platform = process.platform, arch 
     },
 
     /**
-     * 清掉上次被打断时在 app 旁边拼了一半的 .Ohaa.app.new（.old 不碰：对调到一半被打断时，装着的那个可能就在它那里）。
+     * 清掉上次被打断时在 app 旁边留下的待换包和解包目录（.old 不碰：装着的那个可能就在它那里）。
      * 删不掉的交回在哪、为什么
      */
     clean(app) {
       const staged = join(dirname(app), `.${basename(app)}.new`);
-      try {
-        rmSync(staged, { recursive: true, force: true });
-        return null;
-      } catch (error) {
-        return { dir: staged, reason: error.code ?? error.message };
+      for (const dir of [staged, `${staged}.extract`]) {
+        try {
+          rmSync(dir, { recursive: true, force: true });
+        } catch (error) {
+          return { dir, reason: error.code ?? error.message };
+        }
       }
+      return null;
     },
 
     /**
-     * 把这个版本的 Ohaa.app 拼好、核对好，放在 app 旁边待换。这一步不碰装着的那个，它可以照常运行。
-     * 拼：照清单只下本机缺的块，没变的从装着的几份里拷（assemble.mjs）。
-     * 核对：拼出来的确实是这个版本的 Ohaa、签名完好，而且和装着的出自同一个开发者
-     * （块按 sha256 认，只防得住路上坏了；同一个开发者才防得住被人换了）
-     * @param {{ version: string, targets: Record<string, string> }} channel release.channel() 问到的
+     * 把这个版本的 Ohaa.app 解开、核对好，放在 app 旁边待换。这一步不碰装着的那个，它可以照常运行。
+     * 核对版本、签名和开发者：校验值只防得住路上坏了，同一个开发者才防得住被人换了。
+     * @param {{ version: string, targets: Record<string, { file: string, sha256: string, size: number }> }} channel
      * @param {string} app 装着的 App
-     * @param {{ seeds: string[], cacheDir: string, onProgress?: Function }} options seeds：本机装着的几份；cacheDir：下到的块放哪
+     * @param {{ cacheDir: string, onProgress?: Function }} options
      * @returns {Promise<{ commit: () => void, discard: () => { dir: string, reason: string } | null,
-     *   downloadedBytes: number, reusedBytes: number }>} commit 换上（调用前 App 要已经退出），discard 不换了、删掉待换的
+     *   downloadedBytes: number }>} commit 换上（调用前 App 要已经退出），discard 不换了、删掉待换的
      */
-    async stage(channel, app, { seeds, cacheDir, onProgress }) {
+    async stage(channel, app, { cacheDir, onProgress }) {
       const { version } = channel;
       const target = appTarget(arch === "arm64" ? "arm64" : "x64");
       // 新旧两个都放在 App 旁边：同一个磁盘上改名是一步到位的。名字带点开头，访达里看不见
@@ -132,27 +131,22 @@ export function createBundles({ env, release, platform = process.platform, arch 
       const dmgUrl = release.url(`${versionDir(version)}/${dmgName(arch === "arm64" ? "arm64" : "x64")}`);
       const cannotReplace = (error, reason = error.message) =>
         new LocalizedError(msg("update.appReplace", { path: app, reason, url: dmgUrl }), { cause: error });
-      let stats;
-      let manifestBytes = 0;
+      const entry = channel.targets[target];
       try {
-        if (!channel.targets[target]) throw new LocalizedError(msg("update.noTarget", { target, version }));
-        const { manifest, bytes } = await release.manifest(channel.targets[target]);
-        manifestBytes = bytes;
-        // 上次没拼完留下的：拼之前清掉（同一时间只有一个更新，见 state.mjs 的锁）
+        if (!entry) throw new LocalizedError(msg("update.noTarget", { target, version }));
+        const archive = await release.fetchPackage(version, entry, { cacheDir, onProgress });
         rmSync(staged, { recursive: true, force: true });
+        const extracted = `${staged}.extract`;
         try {
-          stats = await assembleTree({
-            manifest,
-            dest: staged,
-            // 装着的这个一定在里面（更新那一层交来的种子里通常已经有它）
-            seeds: [...new Set([app, ...seeds])],
-            fetchObjects: release.fetchObjects,
-            cacheDir,
-            onProgress,
-          });
+          rmSync(extracted, { recursive: true, force: true });
+          mkdirSync(extracted, { mode: 0o700 });
+          await run("tar", ["-xJf", archive, "-C", extracted], { env });
+          renameSync(join(extracted, APP_NAME), staged);
         } catch (error) {
           if (error instanceof LocalizedError) throw error;
           throw cannotReplace(error);
+        } finally {
+          rmSync(extracted, { recursive: true, force: true });
         }
         const info = await bundleInfo(staged);
         if (info?.id !== APP_BUNDLE_ID || info.version !== version) {
@@ -166,15 +160,13 @@ export function createBundles({ env, release, platform = process.platform, arch 
           );
         }
       } catch (error) {
-        // 没走到可以换的那一步：不在 App 旁边留下拼了一半、或者拼好了的几百兆
+        // 没走到可以换的那一步：不在 App 旁边留下未换上的几百兆
         rmSync(staged, { recursive: true, force: true });
         throw error;
       }
 
       return {
-        // 下了多少：缺的块加上清单本身
-        downloadedBytes: stats.downloadedBytes + manifestBytes,
-        reusedBytes: stats.reusedBytes,
+        downloadedBytes: entry.size,
         commit() {
           rmSync(old, { recursive: true, force: true });
           try {

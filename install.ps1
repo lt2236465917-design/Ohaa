@@ -1,6 +1,6 @@
 # Ohaa 的 Windows 安装脚本：检查环境、下载、校验、装进 Ohaa 的目录，然后启动。
 #
-#   irm https://github.com/lt2236465917-design/Ohaa/releases/install.ps1 | iex
+#   irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.ps1 | iex
 #
 # 和 install.sh 是同一件事：程序、运行环境，以及之后的设置、key、历史和录音全在一个目录里，默认是 %USERPROFILE%\.ohaa，
 # 可以装在别处（比如 D 盘）。装在默认位置以外时，装在哪记在定位文件 %LOCALAPPDATA%\Ohaa\location.json 里
@@ -286,17 +286,17 @@
     if ($version) {
       if (-not $version.StartsWith('v')) { $version = "v$version" }
     } else {
-      try { $version = 'v' + [string](Get-RemoteText 'channel.json' | ConvertFrom-Json).version } catch {
-        Fail "Couldn't find the latest version" "URL: $($script:Base)/channel.json" "Check your network and try again in a bit." "($($_.Exception.Message))"
+      try { $version = 'v' + [string](Get-RemoteText 'latest/download/channel.json' | ConvertFrom-Json).version } catch {
+        Fail "Couldn't find the latest version" "URL: $($script:Base)/latest/download/channel.json" "Check your network and try again in a bit." "($($_.Exception.Message))"
       }
     }
     # 版本号要拼进下载地址：不像版本号的不往下走（比如问到的其实是一个报错的网页）
     if ($version -notmatch '^v\d+\.\d+\.\d+([-+.][0-9A-Za-z.-]+)?$') {
       if ($env:OHAA_VERSION) { Fail "OHAA_VERSION doesn't look like a version: $($env:OHAA_VERSION)" "Write it like v0.9.0." }
-      Fail "The download server returned a bad version number" "URL: $($script:Base)/channel.json" "Try again in a bit. If it keeps happening, please open an issue at $RepoUrl/issues."
+      Fail "The download server returned a bad version number" "URL: $($script:Base)/latest/download/channel.json" "Try again in a bit. If it keeps happening, please open an issue at $RepoUrl/issues."
     }
     if ([version]($version.Substring(1) -replace '[-+].*$', '') -lt $MinVersion) {
-      Fail "This installer can't install $version" "Versions before v$MinVersion are laid out differently." "To go back to one, first run: ohaa uninstall --keep-data" "then run that version's setup: $DownloadUrl/$version/Ohaa-Setup-x64.exe"
+      Fail "This installer can't install $version" "Versions before v$MinVersion are laid out differently." "To go back to one, first run: ohaa uninstall --keep-data" "then run that version's setup: $DownloadUrl/download/$version/Ohaa-Setup-x64.exe"
     }
     $script:Version = $version
     Ok "Version $version"
@@ -314,10 +314,10 @@
   function Get-Package {
     # 包下载进内存，在内存里校验、解开：磁盘上不落临时文件。刚落地的文件杀毒软件要扫，扫的时候删不掉，会留下垃圾
     try {
-      $package = Get-Remote "$($script:Version)/$Archive"
-      $expected = ((Get-RemoteText "$($script:Version)/$Archive.sha256").Trim() -split '\s+')[0].ToLowerInvariant()
+      $package = Get-Remote "download/$($script:Version)/$Archive"
+      $expected = ((Get-RemoteText "download/$($script:Version)/$Archive.sha256").Trim() -split '\s+')[0].ToLowerInvariant()
     } catch {
-      Fail "Couldn't download the package" "URL: $($script:Base)/$($script:Version)/$Archive" "Check your network. If you set OHAA_VERSION, make sure that version exists." "($($_.Exception.Message))"
+      Fail "Couldn't download the package" "URL: $($script:Base)/download/$($script:Version)/$Archive" "Check your network. If you set OHAA_VERSION, make sure that version exists." "($($_.Exception.Message))"
     }
     Ok "Downloaded"
 

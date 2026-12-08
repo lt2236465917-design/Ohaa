@@ -12,14 +12,14 @@ export function siteLinks(site, version) {
     version,
     /** 三个直接下载的安装包：两种芯片的 Mac 各一个 dmg，Windows 一个安装程序 */
     downloads: {
-      arm64: `${base}/v${version}/Ohaa-arm64.dmg`,
-      x64: `${base}/v${version}/Ohaa-x64.dmg`,
-      windows: `${base}/v${version}/Ohaa-Setup-x64.exe`,
+      arm64: `${base}/latest/download/Ohaa-arm64.dmg`,
+      x64: `${base}/latest/download/Ohaa-x64.dmg`,
+      windows: `${base}/latest/download/Ohaa-Setup-x64.exe`,
     },
     /** 终端里装的一行：macOS 的终端、Windows 的 PowerShell */
     install: {
-      mac: `curl -fsSL ${base}/install.sh | bash`,
-      windows: `irm ${base}/install.ps1 | iex`,
+      mac: `curl -fsSL ${base}/latest/download/install.sh | bash`,
+      windows: `irm ${base}/latest/download/install.ps1 | iex`,
     },
     /** 官网的下载那一段：手机上装不了，复制这个地址到电脑上打开 */
     downloadPage: `${page}/#download`,

@@ -11,7 +11,7 @@ import { compareVersions, parseVersion } from "./versions.mjs";
 // 更新把这台电脑上装着的每一份 Ohaa 都换成最新的：家目录里的那一份（安装脚本装的，home.mjs），
 // Mac 上还有 Ohaa.app（bundle.mjs）。两份共用设置和数据，版本要跟上。按这个顺序：
 //   1. 拿锁（命令行和 App 不能同时换），问最新的发布（channel.json）
-//   2. 把要换的都拼好、核对好：只下本机缺的块，没变的从装着的几份里拷（assemble.mjs）。
+//   2. 下载整包，解开并核对好。
 //      这时正在运行的那个照常用，下载失败也什么都没动
 //   3. 要换的程序正在运行的话请它退出，换上
 //   4. 原来在运行的重新打开：换成了就是新的，没换成就是原来的
@@ -27,7 +27,7 @@ const ACTIVE_TIMEOUT_SECONDS = 20;
 /** 标着"正在更新"、可已经过了这么久的，进程号多半被别的程序用上了：算中断 */
 const RUN_AT_MOST_MS = 2 * 60 * 60 * 1000;
 
-/** 多大，给人看：十进制，和下载工具、访达一样；更新常常只有几百 KB、一两兆，小的照实写 */
+/** 多大，给人看：十进制，和下载工具、访达一样 */
 const sizeText = (bytes) =>
   bytes < 100_000
     ? `${Math.round(bytes / 1_000)} KB`
@@ -68,19 +68,13 @@ export function createUpdates({
   /** 这份程序是哪一份：家目录里的（home）、Mac 的应用包（bundle）。从源码跑的是 null，不归更新管（用 git pull） */
   const self = isHomeCopy(packageDir, paths, platform) ? "home" : selfBundle ? "bundle" : null;
 
-  /** 本机装着的几份（installed 找到的）在哪几个目录：拼新版本时当种子，没变的块从这里拷 */
-  const seedsOf = (copies) => [
-    ...(copies.some((copy) => copy.kind === "home") ? homes.seeds() : []),
-    ...copies.filter((copy) => copy.kind === "bundle").map((copy) => copy.path),
-  ];
-
-  /** 拼一份的进度：命令行在终端里时每过两成说一次（App 那边只看 update.json 的阶段）。每拼一份新起一个 */
+  /** 命令行在终端里时每过两成说一次；每个包各报各的 */
   function progressReporter(report) {
     if (!progress) return undefined;
     let said = -1;
-    return ({ downloadedChunks, totalChunks }) => {
-      if (totalChunks === 0) return;
-      const step = Math.min(5, Math.floor((downloadedChunks / totalChunks) * 5));
+    return ({ downloadedBytes, totalBytes }) => {
+      if (totalBytes === 0) return;
+      const step = Math.min(5, Math.floor((downloadedBytes / totalBytes) * 5));
       if (step > said) {
         said = step;
         report(msg("update.downloading", { percent: step * 20 }));
@@ -102,7 +96,7 @@ export function createUpdates({
     return copies;
   }
 
-  /** 下到的块用不着了（换成了，或者已经是最新的）：删不掉不算更新失败，说一声留在了哪 */
+  /** 下到的包用不着了（换成了，或者已经是最新的）：删不掉不算更新失败，说一声留在了哪 */
   function dropCache(report) {
     try {
       rmSync(paths.updateCacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
@@ -224,7 +218,7 @@ export function createUpdates({
           recordProblem ??= error.code ?? error.message;
         }
       };
-      /** 拼好了、还没交出去换上的：没走到换那一步就出错时删掉 */
+      /** 解好了、还没交出去换上的：没走到换那一步就出错时删掉 */
       let stagedBundle = null;
       let stagedHome = null;
       try {
@@ -245,7 +239,7 @@ export function createUpdates({
         }
         const behind = copies.filter((copy) => compareVersions(latest, copy.version) > 0);
         if (behind.length === 0) {
-          // 上次没换成留下的块：已经是最新的（比如用户重装过）就用不着了
+          // 上次没换成留下的包：已经是最新的（比如用户重装过）就用不着了
           dropCache(report);
           save({ state: "current", phase: null, version: latest, finishedAt: now().toISOString() });
           return { updated: false, latest, restarted: null, running: kindOf(before) !== null };
@@ -257,17 +251,14 @@ export function createUpdates({
           version: latest,
           from: Object.fromEntries(behind.map((c) => [c.kind, c.version])),
         });
-        // 两份都要换的话共用下到的块：后拼的那份不再下前一份下过的。进度各报各的
         const staging = () => ({
-          seeds: seedsOf(copies),
           cacheDir: paths.updateCacheDir,
           onProgress: progressReporter(report),
         });
         if (bundle) stagedBundle = await bundles.stage(channel, bundle.path, staging());
         if (home) stagedHome = await homes.stage(channel, staging());
         const downloaded = (stagedBundle?.downloadedBytes ?? 0) + (stagedHome?.downloadedBytes ?? 0);
-        const reused = (stagedBundle?.reusedBytes ?? 0) + (stagedHome?.reusedBytes ?? 0);
-        report(msg("update.delta", { download: sizeText(downloaded), reused: sizeText(reused) }));
+        report(msg("update.downloadSize", { size: sizeText(downloaded) }));
 
         // 下载可能要好几分钟，这期间用户可能打开或退出了 Ohaa：停谁、换完开谁，按现在在跑的那个定。
         // 要换的程序正在运行就请它退出。安装脚本换家目录里那一份之前，不管在跑的是哪一份都会先停掉它，所以这时都停；
@@ -297,7 +288,7 @@ export function createUpdates({
           }
           if (stagedHome) {
             report(msg("update.updating", { current: home.version, latest }));
-            // 交给安装脚本以后就归它管了：换成了的话这个目录就是装好的新版本（Windows 原地用 versions 下拼好的那个），
+            // 交给安装脚本以后就归它管了：换成了的话这个目录就是装好的新版本（Windows 原地用 versions 下解好的那个），
             // 没换成它自己会删。这里再删，删掉的就是刚装好的那一份
             const staged = stagedHome;
             stagedHome = null;
@@ -323,7 +314,7 @@ export function createUpdates({
           finish(failure);
         }
         if (failure) throw failure;
-        // 换成了，下到的块就用不着了；没换成的留着，下次只补剩下的。放在重新打开之后：删不掉也不耽误打开
+        // 换成了，下到的包就用不着了；没换成的留着，下次可续传。删不掉也不耽误重新打开
         dropCache(report);
         // running：换完以后还有没有一个在运行（没停的那个，或者重新打开的那个）
         return { updated: true, latest, restarted: stopped, running: runningKind !== null };
@@ -333,7 +324,7 @@ export function createUpdates({
         }
         throw error;
       } finally {
-        // 拼好了没换上的：删不掉不算更新失败，说一声留在了哪
+        // 解好了没换上的：删不掉不算更新失败，说一声留在了哪
         for (const staged of [stagedBundle, stagedHome]) {
           const left = staged?.discard();
           if (left) report(msg("update.leftover", left));
