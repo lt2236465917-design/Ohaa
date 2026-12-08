@@ -75,12 +75,15 @@ test("嵌套的 node_modules 也查；没写许可证的不放过，当成要人
 
 test("程序按相对路径用到的仓库文件都存在，并且在打包会摆进去的目录里", () => {
   const srcDir = join(repoDir, "src");
+  const HUB_DIST = join(srcDir, "renderer", "hub-dist");
   const outside = [];
   for (const file of readdirSync(srcDir, { recursive: true })) {
     if (!/\.(mjs|html|css)$/.test(file)) continue;
     const text = readFileSync(join(srcDir, file), "utf8");
     for (const [, path] of text.matchAll(/["'(]((?:\.\.\/)+[^"')\s]+)["')]/g)) {
       const target = resolve(dirname(join(srcDir, file)), path);
+      // hub-dist 是 npm run build:hub 编出来的（不进仓库，打包时 stage-app 先编），刚检出的仓库里还没有
+      if (target === HUB_DIST || target.startsWith(HUB_DIST + sep)) continue;
       assert.ok(existsSync(target), `${file} 用到的 ${path} 不存在`);
       // src 里面的不用查；指向程序根目录本身的（命令行找自己装在哪）也不算
       if (target === repoDir || target.startsWith(srcDir + sep)) continue;
