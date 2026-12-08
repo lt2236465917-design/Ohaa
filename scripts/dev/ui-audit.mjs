@@ -67,17 +67,17 @@ try {
   await auditView("home");
 
   // 2. 引擎页
-  await page.getByRole("button", { name: "引擎" }).click();
+  await page.getByRole("button", { name: "引擎", exact: true }).click();
   await page.locator("h1", { hasText: "引擎" }).waitFor();
   await auditView("models");
 
   // 3. 历史页
-  await page.getByRole("button", { name: "历史" }).click();
+  await page.getByRole("button", { name: "历史", exact: true }).click();
   await page.locator("h1", { hasText: "历史" }).waitFor();
   await auditView("history");
 
   // 4. 词典页 + Sonner 删除撤销回归
-  await page.getByRole("button", { name: "词典" }).click();
+  await page.getByRole("button", { name: "词典", exact: true }).click();
   await page.locator("h1", { hasText: "词典" }).waitFor();
   await page.getByText("Antigravity").waitFor();
   await auditView("vocabulary");
