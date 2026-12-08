@@ -50,7 +50,7 @@ const noop = () => {};
 
 contextBridge.exposeInMainWorld("ohaa", {
   locale,
-  platform: process.platform,
+  platform: process.env.OHAA_UI_PLATFORM ?? process.platform,
   themeKey,
   onLocaleChanged: noop,
   onHistoryChanged: noop,

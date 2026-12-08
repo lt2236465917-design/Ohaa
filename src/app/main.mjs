@@ -1819,7 +1819,10 @@ async function main() {
     const window = new BrowserWindow({
       ...HUB_SIZE,
       title: "Ohaa",
-      backgroundColor: windowBackground(),
+      // macOS：侧栏那半边用系统材质（vibrancy）。窗口底不透明会把材质盖住，所以给全透明；
+      // Windows 没有 vibrancy，保持实底，侧栏由页面自己画（shell.jsx 的 shell-side）
+      backgroundColor: WINDOWS ? windowBackground() : "#00000000",
+      ...(WINDOWS ? {} : { vibrancy: "sidebar", visualEffectState: "followWindow" }),
       // 和原版一样把标题栏藏起来，红绿灯放进侧栏的左上角
       ...frame({ x: 26, y: 24 }),
       webPreferences,

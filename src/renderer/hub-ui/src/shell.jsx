@@ -14,7 +14,7 @@ const NAV = [
 export function Shell({ route, onNavigate, onSettings, onAbout, onOpenCommand, version, flagged, children }) {
   return (
     <div className="grid h-full grid-cols-[13.5rem_minmax(0,1fr)]">
-      <aside className="drag m-2 flex flex-col rounded-2xl bg-[var(--fill-thin)] px-3 pt-14 pb-3">
+      <aside className="drag shell-side flex flex-col px-3 pt-14 pb-3">
         <p className="mb-4 flex items-center gap-2 px-2 text-lg font-semibold tracking-tight">
           <img src={icon} alt="" width="22" height="22" />
           Ohaa
@@ -84,7 +84,7 @@ export function Shell({ route, onNavigate, onSettings, onAbout, onOpenCommand, v
           <p className="ml-auto text-xs text-muted-foreground">{version ? `v${version}` : ""}</p>
         </div>
       </aside>
-      <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="shell-main flex min-h-0 min-w-0 flex-col">
         <div className="drag h-3 shrink-0" />
         <div className="win-pad min-h-0 flex-1 overflow-y-auto px-8 pb-12">{children}</div>
       </div>
