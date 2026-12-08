@@ -80,8 +80,7 @@
   margin: 0.5rem 0;
   padding: 0.375rem;
   color: var(--ink);
-  background: var(--glass-strong);
-  backdrop-filter: var(--glass-filter);
+  background: var(--surface-solid);
   border: none;
   border-radius: var(--radius-card);
   box-shadow: var(--edge), var(--shadow-popover);

@@ -22,7 +22,7 @@
   width: 2.25rem;
   height: 2.25rem;
   color: var(--on-primary);
-  background: var(--gradient);
+  background: var(--primary);
   border-radius: var(--radius-block);
 }
 
@@ -88,7 +88,7 @@
   display: block;
   width: 0;
   height: 100%;
-  background: var(--gradient);
+  background: var(--primary);
   border-radius: var(--radius-full);
   transition: width var(--dur-base) var(--ease-out);
 }
