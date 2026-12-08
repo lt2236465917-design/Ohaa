@@ -124,7 +124,7 @@ async function shotsHub() {
     // 设置：从 ?pane=general 重新进一次（页面自己认这个参数），五个分页各一张
     await page.goto(`${page.url().split("?")[0]}?pane=general`);
     await page.getByRole("dialog").waitFor();
-    const panes = ["general", "hotkeys", "translation", "local-models", "permissions"];
+    const panes = ["general", "hotkeys", "translation", "permissions", "advanced"];
     for (const [index, pane] of panes.entries()) {
       if (index > 0) await page.getByRole("tab").nth(index).click();
       await page.waitForTimeout(SETTLE_MS);

@@ -17,7 +17,14 @@ import { fixTarget, updateFlagged } from "../../hub/settings.mjs";
 import { describeError } from "../../shared/setup-text.mjs";
 
 const ROUTES = ["home", "models", "history", "vocabulary"];
-const PANES = ["general", "hotkeys", "translation", "local-models", "permissions"];
+const PANES = ["general", "hotkeys", "translation", "permissions", "advanced"];
+/** 重排前的分页名归到新分页：本机模型并进了高级。localStorage、?pane= 里可能还存着旧名 */
+const PANE_MOVED = { "local-models": "advanced" };
+
+function paneName(name) {
+  const mapped = PANE_MOVED[name] ?? name;
+  return PANES.includes(mapped) ? mapped : "general";
+}
 
 export function App() {
   const initial = new URLSearchParams(location.search).get("route");
@@ -65,7 +72,7 @@ export function App() {
       console.error(error);
     }
     const name = !next || next === "last" ? stored : next;
-    const chosen = PANES.includes(name) ? name : "general";
+    const chosen = paneName(name);
     setPane(chosen);
     try {
       localStorage.setItem("settings.pane", chosen);
@@ -182,7 +189,7 @@ export function App() {
           route={route}
           onNavigate={navigate}
           onSettings={() => openSettings("last")}
-          onAbout={() => openSettings("general")}
+          onAbout={() => openSettings("advanced")}
           onOpenCommand={() => setCommandOpen(true)}
           version={appInfo?.version}
           flagged={updateFlagged(setup?.update)}

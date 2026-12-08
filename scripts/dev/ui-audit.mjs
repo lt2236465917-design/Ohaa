@@ -99,7 +99,7 @@ try {
 
   // 6. 设置弹窗 5 分栏回归 + axe 审计
   await auditView("settings-general");
-  for (const label of ["快捷键", "翻译", "本机模型", "权限"]) {
+  for (const label of ["快捷键", "翻译", "权限", "高级"]) {
     await page.getByRole("tab", { name: label }).click();
     await page.getByRole("heading", { name: label, exact: true }).waitFor();
   }

@@ -1921,12 +1921,12 @@ async function main() {
         { label: t("tray.settings"), accelerator: "CmdOrCtrl+,", click: () => showHub({ pane: "last" }) },
         { type: "separator" },
         { label: t("tray.version", { version: app.getVersion() }), enabled: false },
-        // 有新版本：点了打开设置的通用页，更新按钮在那里
+        // 有新版本：点了打开设置的高级页，更新按钮在那里
         ...(update.available && update.progress?.state !== "running"
           ? [
               {
                 label: t("tray.updateAvailable", { version: update.latest }),
-                click: () => showHub({ pane: "general" }),
+                click: () => showHub({ pane: "advanced" }),
               },
             ]
           : []),
@@ -2134,8 +2134,8 @@ async function main() {
   startupChecked = true;
   setupChanged();
   offerSettingsIfIncomplete();
-  // 上一次是在这里点的更新、刚换好重新打开：把设置的通用页亮出来，说一句已更新到哪个版本。顺带看看有没有新版本
-  if (appUpdates.afterLaunch()) showHub({ pane: "general" });
+  // 上一次是在这里点的更新、刚换好重新打开：把设置的高级页亮出来，说一句已更新到哪个版本。顺带看看有没有新版本
+  if (appUpdates.afterLaunch()) showHub({ pane: "advanced" });
   // 已经开着时又去双击应用图标，系统不会再起一个，而是"重新打开"这一个：同样把主窗口亮出来。
   // 等启动检查做完才挂上，免得把启动本身也当成一次重新打开
   app.on("activate", showMain);

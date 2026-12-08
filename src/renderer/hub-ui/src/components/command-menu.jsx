@@ -17,8 +17,8 @@ const SETTINGS_PANES = [
   ["general", "preferences.general"],
   ["hotkeys", "preferences.hotkey"],
   ["translation", "preferences.translation"],
-  ["local-models", "preferences.localModels"],
   ["permissions", "preferences.permissions"],
+  ["advanced", "preferences.advanced"],
 ];
 
 const ITEM_CLASS =

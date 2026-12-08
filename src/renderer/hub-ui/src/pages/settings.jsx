@@ -1,4 +1,4 @@
-import { Cpu, Keyboard, Languages, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -26,8 +26,8 @@ const PANES = [
   ["general", "preferences.general", SlidersHorizontal],
   ["hotkeys", "preferences.hotkey", Keyboard],
   ["translation", "preferences.translation", Languages],
-  ["local-models", "preferences.localModels", Cpu],
   ["permissions", "preferences.permissions", ShieldCheck],
+  ["advanced", "preferences.advanced", Settings2],
 ];
 
 function recordBlocker(setup) {
@@ -70,7 +70,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
       setup.permissions.listen === false ||
       setup.permissions.trusted === false,
     hotkeys: (setup.hotkeyActions ?? []).some((action) => action.problems?.length),
-    general:
+    advanced:
       Boolean(setup.update) &&
       setup.update.progress?.state !== "running" &&
       (setup.update.available || setup.update.progress?.state === "failed"),
@@ -103,7 +103,50 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
             >
               <TabsContent value="general">
                 <h2 className="mb-4 text-lg font-semibold">{t("preferences.general")}</h2>
-                <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.appearance")}</h3>
+                <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.experience")}</h3>
+                <div className="settings-group">
+                  <Row
+                    label={t("preferences.livePreview")}
+                    description={t("preferences.livePreviewDesc")}
+                    htmlFor="live-preview"
+                    note={notes.preview}
+                  >
+                    <Switch
+                      id="live-preview"
+                      checked={Boolean(setup.livePreview)}
+                      onCheckedChange={(value) =>
+                        change("preview", () => window.ohaa.setLivePreview(value), "preferences.livePreviewFailed")
+                      }
+                    />
+                  </Row>
+                  <Row
+                    label={t("preferences.barHint")}
+                    description={t("preferences.barHintDesc")}
+                    htmlFor="bar-hint"
+                    note={notes.hint}
+                  >
+                    <Switch
+                      id="bar-hint"
+                      checked={setup.barHint === "on"}
+                      onCheckedChange={(value) =>
+                        change("hint", () => window.ohaa.setBarHint(value ? "on" : "off"), "preferences.barHintFailed")
+                      }
+                    />
+                  </Row>
+                  <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
+                    <ChoiceSelect
+                      id="output-script"
+                      label={t("preferences.outputScript")}
+                      value={setup.outputScript.value}
+                      options={setup.outputScript.choices.map((id) => [id, t(`outputScripts.${id}`)])}
+                      onValueChange={(value) =>
+                        change("script", () => window.ohaa.setOutputScript(value), "preferences.outputScriptFailed")
+                      }
+                    />
+                  </Row>
+                </div>
+
+                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.app")}</h3>
                 <div className="settings-group">
                   <Row label={t("preferences.theme")} htmlFor="theme" note={notes.theme}>
                     <ChoiceSelect
@@ -127,32 +170,6 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       }
                     />
                   </Row>
-                </div>
-
-                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
-                  {t("preferences.groups.experience")}
-                </h3>
-                <div className="settings-group">
-                  <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
-                    <ChoiceSelect
-                      id="output-script"
-                      label={t("preferences.outputScript")}
-                      value={setup.outputScript.value}
-                      options={setup.outputScript.choices.map((id) => [id, t(`outputScripts.${id}`)])}
-                      onValueChange={(value) =>
-                        change("script", () => window.ohaa.setOutputScript(value), "preferences.outputScriptFailed")
-                      }
-                    />
-                  </Row>
-                  <Row label={t("preferences.livePreview")} htmlFor="live-preview" note={notes.preview}>
-                    <Switch
-                      id="live-preview"
-                      checked={Boolean(setup.livePreview)}
-                      onCheckedChange={(value) =>
-                        change("preview", () => window.ohaa.setLivePreview(value), "preferences.livePreviewFailed")
-                      }
-                    />
-                  </Row>
                   {setup.openAtLogin.supported ? (
                     <Row label={t("preferences.openAtLogin")} htmlFor="open-at-login" note={notes.login}>
                       <Switch
@@ -164,80 +181,6 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       />
                     </Row>
                   ) : null}
-                  {setup.dockIcon.supported ? (
-                    <Row label={t("preferences.dockIcon")} htmlFor="dock-icon" note={notes.dock}>
-                      <Switch
-                        id="dock-icon"
-                        checked={setup.dockIcon.shown}
-                        onCheckedChange={(value) =>
-                          change("dock", () => window.ohaa.setDockIcon(value), "preferences.dockIconFailed")
-                        }
-                      />
-                    </Row>
-                  ) : null}
-                </div>
-
-                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
-                  {t("preferences.groups.system")}
-                </h3>
-                <div className="settings-group">
-                  <Row label={t("preferences.storage.title")} note={notes.storage}>
-                    <div className="flex items-center gap-3">
-                      <code className="max-w-56 truncate text-xs text-muted-foreground" title={setup.home}>
-                        {homeText(setup)}
-                      </code>
-                      <Button
-                        variant="secondary"
-                        disabled={busy}
-                        onClick={async () => {
-                          setBusy(true);
-                          noteOf("storage", null);
-                          const result = await attempt(() => window.ohaa.changeStorage());
-                          if (!result.ok)
-                            noteOf(
-                              "storage",
-                              t("preferences.storage.failed", { reason: problemText(result.problem) }),
-                              "problem",
-                            );
-                          setBusy(false);
-                        }}
-                      >
-                        {t("preferences.storage.change")}
-                      </Button>
-                    </div>
-                  </Row>
-                  <Row label={t("preferences.update.title")} note={notes.update}>
-                    <div className="flex items-center gap-3">
-                      <p className={cn("text-sm", update.tone === "problem" && "text-destructive")}>{update.text}</p>
-                      {update.action ? (
-                        <Button
-                          variant={update.primary ? "default" : "secondary"}
-                          disabled={update.busy}
-                          onClick={async () => {
-                            const result = await attempt(() =>
-                              update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
-                            );
-                            if (!result.ok) {
-                              const key =
-                                update.action === "start"
-                                  ? "preferences.update.startFailed"
-                                  : "preferences.update.checkFailed";
-                              const param = update.action === "start" ? "reason" : "problem";
-                              noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
-                            }
-                            await refresh();
-                          }}
-                        >
-                          {update.label}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </Row>
-                  <Row label={t("preferences.source")}>
-                    <Button variant="secondary" onClick={() => window.ohaa.openHomepage()}>
-                      GitHub
-                    </Button>
-                  </Row>
                 </div>
               </TabsContent>
               <TabsContent value="hotkeys">
@@ -248,17 +191,6 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   onChanged={refresh}
                   hotkeyEvent={hotkeyEvent}
                 />
-                <div className="settings-group mt-3">
-                  <Row label={t("preferences.barHint")} htmlFor="bar-hint" note={notes.hint}>
-                    <Switch
-                      id="bar-hint"
-                      checked={setup.barHint === "on"}
-                      onCheckedChange={(value) =>
-                        change("hint", () => window.ohaa.setBarHint(value ? "on" : "off"), "preferences.barHintFailed")
-                      }
-                    />
-                  </Row>
-                </div>
               </TabsContent>
               <TabsContent value="translation">
                 <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
@@ -327,8 +259,9 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   </Row>
                 </div>
               </TabsContent>
-              <TabsContent value="local-models">
-                <h2 className="mb-4 text-lg font-semibold">{t("preferences.localModels")}</h2>
+              <TabsContent value="advanced">
+                <h2 className="mb-4 text-lg font-semibold">{t("preferences.advanced")}</h2>
+                <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.localModels")}</h3>
                 <div className="settings-group">
                   <Row label={t("preferences.modelSource")} htmlFor="model-source" note={notes.source}>
                     <ChoiceSelect
@@ -370,6 +303,80 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                         )
                       }
                     />
+                  </Row>
+                </div>
+
+                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
+                  {t("preferences.groups.system")}
+                </h3>
+                <div className="settings-group">
+                  {setup.dockIcon.supported ? (
+                    <Row label={t("preferences.dockIcon")} htmlFor="dock-icon" note={notes.dock}>
+                      <Switch
+                        id="dock-icon"
+                        checked={setup.dockIcon.shown}
+                        onCheckedChange={(value) =>
+                          change("dock", () => window.ohaa.setDockIcon(value), "preferences.dockIconFailed")
+                        }
+                      />
+                    </Row>
+                  ) : null}
+                  <Row label={t("preferences.storage.title")} note={notes.storage}>
+                    <div className="flex items-center gap-3">
+                      <code className="max-w-56 truncate text-xs text-muted-foreground" title={setup.home}>
+                        {homeText(setup)}
+                      </code>
+                      <Button
+                        variant="secondary"
+                        disabled={busy}
+                        onClick={async () => {
+                          setBusy(true);
+                          noteOf("storage", null);
+                          const result = await attempt(() => window.ohaa.changeStorage());
+                          if (!result.ok)
+                            noteOf(
+                              "storage",
+                              t("preferences.storage.failed", { reason: problemText(result.problem) }),
+                              "problem",
+                            );
+                          setBusy(false);
+                        }}
+                      >
+                        {t("preferences.storage.change")}
+                      </Button>
+                    </div>
+                  </Row>
+                  <Row label={t("preferences.update.title")} note={notes.update}>
+                    <div className="flex items-center gap-3">
+                      <p className={cn("text-sm", update.tone === "problem" && "text-destructive")}>{update.text}</p>
+                      {update.action ? (
+                        <Button
+                          variant={update.primary ? "default" : "secondary"}
+                          disabled={update.busy}
+                          onClick={async () => {
+                            const result = await attempt(() =>
+                              update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
+                            );
+                            if (!result.ok) {
+                              const key =
+                                update.action === "start"
+                                  ? "preferences.update.startFailed"
+                                  : "preferences.update.checkFailed";
+                              const param = update.action === "start" ? "reason" : "problem";
+                              noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
+                            }
+                            await refresh();
+                          }}
+                        >
+                          {update.label}
+                        </Button>
+                      ) : null}
+                    </div>
+                  </Row>
+                  <Row label={t("preferences.source")}>
+                    <Button variant="secondary" onClick={() => window.ohaa.openHomepage()}>
+                      GitHub
+                    </Button>
                   </Row>
                 </div>
               </TabsContent>
@@ -415,11 +422,18 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   );
 }
 
-function Row({ label, htmlFor, note, children }) {
+function Row({ label, description, htmlFor, note, children }) {
   return (
     <div className="border-b border-border/70 py-3">
       <div className="flex items-center justify-between gap-4">
-        {htmlFor ? <Label htmlFor={htmlFor}>{label}</Label> : <p className="text-sm font-medium">{label}</p>}
+        <div className="min-w-0">
+          {htmlFor ? <Label htmlFor={htmlFor}>{label}</Label> : <p className="text-sm font-medium">{label}</p>}
+          {description ? (
+            <p className="truncate text-[length:var(--text-micro)] text-muted-foreground" title={description}>
+              {description}
+            </p>
+          ) : null}
+        </div>
         {children}
       </div>
       <Note note={note} />
@@ -430,7 +444,10 @@ function Row({ label, htmlFor, note, children }) {
 function Note({ note }) {
   if (!note?.text) return null;
   return (
-    <p className={cn("mt-1 text-xs", note.tone === "problem" ? "text-destructive" : "text-muted-foreground")}>
+    <p
+      className={cn("mt-1 truncate text-xs", note.tone === "problem" ? "text-destructive" : "text-muted-foreground")}
+      title={note.text}
+    >
       {note.text}
     </p>
   );

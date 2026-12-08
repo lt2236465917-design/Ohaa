@@ -739,13 +739,7 @@ button.spend-item {
   cursor: default;
 }
 
-.settings-group {
-  border-radius: var(--radius-card);
-  background: var(--surface);
-  box-shadow: var(--edge);
-  padding: 0 1rem;
-}
-
+/* 分组只是一组行：组本身没有边框和底色，行与行之间只靠细分隔线 */
 .settings-group > div:last-child {
   border-bottom: none;
 }
