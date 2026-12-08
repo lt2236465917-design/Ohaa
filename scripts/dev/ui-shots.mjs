@@ -31,13 +31,15 @@ const args = process.argv.slice(2);
 const outIndex = args.indexOf("--out");
 const outDir = resolve(outIndex >= 0 ? (args[outIndex + 1] ?? "") : join(tmpdir(), "ohaa-ui-shots"));
 const target = args.find((arg) => !arg.startsWith("-")) ?? "all";
-const TARGETS = ["hub", "bar", "onboarding"];
+const TARGETS = ["hub", "bar", "onboarding", "pages"];
 const wanted = target === "all" ? TARGETS : [target];
 if (!TARGETS.includes(target) && target !== "all") {
-  console.error(`不认识的目标：${target}。用法：node scripts/dev/ui-shots.mjs <hub|bar|onboarding|all> --out <目录>`);
+  console.error(
+    `不认识的目标：${target}。用法：node scripts/dev/ui-shots.mjs <hub|bar|onboarding|pages|all> --out <目录>`,
+  );
   process.exit(2);
 }
-if (wanted.includes("hub") && !existsSync(hubEntry)) {
+if ((wanted.includes("hub") || wanted.includes("pages")) && !existsSync(hubEntry)) {
   console.error("缺少 src/renderer/hub-dist/index.html，请先运行 npm run build:hub");
   process.exit(1);
 }
@@ -58,11 +60,12 @@ function watch(page, tag) {
 
 // 带着 ELECTRON_RUN_AS_NODE 的壳会把 Electron 跑成普通 Node（import "electron" 拿到的只是路径），剥掉再起
 const { ELECTRON_RUN_AS_NODE: _drop, ...baseEnv } = process.env;
-const launch = (harness, env = {}) =>
+const launch = (harness, env = {}, options = {}) =>
   electron.launch({
     executablePath: electronPath,
     args: [join(ROOT, "test/e2e", harness)],
     env: { ...baseEnv, ...env },
+    ...options,
   });
 
 /** 每个样子拍之前等这么久：入场动画（浮上来、渐显）都放完 */
@@ -166,12 +169,17 @@ async function shotsHub() {
     await app.close();
   }
 
-  // 深色模式另起一份。藏着的窗口 nativeTheme.themeSource 传不进 prefers-color-scheme，用 emulateMedia 强压深色
-  const dark = await launch("hub-harness.mjs");
+  // 深色模式另起一份。网页截图 emulateMedia 强压深色就行；但系统截图要拍侧栏材质，
+  // 材质跟系统外观走，所以把 nativeTheme 也切深，让 matchMedia 和 vibrancy 一起变深：
+  // launch 给 colorScheme:"no-override" 关掉 Playwright 的默认 light，再 emulateMedia null 还原成跟随系统
+  const dark = await launch("hub-harness.mjs", {}, { colorScheme: "no-override" });
   try {
     const page = await dark.firstWindow();
     watch(page, "hub-dark");
-    await page.emulateMedia({ colorScheme: "dark" });
+    await page.emulateMedia({ colorScheme: null });
+    await dark.evaluate(({ nativeTheme }) => {
+      nativeTheme.themeSource = "dark";
+    });
     await page.waitForSelector("h1");
     await page.waitForSelector(".heatmap .cell");
     await page.waitForSelector(".spend-bar");
@@ -478,7 +486,57 @@ async function shotsOnboarding() {
 
 // ---------- 跑 ----------
 
-const run = { hub: shotsHub, bar: shotsBar, onboarding: shotsOnboarding };
+// ---------- 内容页（引擎、历史、词典） ----------
+
+async function shotsPages() {
+  const specs = [
+    {
+      name: "models",
+      // 引擎页：方式卡和选定那项的详情都出来才算货架好了
+      ready: async (page) => {
+        await page.waitForSelector(".mode-card");
+        await page.waitForSelector("text=Gemini 3.6 Flash");
+      },
+    },
+    { name: "history", ready: (page) => page.waitForSelector("article.card") },
+    { name: "vocabulary", ready: (page) => page.waitForSelector(".card ul li") },
+  ];
+
+  for (const spec of specs) {
+    const app = await launch("hub-harness.mjs");
+    try {
+      const page = await app.firstWindow();
+      watch(page, spec.name);
+      await page.goto(`${page.url().split("?")[0]}?route=${spec.name}`);
+      await spec.ready(page);
+      await page.waitForTimeout(SETTLE_MS);
+      await shot(page, spec.name);
+      if (spec.name === "models") {
+        // "划词"那一段：切过去，等划词的模型选择器出来（语音那段没有这几个字）再拍
+        await page.locator("button.segment").nth(1).click();
+        await page.waitForSelector("text=DeepSeek V4.1 Flash");
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "models-lookup");
+        await page.locator("button.segment").nth(0).click();
+        await page.waitForSelector(".mode-card");
+        await page.waitForTimeout(SETTLE_MS);
+      }
+      // 长图：窗口拉高，整页都进画面
+      await page.setViewportSize({ width: 1080, height: 1600 });
+      await page.waitForTimeout(SETTLE_MS);
+      await shot(page, `${spec.name}-full`);
+      await page.setViewportSize({ width: 1080, height: 750 });
+      // 深色：和 hub 的 home-dark 一样用 emulateMedia 强压
+      await page.emulateMedia({ colorScheme: "dark" });
+      await page.waitForTimeout(SETTLE_MS);
+      await shot(page, `${spec.name}-dark`);
+    } finally {
+      await app.close();
+    }
+  }
+}
+
+const run = { hub: shotsHub, bar: shotsBar, onboarding: shotsOnboarding, pages: shotsPages };
 for (const name of wanted) await run[name]();
 
 console.log(`\n截图在 ${outDir}`);
