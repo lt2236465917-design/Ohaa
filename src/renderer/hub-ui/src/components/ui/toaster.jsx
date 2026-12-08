@@ -1,0 +1,24 @@
+import { Toaster as SonnerToaster } from "sonner";
+
+export function Toaster() {
+  return (
+    <SonnerToaster
+      position="bottom-center"
+      closeButton={false}
+      duration={3200}
+      toastOptions={{
+        unstyled: true,
+        classNames: {
+          toast:
+            "flex w-auto max-w-md items-center gap-3 rounded-2xl border border-border bg-[var(--surface-solid)] px-4 py-3 text-sm text-foreground shadow-lg",
+          title: "font-medium",
+          description: "text-xs text-muted-foreground",
+          actionButton:
+            "shrink-0 cursor-pointer rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90",
+          cancelButton:
+            "shrink-0 cursor-pointer rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground",
+        },
+      }}
+    />
+  );
+}

@@ -1,0 +1,42 @@
+# 密钥与本地环境变量（示例文件照常入库）
+.env
+.env.*
+!.env.example
+
+# 本机配置：凭据名、加载器路径、GitHub 账号，每台机器不一样（样板 .machine.env.example 照常入库）
+.machine.env
+
+# 系统与编辑器
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# 浏览器自动化（playwright MCP）的截图与日志
+.playwright-mcp/
+
+*.har
+*.pcap
+*.pcapng
+*.mitm
+
+# 项目局部的工具，体积大且可重新下载
+.tools/
+
+# 各子项目自己装的依赖，靠锁文件还原
+node_modules
+
+# 打 Windows 安装程序时临时生成的资源文件（scripts/build/windows-setup.mjs 编完就删）
+native/windows-setup/*.syso
+# Ohaa 本机编译出来的原生小程序和打出来的应用（只认仓库根下的这两个目录）
+/build/
+/dist/
+# 主窗口的 React 页面编出来的产物（npm run build:hub，打包时 stage-app 会先编）
+/src/renderer/hub-dist/
+# 官网构建出来的静态页
+website/dist/
+
+# 下载量观测的缓存（scripts/ops/stats.mjs）：CDN 访问日志里有真实用户的 IP，自己的出口只存哈希，都不进仓库
+/.stats/
+
+__pycache__/

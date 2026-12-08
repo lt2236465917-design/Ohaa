@@ -1,0 +1,8 @@
+{
+  "siteUrl": "https://github.com/lt2236465917-design/Ohaa",
+  "downloadBase": "https://github.com/lt2236465917-design/Ohaa/releases",
+  "mediaBase": "",
+  "repository": "https://github.com/lt2236465917-design/Ohaa",
+  "locales": ["en", "zh-CN"],
+  "defaultLocale": "en"
+}

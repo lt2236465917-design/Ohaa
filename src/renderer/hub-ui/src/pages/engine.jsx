@@ -1,0 +1,896 @@
+import { useEffect, useRef, useState } from "react";
+import AIModelSelector from "@/components/kokonut/ai-model-selector";
+import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
+import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/prompt-kit/reasoning";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/form";
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
+import {
+  localItems,
+  locateLookup,
+  locateRole,
+  modelsForLookup,
+  modelsForRole,
+  optionId,
+  voiceRoles,
+} from "@/lib/engine-models";
+import { t } from "@/lib/i18n";
+import { attempt, problemText } from "@/lib/talk";
+import { PageHeader } from "@/shell";
+import { itemName, MODE_ORDER, modeName, roleName, searchPlaza } from "../../../hub/engine/plaza-view.mjs";
+import { needText } from "../../../hub/route-view.mjs";
+import { platformName } from "../../../shared/dom.mjs";
+
+export function Engine({ setup, say, refresh, engineCue }) {
+  const [section, setSection] = useState("voice");
+  const [via, setVia] = useState({});
+  const [lookupVia, setLookupVia] = useState({});
+  const [query, setQuery] = useState("");
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [openKey, setOpenKey] = useState(null);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [check, setCheck] = useState(null);
+  const busy = useRef(false);
+
+  useEffect(() => {
+    if (!engineCue) return;
+    if (engineCue.section === "lookup" || engineCue.section === "voice") setSection(engineCue.section);
+    if (engineCue.presets) setPresetsOpen(true);
+    if (engineCue.keys) {
+      setKeysOpen(true);
+      if (engineCue.platform) setOpenKey(engineCue.platform);
+    }
+  }, [engineCue]);
+
+  if (!setup?.plaza) {
+    return (
+      <section aria-labelledby="models-title">
+        <PageHeader id="models-title" title={t("plaza.title")} />
+      </section>
+    );
+  }
+
+  const plaza = setup.plaza;
+  async function guard(task) {
+    if (busy.current) return;
+    busy.current = true;
+    try {
+      await task();
+    } finally {
+      busy.current = false;
+    }
+  }
+
+  function gaps(current, mode) {
+    const way = current.plaza.ways[mode];
+    if (!way) return [];
+    if (way.problem) return [t.text(way.problem)];
+    const platformOf = (id) => current.plaza.platforms.find((item) => item.id === id) ?? { id, name: id };
+    const downloadOf = (id) => localItems(current.plaza).find((item) => item.choice === id)?.download ?? null;
+    return way.needs.map((need) => needText(need, { hops: way.hops, platformOf, downloadOf }));
+  }
+
+  async function switchMode(mode) {
+    if (mode === plaza.mode) return;
+    if (!setup.switchable) {
+      say(t("home.mode.locked"));
+      return;
+    }
+    await guard(async () => {
+      const result = await attempt(() => window.ohaa.setMode(mode));
+      const next = await refresh();
+      if (!result.ok) say(`${t("home.mode.failed")} · ${problemText(result.problem)}`);
+      else if (result.result?.note) say(t.text(result.result.note));
+      else
+        say(
+          [t("home.mode.switched", { mode: modeName(mode) }), ...(next ? gaps(next, mode) : [])]
+            .filter(Boolean)
+            .join(" · "),
+        );
+    });
+  }
+
+  async function applyRole(role, selection) {
+    const found = locateRole(plaza, role, selection.model, via, selection.effort);
+    if (!found) return;
+    setVia(found.via);
+    const { group, item, view } = found;
+    const blocker = view.blocker(role, group, item);
+    if (group.kind === "custom" && blocker === "custom") {
+      setOpenKey("custom");
+      setKeysOpen(true);
+      return;
+    }
+    if (blocker === "downloading") return;
+    if (blocker === "key") {
+      setOpenKey(view.viaOf(role, group));
+      setKeysOpen(true);
+      return;
+    }
+    if (blocker === "channel") {
+      say(t("plaza.detail.notOnChannel", { platform: view.channelName(group, view.viaOf(role, group)) }));
+      return;
+    }
+    if (blocker === "download") {
+      await guard(async () => {
+        const result = await attempt(() => window.ohaa.downloadModel(item.choice));
+        if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+        else say(t("plaza.actions.download", { size: `${Math.round((item.bytes ?? 0) / 1e6)} MB` }));
+        await refresh();
+      });
+      return;
+    }
+    if (view.isChosen(role, group, item)) return;
+    const choice = view.choiceOf(role, group, item);
+    if (!choice) return;
+    const mode = view.modeFor(role, group);
+    const setting = view.settingFor(role, group);
+    const switching = plaza.mode !== mode;
+    if (switching && !setup.switchable) {
+      say(t("home.mode.locked"));
+      return;
+    }
+    const name = itemName(group, item, { withBuild: true });
+    const extra = group.kind === "custom" ? view.customExtra() : {};
+    await guard(async () => {
+      const result = await attempt(() => {
+        if (switching)
+          return window.ohaa.setMode(mode, { [setting === "native" ? "model" : setting]: choice, ...extra });
+        if (role === "native") return window.ohaa.setModel(choice);
+        if (role === "transcribe") return window.ohaa.setTranscriber(choice);
+        return window.ohaa.setPolish(choice, extra);
+      });
+      if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+      else if (result.result?.note) say(t.text(result.result.note));
+      else
+        say(
+          switching
+            ? t("plaza.toast.switchedWith", { mode: modeName(mode), model: name })
+            : t("plaza.toast.enabled", { model: name }),
+        );
+      await refresh();
+    });
+  }
+
+  async function applyLookup(selection) {
+    if (selection.model === "custom") {
+      setCustomOpen(true);
+      return;
+    }
+    const found = locateLookup(setup, selection.model, lookupVia, selection.effort);
+    if (!found) return;
+    setLookupVia(found.via);
+    const { group, item, view } = found;
+    const blocker = view.blocker(group, item);
+    if (blocker === "key") {
+      setOpenKey(view.viaOf(group));
+      setKeysOpen(true);
+      return;
+    }
+    if (blocker === "channel") {
+      say(
+        t("plaza.detail.notOnChannel", {
+          platform: platformName(
+            view.platformOf(view.viaOf(group)) ?? { id: view.viaOf(group), name: view.viaOf(group) },
+          ),
+        }),
+      );
+      return;
+    }
+    if (view.isChosen(group, item)) return;
+    const choice = view.choiceOf(group, item);
+    if (!choice) return;
+    await guard(async () => {
+      const result = await attempt(() => window.ohaa.setLookupModel(choice));
+      if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+      else say(t("plaza.toast.enabled", { model: itemName(group, item) }));
+      await refresh();
+    });
+  }
+
+  async function checkRole(role) {
+    const pack = modelsForRole(plaza, role, via);
+    const spot = pack.view.chosenSpot(role);
+    if (!spot) return;
+    setCheck({ title: t("plaza.check.running"), text: "", streaming: true });
+    const choice = pack.view.choiceOf(role, spot.group, spot.item);
+    const extra = spot.group.kind === "custom" ? pack.view.customExtra() : {};
+    const result = await attempt(() => {
+      if (spot.group.kind === "local") return window.ohaa.checkTranscriber(spot.item.choice);
+      if (role === "native") return window.ohaa.checkModel("native", { model: choice });
+      if (role === "transcribe") return window.ohaa.checkModel("local", { transcriber: choice });
+      return window.ohaa.checkModel("local", { polish: choice, ...extra });
+    });
+    setCheck({
+      title: result.ok && result.result?.ok !== false ? t("plaza.check.ok") : t("plaza.check.fail"),
+      text:
+        result.ok && result.result?.ok !== false
+          ? t("plaza.check.ok")
+          : problemText(result.problem ?? result.result?.problem),
+      streaming: false,
+    });
+  }
+
+  const hits = query.trim() ? searchPlaza(plaza, query).slice(0, 8) : [];
+  const configured = plaza.platforms.filter((item) => item.key).length;
+
+  return (
+    <section aria-labelledby="models-title">
+      <PageHeader
+        id="models-title"
+        title={t("plaza.title")}
+        tools={
+          <>
+            <fieldset className="segmented m-0 border-0" aria-label={t("plaza.segments.label")}>
+              {["voice", "lookup"].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="segment"
+                  aria-pressed={section === id}
+                  onClick={() => setSection(id)}
+                >
+                  {t(`plaza.segments.${id}`)}
+                </button>
+              ))}
+            </fieldset>
+            <Button variant="secondary" onClick={() => setPresetsOpen(true)}>
+              {t("presets.title")}
+            </Button>
+            <Button variant="secondary" onClick={() => setKeysOpen(true)}>
+              {t("plaza.keys.title")} {configured}/{plaza.platforms.length}
+            </Button>
+          </>
+        }
+      />
+      <Input
+        className="mb-4"
+        type="search"
+        value={query}
+        placeholder={t("plaza.search")}
+        aria-label={t("plaza.search")}
+        onChange={(event) => setQuery(event.target.value)}
+      />
+      {hits.length > 0 ? (
+        <div className="mb-6 space-y-1">
+          {hits.map((hit) => {
+            const name = `${roleName(hit.role)} · ${itemName(hit.group, hit.item, { withBuild: true })}`;
+            return (
+              <PromptSuggestion
+                key={`${hit.role}-${hit.group.id}-${hit.item.name ?? hit.item.choice}`}
+                highlight={query}
+                onClick={() =>
+                  applyRole(hit.role, {
+                    model: optionId(hit.group, hit.item),
+                    effort:
+                      hit.group.kind === "cloud"
+                        ? (hit.group.channels.find((id) => plaza.platforms.find((item) => item.id === id)?.key) ??
+                          hit.group.channels[0])
+                        : hit.item.backend || "local",
+                  })
+                }
+              >
+                {name}
+              </PromptSuggestion>
+            );
+          })}
+        </div>
+      ) : query.trim() ? (
+        <p className="mb-6 text-sm text-muted-foreground">{t("plaza.empty.title")}</p>
+      ) : null}
+      {section === "voice" ? (
+        <div className="space-y-5">
+          <fieldset className="m-0 grid grid-cols-3 gap-3 border-0 p-0" aria-label={t("plaza.columns.modes")}>
+            {MODE_ORDER.map((mode) => (
+              <button
+                key={mode}
+                type="button"
+                className="mode-card"
+                aria-pressed={plaza.mode === mode}
+                disabled={!setup.switchable && plaza.mode !== mode}
+                onClick={() => switchMode(mode)}
+              >
+                <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold">
+                  <span>{modeName(mode)}</span>
+                  {plaza.mode === mode ? <span className="dot" data-tone="ok" /> : null}
+                </span>
+                <span className="text-xs leading-relaxed text-muted-foreground">{t(`plaza.modeDesc.${mode}`)}</span>
+              </button>
+            ))}
+          </fieldset>
+          {!setup.switchable ? <p className="text-sm text-muted-foreground">{t("home.mode.locked")}</p> : null}
+          {gaps(setup, plaza.mode).length > 0 ? (
+            <p className="text-sm text-destructive">{gaps(setup, plaza.mode).join(" · ")}</p>
+          ) : null}
+          {voiceRoles(plaza.mode).map((role) => {
+            const pack = modelsForRole(plaza, role, via);
+            if (pack.options.length === 0) return null;
+            return (
+              <div key={role} className="card">
+                <div className="mb-2 flex items-center justify-between gap-3">
+                  <h2 className="text-sm font-medium">{roleName(role)}</h2>
+                  <Button size="sm" variant="ghost" onClick={() => checkRole(role)}>
+                    {t("plaza.check.run")}
+                  </Button>
+                </div>
+                <AIModelSelector
+                  models={pack.options}
+                  value={pack.value ?? undefined}
+                  onChange={(selection) => applyRole(role, selection)}
+                  effortLabel={t("plaza.channel.label")}
+                  placement="down"
+                />
+                <ModelFacts role={role} view={pack.view} />
+              </div>
+            );
+          })}
+          <LocalModels plaza={plaza} say={say} refresh={refresh} />
+        </div>
+      ) : (
+        <LookupSection
+          setup={setup}
+          lookupVia={lookupVia}
+          onChange={applyLookup}
+          onCustom={() => setCustomOpen(true)}
+          say={say}
+        />
+      )}
+      {check ? (
+        <div className="mt-8">
+          <Reasoning isStreaming={check.streaming} open>
+            <ReasoningTrigger>{check.title}</ReasoningTrigger>
+            <ReasoningContent>{check.text}</ReasoningContent>
+          </Reasoning>
+        </div>
+      ) : null}
+      <KeysDialog
+        open={keysOpen}
+        platformId={openKey}
+        setup={setup}
+        say={say}
+        refresh={refresh}
+        onOpenChange={setKeysOpen}
+        onPlatform={setOpenKey}
+      />
+      <PresetsDialog
+        open={presetsOpen}
+        setup={setup}
+        say={say}
+        refresh={refresh}
+        onOpenChange={setPresetsOpen}
+        onKey={(id) => {
+          setPresetsOpen(false);
+          setOpenKey(id);
+          setKeysOpen(true);
+        }}
+      />
+      <CustomLookupDialog open={customOpen} setup={setup} say={say} refresh={refresh} onOpenChange={setCustomOpen} />
+    </section>
+  );
+}
+
+function moneyMark(currency) {
+  return currency === "CNY" ? "¥" : "$";
+}
+
+function ModelFacts({ role, view }) {
+  const spot = view.chosenSpot(role);
+  if (!spot) return null;
+  const { group, item } = spot;
+  const tags = (item.tags ?? []).map((tag) =>
+    tag.kind === "issue" ? t(`models.issues.${tag.issue}`) : t(`plaza.tags.${tag.kind}`),
+  );
+  let facts = [];
+  let note = "";
+  if (group.kind === "local" && item.specs) {
+    const specs = [
+      ["zh", "plaza.cols.zh", 1],
+      ["mix", "plaza.cols.mix", 1],
+      ["minuteSeconds", "plaza.cols.minute", 1],
+      ["memoryGB", "plaza.cols.memory", 1],
+      ["sizeMB", "plaza.cols.size", 0],
+    ];
+    facts = specs
+      .filter(([key]) => typeof item.specs[key] === "number")
+      .map(([key, label, digits]) => ({ label: t(label), value: item.specs[key].toFixed(digits) }));
+  } else if (group.kind === "cloud") {
+    const via = view.viaOf(role, group);
+    const price = view.offerOf(role, group, item)?.price;
+    const platform = platformName(view.platformOf(via) ?? { id: via, name: via });
+    if (!price) facts = [{ label: t("plaza.detail.price"), value: "—" }];
+    else if (typeof price.perHour === "number") {
+      facts = [{ label: t("plaza.cols.hour"), value: `${moneyMark(price.currency)}${price.perHour}` }];
+      note = t("plaza.detail.listPrice", { platform });
+    } else {
+      facts = [
+        { label: t("plaza.cols.input"), value: `${moneyMark(price.currency)}${price.input}` },
+        { label: t("plaza.cols.output"), value: `${moneyMark(price.currency)}${price.output}` },
+      ];
+      note = t("plaza.detail.listPriceTokens", { platform });
+    }
+  }
+  const via = group.kind === "cloud" ? view.viaOf(role, group) : null;
+  const where =
+    group.kind === "local"
+      ? t("plaza.detail.audioLocal")
+      : group.kind === "custom"
+        ? t("plaza.detail.textToCustom")
+        : t(role === "polish" ? "plaza.detail.textTo" : "plaza.detail.audioTo", {
+            platform: platformName(view.platformOf(via) ?? { id: via, name: via }),
+          });
+  return (
+    <div className="mt-3 border-t border-border/70 pt-3">
+      <p className="text-sm font-medium">{itemName(group, item, { withBuild: true })}</p>
+      {tags.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">{tags.join(" · ")}</p> : null}
+      {facts.length > 0 ? (
+        <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {facts.map((fact) => (
+            <div key={fact.label}>
+              <dt className="text-xs text-muted-foreground">{fact.label}</dt>
+              <dd className="text-sm font-medium tabular-nums">{fact.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+      {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
+      <p className="mt-2 text-sm text-muted-foreground">{where}</p>
+    </div>
+  );
+}
+
+function LocalModels({ plaza, say, refresh }) {
+  const items = localItems(plaza).filter((item) => item.installed || item.download);
+  if (items.length === 0) return null;
+  const kept = new Set([plaza.chosen.transcriber, plaza.chosen.privateTranscriber]);
+  return (
+    <div>
+      <h2 className="mb-2 text-sm font-medium">{t("plaza.groups.local")}</h2>
+      <ul>
+        {items.map((item) => (
+          <li
+            key={item.choice}
+            className="flex items-center justify-between gap-3 border-t border-border/70 py-3 text-sm"
+          >
+            <span>{itemName({ kind: "local" }, item, { withBuild: true })}</span>
+            {item.download ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  const result = await attempt(() => window.ohaa.cancelDownload(item.choice));
+                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                  else say(t("plaza.toast.canceled"));
+                  await refresh();
+                }}
+              >
+                {t("plaza.actions.cancel")}
+              </Button>
+            ) : kept.has(item.choice) ? (
+              <span className="text-xs text-muted-foreground">{t("plaza.inUse")}</span>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={async () => {
+                  const result = await attempt(() => window.ohaa.deleteModel(item.choice));
+                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                  else say(t("plaza.toast.removed", { model: item.name }));
+                  await refresh();
+                }}
+              >
+                {t("plaza.actions.remove")}
+              </Button>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function LookupSection({ setup, lookupVia, onChange, onCustom, say }) {
+  const pack = modelsForLookup(setup, lookupVia);
+  const custom = setup.lookup.model.startsWith("custom/");
+  return (
+    <div className="space-y-4">
+      {pack.options.length > 0 ? (
+        <AIModelSelector
+          models={pack.options.filter((option) => option.id !== "custom")}
+          value={custom ? undefined : (pack.value ?? undefined)}
+          onChange={onChange}
+          effortLabel={t("plaza.channel.label")}
+          placement="down"
+        />
+      ) : null}
+      <div className="flex items-center justify-between border-t border-border/70 py-3">
+        <div>
+          <p className="text-sm font-medium">{t("plaza.custom.name")}</p>
+          <p className="text-xs text-muted-foreground">
+            {custom ? t("plaza.lookup.customEnabled") : t("plaza.custom.desc")}
+          </p>
+        </div>
+        <Button variant="secondary" onClick={onCustom}>
+          {custom ? t("plaza.inUse") : t("plaza.actions.configure")}
+        </Button>
+      </div>
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={async () => {
+          const spot = pack.view.chosenSpot();
+          const choice = spot && spot.group.kind !== "custom" ? pack.view.choiceOf(spot.group, spot.item) : null;
+          const changes = choice ? { "lookup.model": choice } : {};
+          const result = await attempt(() => window.ohaa.checkLookup(changes));
+          say(result.ok ? t("plaza.check.ok") : `${t("plaza.check.fail")} · ${problemText(result.problem)}`);
+        }}
+      >
+        {t("plaza.check.run")}
+      </Button>
+    </div>
+  );
+}
+
+function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPlatform }) {
+  const [form, setForm] = useState({ key: "", url: "", model: "", params: "" });
+  const platforms = setup.plaza.platforms;
+  const current = platforms.find((item) => item.id === (platformId ?? platforms[0]?.id)) ?? platforms[0];
+  useEffect(() => {
+    const list = setup.plaza.platforms;
+    const selected = list.find((item) => item.id === (platformId ?? list[0]?.id)) ?? list[0];
+    if (!selected) return;
+    const chosen = setup.plaza.chosen;
+    setForm({
+      key: "",
+      url: selected.id === "custom" ? (chosen.customUrl ?? "") : "",
+      model:
+        selected.id === "custom" && chosen.polish?.startsWith("custom/") ? chosen.polish.slice("custom/".length) : "",
+      params: selected.id === "custom" ? (chosen.customParams ?? "") : "",
+    });
+  }, [platformId, setup]);
+
+  async function save(event) {
+    event.preventDefault();
+    if (!current) return;
+    const custom = current.id === "custom";
+    const changes =
+      custom && form.model.trim()
+        ? { polish: `custom/${form.model.trim()}`, customUrl: form.url.trim(), customParams: form.params.trim() }
+        : undefined;
+    if (custom && form.key.trim() === "" && current.key) {
+      if (!changes) {
+        say(t("plaza.custom.modelMissing"));
+        return;
+      }
+      const inUse = setup.plaza.mode === "local" && setup.plaza.chosen.polish.startsWith("custom/");
+      const result = await attempt(() =>
+        inUse
+          ? window.ohaa.setPolish(changes.polish, {
+              customUrl: changes.customUrl,
+              customParams: changes.customParams,
+            })
+          : window.ohaa.checkModel("local", changes),
+      );
+      if (!result.ok || result.result?.ok === false)
+        say(`${t("plaza.actionFailed")} · ${problemText(result.problem ?? result.result?.problem)}`);
+      else say(t(inUse ? "plaza.toast.customUpdated" : "plaza.toast.customChecked"));
+      await refresh();
+      return;
+    }
+    const result = await attempt(() => window.ohaa.saveKey(form.key.trim(), current.id, changes));
+    if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+    else {
+      const count =
+        (current.coverage.native ?? 0) + (current.coverage.transcribe ?? 0) + (current.coverage.polish ?? 0);
+      say(count > 0 ? t("plaza.toast.keySaved", { count }) : t("plaza.toast.keySavedOnly"));
+    }
+    await refresh();
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="top-0 right-0 left-auto flex h-full w-[min(100%,28rem)] max-w-none translate-x-0 translate-y-0 flex-col rounded-none">
+        <DialogTitle>{t("plaza.keys.title")}</DialogTitle>
+        <DialogDescription>
+          {t("plaza.keys.meta", { done: platforms.filter((item) => item.key).length, total: platforms.length })}
+        </DialogDescription>
+        <div className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
+          <div className="flex flex-wrap gap-1">
+            {platforms.map((item) => (
+              <Button
+                key={item.id}
+                size="sm"
+                variant={current?.id === item.id ? "default" : "secondary"}
+                onClick={() => onPlatform(item.id)}
+              >
+                {platformName(item)}
+              </Button>
+            ))}
+          </div>
+          {current ? (
+            <form className="space-y-3" onSubmit={save} noValidate>
+              <p className="text-xs text-muted-foreground">
+                {current.key === "env"
+                  ? t("plaza.keys.env")
+                  : current.key
+                    ? t("plaza.keys.stored")
+                    : t("plaza.keys.none")}
+              </p>
+              {current.id === "custom" ? (
+                <>
+                  <Input
+                    aria-label={t("plaza.custom.url")}
+                    placeholder={t("plaza.custom.urlPlaceholder")}
+                    value={form.url}
+                    onChange={(event) => setForm({ ...form, url: event.target.value })}
+                  />
+                  <Input
+                    aria-label={t("plaza.custom.model")}
+                    placeholder={t("plaza.custom.modelPlaceholder")}
+                    value={form.model}
+                    onChange={(event) => setForm({ ...form, model: event.target.value })}
+                  />
+                  <Input
+                    aria-label={t("plaza.custom.params")}
+                    placeholder={t("plaza.custom.paramsPlaceholder")}
+                    value={form.params}
+                    onChange={(event) => setForm({ ...form, params: event.target.value })}
+                  />
+                </>
+              ) : null}
+              <Input
+                type="password"
+                aria-label={t("plaza.keys.label", { platform: platformName(current) })}
+                placeholder={
+                  current.id === "custom" && current.key
+                    ? t("plaza.custom.keyKept")
+                    : t("plaza.keys.placeholder", { platform: platformName(current) })
+                }
+                value={form.key}
+                onChange={(event) => setForm({ ...form, key: event.target.value })}
+              />
+              <div className="flex flex-wrap gap-2">
+                <Button type="submit">{t("plaza.keys.save")}</Button>
+                {current.key ? (
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={async () => {
+                      const result = await attempt(() => {
+                        if (current.id === "custom") {
+                          const model = form.model.trim();
+                          return window.ohaa.checkModel("local", {
+                            polish: model ? `custom/${model}` : setup.plaza.chosen.polish,
+                            customUrl: form.url.trim(),
+                            customParams: form.params.trim(),
+                          });
+                        }
+                        if (current.coverage.polish > 0) return window.ohaa.checkModel("local", { polish: current.id });
+                        if (current.coverage.native > 0) return window.ohaa.checkModel("native", { model: current.id });
+                        return window.ohaa.checkModel("local", { transcriber: current.id });
+                      });
+                      say(
+                        result.ok ? t("plaza.check.ok") : `${t("plaza.check.fail")} · ${problemText(result.problem)}`,
+                      );
+                    }}
+                  >
+                    {t("plaza.check.run")}
+                  </Button>
+                ) : null}
+                {current.key && current.key !== "env" ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    onClick={async () => {
+                      const result = await attempt(() => window.ohaa.forgetKey(current.id));
+                      if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                      else say(t("plaza.toast.keyRemoved", { platform: platformName(current) }));
+                      await refresh();
+                    }}
+                  >
+                    {t("plaza.keys.remove")}
+                  </Button>
+                ) : null}
+                {current.hasKeyPage ? (
+                  <Button type="button" variant="secondary" onClick={() => window.ohaa.openKeyPage(current.id)}>
+                    {t("plaza.keys.get")}
+                  </Button>
+                ) : null}
+              </div>
+            </form>
+          ) : null}
+        </div>
+        <p className="mt-4 text-xs text-muted-foreground">{t("plaza.keys.local", { home: setup.home })}</p>
+        <DialogClose label={t("common.close")} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
+  const presets = setup.plaza.presets ?? [];
+  async function enable(preset) {
+    if (!setup.switchable) {
+      say(t("home.mode.locked"));
+      return;
+    }
+    const result = await attempt(() => window.ohaa.setMode(preset.mode, preset.settings));
+    if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+    else say(t("presets.enabled", { name: t(`presets.items.${preset.id}.name`) }));
+    await refresh();
+  }
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogTitle>{t("presets.title")}</DialogTitle>
+        <DialogDescription className="sr-only">{t("presets.title")}</DialogDescription>
+        <ul className="mt-2 max-h-[60vh] overflow-y-auto">
+          {presets.map((preset) => {
+            const platformOf = (id) => setup.plaza.platforms.find((item) => item.id === id) ?? { id, name: id };
+            const downloadOf = (id) => localItems(setup.plaza).find((item) => item.choice === id)?.download ?? null;
+            const missing = preset.problem
+              ? [t.text(preset.problem)]
+              : preset.needs.map((need) => needText(need, { hops: preset.hops, platformOf, downloadOf }));
+            const monthly =
+              preset.monthly == null
+                ? t("presets.costUnknown")
+                : `${t.locale.startsWith("zh") ? "¥" : "$"}${(t.locale.startsWith("zh") ? preset.monthly.cny : preset.monthly.usd).toFixed(2)}`;
+            const download = preset.needs.find((need) => need.kind === "download");
+            const key = preset.needs.find((need) => need.kind === "key");
+            return (
+              <li key={preset.id} className="flex items-center justify-between gap-3 border-t border-border/70 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium">
+                    {t(`presets.items.${preset.id}.name`)} · {modeName(preset.mode)}
+                  </p>
+                  <p className="truncate text-xs text-muted-foreground">
+                    {preset.hops.map((hop) => hop.name).join(" → ")}
+                  </p>
+                  {missing.length > 0 ? <p className="text-xs text-destructive">{missing.join(" · ")}</p> : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-2">
+                  <span className="text-xs text-muted-foreground">{monthly}</span>
+                  {preset.active ? (
+                    <span className="text-xs">{t("plaza.inUse")}</span>
+                  ) : key ? (
+                    <Button size="sm" variant="secondary" onClick={() => onKey(key.platform)}>
+                      {t("plaza.actions.configureKey")}
+                    </Button>
+                  ) : download ? (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={async () => {
+                        const result = await attempt(() => window.ohaa.downloadModel(download.model));
+                        if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                        await refresh();
+                      }}
+                    >
+                      {t("presets.download", {
+                        size: `${Math.round((localItems(setup.plaza).find((item) => item.choice === download.model)?.bytes ?? 0) / 1e6)} MB`,
+                      })}
+                    </Button>
+                  ) : (
+                    <span className="flex gap-2">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={async () => {
+                          const local = preset.settings.transcriber ?? preset.settings.privateTranscriber;
+                          const usesLocal = preset.hops.some((hop) => hop.platform === "local");
+                          const usesCloud = preset.hops.some((hop) => hop.platform !== "local");
+                          if (usesLocal) {
+                            const checked = await attempt(() => window.ohaa.checkTranscriber(local));
+                            if (!checked.ok) {
+                              say(`${t("plaza.check.fail")} · ${problemText(checked.problem)}`);
+                              return;
+                            }
+                          }
+                          if (usesCloud) {
+                            const checked = await attempt(() => window.ohaa.checkModel(preset.mode, preset.settings));
+                            if (!checked.ok) {
+                              say(`${t("plaza.check.fail")} · ${problemText(checked.problem)}`);
+                              return;
+                            }
+                          }
+                          say(t("plaza.check.ok"));
+                        }}
+                      >
+                        {t("plaza.check.run")}
+                      </Button>
+                      <Button size="sm" onClick={() => enable(preset)}>
+                        {t("presets.enable")}
+                      </Button>
+                    </span>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+        <DialogClose label={t("common.close")} />
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function CustomLookupDialog({ open, setup, say, refresh, onOpenChange }) {
+  const lookup = setup.lookup;
+  const [form, setForm] = useState({ url: "", model: "", params: "", apiKey: "" });
+  useEffect(() => {
+    if (!open) return;
+    setForm({
+      url: lookup.customUrl ?? "",
+      model: lookup.model.startsWith("custom/") ? lookup.model.slice("custom/".length) : "",
+      params: lookup.customParams ?? "",
+      apiKey: "",
+    });
+  }, [open, lookup.customUrl, lookup.customParams, lookup.model]);
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent>
+        <DialogTitle>{t("plaza.custom.name")}</DialogTitle>
+        <DialogDescription>{t("plaza.custom.desc")}</DialogDescription>
+        <form
+          className="mt-4 space-y-3"
+          noValidate
+          onSubmit={async (event) => {
+            event.preventDefault();
+            const result = await attempt(() => window.ohaa.saveLookupCustom(form));
+            if (!result.ok || result.result?.ok === false)
+              say(`${t("plaza.actionFailed")} · ${problemText(result.problem ?? result.result?.problem)}`);
+            else {
+              say(t("plaza.lookup.customEnabled"));
+              onOpenChange(false);
+            }
+            await refresh();
+          }}
+        >
+          <Input
+            aria-label={t("plaza.custom.url")}
+            placeholder={t("plaza.custom.urlPlaceholder")}
+            value={form.url}
+            onChange={(event) => setForm({ ...form, url: event.target.value })}
+          />
+          <Input
+            aria-label={t("plaza.custom.model")}
+            placeholder={t("plaza.custom.modelPlaceholder")}
+            value={form.model}
+            onChange={(event) => setForm({ ...form, model: event.target.value })}
+          />
+          <Input
+            aria-label={t("plaza.custom.params")}
+            placeholder={t("plaza.custom.paramsPlaceholder")}
+            value={form.params}
+            onChange={(event) => setForm({ ...form, params: event.target.value })}
+          />
+          <Input
+            type="password"
+            aria-label={t("plaza.lookup.customKey")}
+            placeholder={lookup.customKey ? t("plaza.custom.keyKept") : t("plaza.lookup.customKey")}
+            value={form.apiKey}
+            onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
+          />
+          <div className="flex justify-end gap-2">
+            {lookup.customKey ? (
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={async () => {
+                  const result = await attempt(() => window.ohaa.forgetLookupCustomKey());
+                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                  else say(t("plaza.lookup.keyRemoved"));
+                  await refresh();
+                }}
+              >
+                {t("plaza.lookup.removeKey")}
+              </Button>
+            ) : null}
+            <Button type="submit">{t("plaza.keys.save")}</Button>
+          </div>
+        </form>
+        <DialogClose label={t("common.close")} />
+      </DialogContent>
+    </Dialog>
+  );
+}
