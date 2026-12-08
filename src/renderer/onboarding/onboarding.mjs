@@ -4,19 +4,19 @@ import { recordBlocker } from "../shared/hotkey-editor.mjs";
 import { localize, t } from "../shared/i18n.mjs";
 import { meterLevels, openMicrophone } from "../shared/level-meter.mjs";
 import { describeError, permissionGranted } from "../shared/setup-text.mjs";
-import { engineReady, FEATURES, PERMISSIONS, permissionsOff, stepDone, stepsFor } from "./flow.mjs";
+import { FEATURES, PERMISSIONS, permissionsOff, stepDone, stepsFor } from "./flow.mjs";
 import { actionOfChord, createGesture, helperPassed } from "./key-check.mjs";
 import { createScene, PLAY_MS } from "./scene.mjs";
 
-// 首次引导：开屏 → 功能 → 快捷键 → 权限（只有 Mac）→ 引擎（flow.mjs）。哪一步都能退回去、往前跳、跳过。
+// 首次引导：欢迎（含功能演示）→ 权限（只有 Mac）→ 快捷键 → 引擎（flow.mjs）。哪一步都能退回去、往前跳、跳过。
 // 引导里不选识别方式、不填密钥、不下模型：最后一步把人送到主窗口的引擎页（弹出推荐组合），在那里配。
 // 快捷键那一步两路都认（key-check.mjs）：窗口自己收到的按键，和小帮手转来的（主进程的 onboarding:hotkey）。
 // 状态都在主进程，这里管走到哪一步、每一步怎么画。走完了主进程关掉这个窗口、打开主窗口。
 
 const $ = (id) => document.getElementById(id);
 const STEPS = stepsFor(window.ohaa.platform);
-/** 顶上那几段：开屏不算 */
-const GROUPS = STEPS.filter((step) => step !== "splash");
+/** 顶上那几段：欢迎不算 */
+const GROUPS = STEPS.filter((step) => step !== "welcome");
 /** 麦克风那一行几根电平条，中间的高、两边的矮 */
 const LEVEL_SHAPE = [0.5, 0.8, 1, 0.8, 0.5];
 
@@ -26,8 +26,6 @@ let setup = null;
 let step = null;
 /** 快捷键那一步按到了哪几个功能 */
 const passed = new Set();
-/** 输入监控开了以后，小帮手转来过按键没有 */
-let listenTested = false;
 
 async function refresh() {
   setup = await window.ohaa.getSetup();
@@ -105,7 +103,7 @@ async function loop(start, { pinned = false } = {}) {
   const ticket = ++loopRun;
   await scene.ready;
   let index = FEATURES.indexOf(start);
-  while (ticket === loopRun && step === "features") {
+  while (ticket === loopRun && step === "welcome") {
     const feature = FEATURES[index];
     playing = feature;
     renderFeatures();
@@ -188,10 +186,9 @@ function renderKeys() {
 
 /** 按着的键：同一个键的键帽一起亮；小帮手说正按着哪个功能，那一行的键帽全亮（被它吞掉的键窗口看不到） */
 function lightHeld() {
-  for (const cap of document.querySelectorAll(":is(.key-rows, .grants) kbd[data-code]")) {
-    const row = cap.closest("[data-feature], [data-permission]");
-    const byHelper = row?.dataset.feature ? row.dataset.feature === helperHeld : helperHeld !== null;
-    cap.toggleAttribute("data-down", gesture.held.has(cap.dataset.code) || byHelper);
+  for (const cap of document.querySelectorAll(".key-rows kbd[data-code]")) {
+    const row = cap.closest("[data-feature]");
+    cap.toggleAttribute("data-down", gesture.held.has(cap.dataset.code) || row?.dataset.feature === helperHeld);
   }
 }
 
@@ -246,12 +243,12 @@ window.ohaa.onHotkeyRecording((payload) => {
   renderKeys();
 });
 
-/** 按的这一下认成了哪个功能：快捷键那一步算它按到了；权限那一步算小帮手那一路通了 */
+/** 按的这一下认成了哪个功能：快捷键那一步算它按到了（输入监控通了不通，这一按本身就证明） */
 function pressed(feature) {
   if (step === "keys") {
     passed.add(feature);
     notes.delete(feature);
-  } else if (step === "permissions") listenTested = true;
+  }
   render();
 }
 
@@ -291,12 +288,10 @@ window.ohaa.onOnboardingHotkey((event) => {
   if (feature) pressed(feature);
 });
 
-/** 要不要主进程把热键转到这里（不去开悬浮条、不弹卡片）：快捷键那一步，和权限那一步输入监控开了以后 */
+/** 要不要主进程把热键转到这里（不去开悬浮条、不弹卡片）：只在快捷键那一步、且没在重录时 */
 let capturing = false;
 function syncCapture() {
-  const wanted =
-    (step === "keys" && recording === null) ||
-    (step === "permissions" && permissionGranted("listen", setup.permissions.listen) === true);
+  const wanted = step === "keys" && recording === null;
   if (wanted === capturing) return;
   capturing = wanted;
   window.ohaa.captureHotkey(wanted);
@@ -319,8 +314,7 @@ function renderGrants() {
           text: t("onboarding.permissions.allow"),
           onclick: () => window.ohaa.openPrivacySettings(name),
         });
-      } else
-        state = done(name === "listen" && listenTested ? t("onboarding.keys.passed") : t("onboarding.permissions.on"));
+      } else state = done(t("onboarding.permissions.on"));
       return h(
         "li",
         { "data-permission": name, "data-granted": String(granted === true) },
@@ -334,18 +328,10 @@ function renderGrants() {
   lightHeld();
 }
 
-/** 开了以后当场测的那一块：麦克风出电平；输入监控请人按一下语音输入的键，按过了键帽保持亮着 */
+/** 开了以后当场测的那一块：麦克风出电平。输入监控不用测——快捷键那一步按一下本身就证明小帮手收到了 */
 function check(name) {
   if (name === "microphone") {
     return h("span", { class: "level", id: "level", "aria-hidden": "true" }, ...LEVEL_SHAPE.map(() => h("i")));
-  }
-  if (name === "listen") {
-    return h(
-      "span",
-      { class: "press", "data-await": listenTested ? null : "", "data-tested": listenTested ? "" : null },
-      listenTested ? null : h("span", { text: t("onboarding.permissions.press") }),
-      h("span", { class: "keycaps" }, ...keycaps(chordOf("dictate"))),
-    );
   }
   return h("span");
 }
@@ -393,41 +379,34 @@ function stopMeter() {
 
 // ---------- 引擎 ----------
 
+/** 只列还没做完的：快捷键没按全、权限没开全（只在 Mac 上），各行一个回去的链接；全都做完就不列了 */
 function renderSummary() {
   const off = permissionsOff(setup);
   const untested = FEATURES.filter((feature) => !passed.has(feature)).length;
-  const row = (icon, name, ok, text, target) =>
+  const row = (icon, name, text, target) =>
     h(
       "li",
-      { "data-ok": String(ok) },
+      {},
       svg(icon, "icon row-icon"),
       h("span", { class: "summary-name", text: name }),
-      ok
-        ? done(text)
-        : target
-          ? h("button", { type: "button", class: "link", text, onclick: () => go(target) })
-          : h("span", { class: "status-dot", text }),
+      h("button", { type: "button", class: "link", text, onclick: () => go(target) }),
     );
-  const ready = engineReady(setup);
-  $("summary").replaceChildren(
-    row(
-      "i-keyboard",
-      t("preferences.hotkey"),
-      untested === 0,
-      untested === 0 ? t("onboarding.keys.passed") : t("onboarding.engine.untested", { count: untested }),
-      "keys",
-    ),
-    STEPS.includes("permissions")
+  const rows = [
+    untested > 0
+      ? row("i-keyboard", t("preferences.hotkey"), t("onboarding.engine.untested", { count: untested }), "keys")
+      : null,
+    STEPS.includes("permissions") && off > 0
       ? row(
           "i-shield-check",
           t("preferences.permissions"),
-          off === 0,
-          off === 0 ? t("onboarding.permissions.on") : t("onboarding.engine.missing", { count: off }),
+          t("onboarding.engine.missing", { count: off }),
           "permissions",
         )
       : null,
-    row("i-workflow", t("hub.models"), ready, t(ready ? "onboarding.engine.ready" : "onboarding.engine.unset"), null),
-  );
+  ].filter(Boolean);
+  const summary = $("summary");
+  summary.replaceChildren(...rows);
+  summary.hidden = rows.length === 0;
 }
 
 // ---------- 走到哪一步 ----------
@@ -451,7 +430,7 @@ function renderWhere() {
 
 /** 离开、进入某一步时要做的 */
 const leave = {
-  features: () => {
+  welcome: () => {
     loopRun += 1;
     scene.stop();
   },
@@ -462,7 +441,7 @@ const leave = {
   permissions: () => stopMeter(),
 };
 const enter = {
-  features: () => loop(playing),
+  welcome: () => loop(playing),
 };
 
 function go(next) {
@@ -486,7 +465,7 @@ function render() {
   syncCapture();
   renderGroups();
   renderWhere();
-  if (step === "features") renderFeatures();
+  if (step === "welcome") renderFeatures();
   if (step === "keys") renderKeys();
   if (step === "permissions") {
     renderGrants();
@@ -495,22 +474,21 @@ function render() {
   }
   if (step === "engine") renderSummary();
 
-  // 底下：返回（开屏没有）、跳过引导、继续。开屏有自己的"开始"，引擎页有自己的"前往引擎"。
-  // 开屏的"继续"只是看不见、照样占着位置：不然"跳过引导"在开屏挪到最右边，到下一步又往左挪
+  // 底下：返回（第一步没有）、跳过引导、继续。引擎页有自己的"前往引擎"，不出"继续"；
+  // 第一步的"返回"只是看不见、照样占着位置：不然"跳过引导"在这一步挪到最右边，到下一步又往左挪
   $("back").style.visibility = step === STEPS[0] ? "hidden" : "visible";
   $("skip-all").hidden = step === "engine";
   const next = $("next");
   next.hidden = step === "engine";
-  next.style.visibility = step === "splash" ? "hidden" : "visible";
-  // 这一步做完了"继续"是主按钮，没做完写"稍后配置"（照样能往下走）
+  // 这一步做完了"继续"是主按钮，没做完写"稍后配置"（照样能往下走）；欢迎那一步的"继续"就是"开始"
   const finished = stepDone(step, { passed, setup });
-  next.textContent = t(finished ? "onboarding.next" : "onboarding.skip");
+  next.textContent =
+    step === "welcome" ? t("onboarding.splash.start") : t(finished ? "onboarding.next" : "onboarding.skip");
   next.classList.toggle("primary", finished);
 }
 
 // ---------- 用户的操作 ----------
 
-$("start").addEventListener("click", () => go("features"));
 $("back").addEventListener("click", () => goBy(-1));
 $("next").addEventListener("click", () => goBy(1));
 $("skip-all").addEventListener("click", () => window.ohaa.finishOnboarding());

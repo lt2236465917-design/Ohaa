@@ -2,6 +2,7 @@
 //   { type: "show", view, feature, keys, to }   换成这种样子；feature 是 dictate / translate，keys 是这个功能的组合（code），
 //                                               to 是语音翻译那个胶囊上写的目标语言
 //   { type: "level", value }                     正在听时的一个瞬时音量（0–1）
+//   { type: "preview", text }                    录音时的暂定文字，null 清掉
 //   { type: "hide" }
 // 加载好了先报一声 bar-ready，引导页等到它才开始放
 import { chordKeycaps } from "../../../hotkeys/chord.mjs";
@@ -28,6 +29,7 @@ window.addEventListener("message", ({ source, data }) => {
     } else ui.setFeature({ chip: null, finishing: null });
     ui.show(data.view);
   } else if (data?.type === "level") ui.level(data.value);
+  else if (data?.type === "preview") ui.setPreview(data.text);
   else if (data?.type === "hide") ui.show("hidden");
 });
 parent.postMessage({ type: "bar-ready" }, "*");

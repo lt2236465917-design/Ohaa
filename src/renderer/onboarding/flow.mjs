@@ -1,8 +1,8 @@
 import { keyMissing, permissionGranted } from "../shared/setup-text.mjs";
 
 // 首次引导走哪几步、每一步什么时候算做完。纯函数，不碰页面。
-// 开屏 → 功能 → 快捷键 → 权限（只有 Mac）→ 引擎。引导里不选识别方式、不填密钥、不下模型，这些都在主窗口的引擎页做；
-// 这里只演示三个功能、检查快捷键按不按得到、开权限，最后把人送到引擎页。
+// 欢迎（含功能演示）→ 权限（只有 Mac）→ 快捷键 → 引擎。引导里不选识别方式、不填密钥、不下模型，这些都在主窗口的引擎页做；
+// 这里只演示三个功能、开权限、检查快捷键按不按得到，最后把人送到引擎页。
 
 /** 三个功能，按这个顺序演示、检查 */
 export const FEATURES = Object.freeze(["dictate", "translate", "lookup"]);
@@ -12,9 +12,7 @@ export const PERMISSIONS = Object.freeze(["microphone", "listen", "trusted"]);
 
 /** @param {string} platform process.platform */
 export const stepsFor = (platform) =>
-  platform === "win32"
-    ? ["splash", "features", "keys", "engine"]
-    : ["splash", "features", "keys", "permissions", "engine"];
+  platform === "win32" ? ["welcome", "keys", "engine"] : ["welcome", "permissions", "keys", "engine"];
 
 /** 还没开的权限有几项；还在查的（小帮手没报上来）也算没开 */
 export const permissionsOff = (setup) =>

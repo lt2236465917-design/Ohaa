@@ -1,7 +1,7 @@
 import { t } from "../shared/i18n.mjs";
 
-// 首次引导"功能"那一步的演示画面：用代码画的一小块屏幕，按时间线放一遍某个功能。不加外框，窗口直接浮在引导页的底上。
-//   语音输入、语音翻译：左边是口述的原话一个字一个字出来，右边一个聊天窗口；底下是真的悬浮条（demo/bar.html），
+// 首次引导"欢迎"那一步的演示画面：用代码画的一小块屏幕，按时间线放一遍某个功能。不加外框，窗口直接浮在引导页的底上。
+//   语音输入、语音翻译：一个聊天窗口；底下是真的悬浮条（demo/bar.html），说的话经悬浮条的暂定文字一段一段出来，
 //     说完整理好的字一次落进输入框（App 是粘贴进去的，不是一个字一个字打）。
 //   划词翻译：一个文档窗口，指针划过一句，按键后真的划词卡片（demo/card.html）在选区下方弹出。
 // 画面按 880×410 画，整体按容器宽度缩放；悬浮条、卡片是 iframe，跟着一起缩。
@@ -22,7 +22,6 @@ const TRANSLATE_TO = [OTHER, "ja"];
 const svgIcon = (path) => `<svg viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
 // 图标：lucide（ISC 许可），和 App 同一套
 const ICON = {
-  mic: svgIcon('<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/>'),
   send: svgIcon(
     '<path d="M3.714 3.048a.498.498 0 0 0-.683.627l2.843 7.627a2 2 0 0 1 0 1.396l-2.842 7.627a.498.498 0 0 0 .682.627l18-8.5a.5.5 0 0 0 0-.904z"/><path d="M6 12h16"/>',
   ),
@@ -106,10 +105,6 @@ export function createScene(host, { platform, chords }) {
           </div>
         </div>
       </section>
-      <aside class="speech" aria-hidden="true">
-        <p class="speech-label"><span class="speech-mic">${ICON.mic}</span>${say("spoken")}<span class="live"></span></p>
-        <p class="speech-text" data-slot="said"></p>
-      </aside>
       <section class="app doc" aria-hidden="true">
         <header class="titlebar">${titlebar(platform)}<span class="title">${say("lookup.title")} · ${say("lookup.site")}</span></header>
         <nav class="toc">${TOC.map((id) => `<span${id === "start" ? ' class="on"' : ""}>${say(`lookup.toc.${id}`)}</span>`).join("")}</nav>
@@ -175,6 +170,7 @@ export function createScene(host, { platform, chords }) {
     clearInterval(levelTimer);
     host.dataset.feature = feature;
     host.dataset.phase = "idle";
+    toBar({ type: "preview", text: null });
     toBar({ type: "hide" });
     toCard({ type: "show", phase: "hidden" });
     if (feature === "lookup") {
@@ -191,7 +187,6 @@ export function createScene(host, { platform, chords }) {
     slot("incoming").textContent = t(`onboarding.scene.${feature}.incoming`);
     slot("placeholder").textContent = t("onboarding.scene.message", { name: contact });
     slot("typed").textContent = "";
-    slot("said").replaceChildren();
   }
 
   /** 选区每一行在画布上的位置（getClientRects 量的是缩放后的，除回去） */
@@ -265,20 +260,20 @@ export function createScene(host, { platform, chords }) {
     host.dataset.phase = "speaking";
     bar("recording");
     speak(ticket);
-    const said = slot("said");
+    // 说的话走悬浮条的暂定文字：每多一段发一次，和真的悬浮条一个样子
     const parts = tokens(t(`onboarding.scene.${feature}.said`));
     const step = 2900 / parts.length;
+    let said = "";
     for (const part of parts) {
-      const span = document.createElement("span");
-      span.textContent = part;
-      said.append(span);
-      requestAnimationFrame(() => span.classList.add("on"));
+      said += part;
+      toBar({ type: "preview", text: said });
       await sleep(step, ticket);
     }
     await sleep(500, ticket);
     clearInterval(levelTimer);
     onPress();
     host.dataset.phase = "finishing";
+    toBar({ type: "preview", text: null });
     bar("finishing");
     await sleep(1200, ticket);
     host.dataset.phase = "written";

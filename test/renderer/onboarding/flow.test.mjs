@@ -9,9 +9,9 @@ const setup = (overrides = {}) => ({
   ...overrides,
 });
 
-test("Mac 多一步权限，Windows 没有；开屏总在最前、引擎总在最后", () => {
-  assert.deepEqual(stepsFor("darwin"), ["splash", "features", "keys", "permissions", "engine"]);
-  assert.deepEqual(stepsFor("win32"), ["splash", "features", "keys", "engine"]);
+test("Mac 多一步权限，Windows 没有；欢迎总在最前、引擎总在最后；权限在快捷键前面开", () => {
+  assert.deepEqual(stepsFor("darwin"), ["welcome", "permissions", "keys", "engine"]);
+  assert.deepEqual(stepsFor("win32"), ["welcome", "keys", "engine"]);
 });
 
 test("三个功能按语音输入、语音翻译、划词翻译排", () => {
@@ -35,8 +35,8 @@ test("权限三项都开了才算做完；还在查的（null）不算开了", (
   );
 });
 
-test("开屏、功能、引擎没有要做完的", () => {
-  for (const step of ["splash", "features", "engine"]) {
+test("欢迎、引擎没有要做完的", () => {
+  for (const step of ["welcome", "engine"]) {
     assert.equal(stepDone(step, { passed: new Set(), setup: setup() }), true);
   }
 });

@@ -1079,10 +1079,10 @@ export default {
   },
 
   onboarding: {
-    groups: { features: "功能", keys: "快捷键", permissions: "权限", engine: "引擎" },
-    // 口号：开屏、功能两页的大标题，和官网首屏的一样
+    groups: { keys: "快捷键", permissions: "权限", engine: "引擎" },
+    // 口号：欢迎页的大标题，和官网首屏的一样
     intro: { soft: "口述成文，", title: "划词即译" },
-    splash: { line: "语音输入、语音翻译、划词翻译，一个快捷键直达", start: "开始" },
+    splash: { start: "开始" },
     keys: {
       soft: "检查",
       title: "快捷键",
@@ -1096,17 +1096,13 @@ export default {
       title: "三项权限",
       allow: "允许",
       on: "已开启",
-      press: "按一下",
-      history: "历史只存本机",
-      audio: "录音只发所选模型",
-      key: "密钥加密存本机",
+      privacy: "录音只发给你选的模型，历史和密钥只存在这台 Mac",
     },
     engine: {
       soft: "最后，",
       title: "配置引擎",
       untested: "{count} 项未检测",
       missing: "{count} 项未开启",
-      ready: "已配置",
       unset: "未配置",
       go: "前往引擎",
       later: "稍后配置",
@@ -1120,7 +1116,6 @@ export default {
     skipAll: "跳过引导",
     // 功能演示（onboarding/scene.mjs）：一个聊天窗口、一个文档窗口里的字
     scene: {
-      spoken: "口述",
       today: "今天",
       message: "发消息给 {name}",
       rail: { home: "首页", messages: "私信", activity: "动态", docs: "文档" },

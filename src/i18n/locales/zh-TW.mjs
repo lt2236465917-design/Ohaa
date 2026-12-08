@@ -1267,7 +1267,6 @@ export default {
   },
   "onboarding": {
     "groups": {
-      "features": "功能",
       "keys": "快捷鍵",
       "permissions": "權限",
       "engine": "引擎"
@@ -1277,7 +1276,6 @@ export default {
       "title": "劃詞即譯"
     },
     "splash": {
-      "line": "語音輸入、語音翻譯、劃詞翻譯，一個快捷鍵直達",
       "start": "開始"
     },
     "keys": {
@@ -1293,17 +1291,13 @@ export default {
       "title": "三項權限",
       "allow": "允許",
       "on": "已開啟",
-      "press": "按一下",
-      "history": "歷史只存本機",
-      "audio": "錄音只發所選模型",
-      "key": "金鑰加密存本機"
+      "privacy": "錄音只發給你選的模型，歷史和金鑰只存在這臺 Mac"
     },
     "engine": {
       "soft": "最後，",
       "title": "配置引擎",
       "untested": "{count} 項未檢測",
       "missing": "{count} 項未開啟",
-      "ready": "已配置",
       "unset": "未配置",
       "go": "前往引擎",
       "later": "稍後配置"
@@ -1314,7 +1308,6 @@ export default {
     "skip": "稍後配置",
     "skipAll": "跳過引導",
     "scene": {
-      "spoken": "口述",
       "today": "今天",
       "message": "發訊息給 {name}",
       "rail": {

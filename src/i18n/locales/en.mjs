@@ -1112,11 +1112,10 @@ export default {
   },
 
   onboarding: {
-    groups: { features: "Features", keys: "Shortcuts", permissions: "Permissions", engine: "Engine" },
-    // 口号：开屏、功能两页的大标题，和官网首屏的一样
+    groups: { keys: "Shortcuts", permissions: "Permissions", engine: "Engine" },
+    // 口号：欢迎页的大标题，和官网首屏的一样
     intro: { soft: "Speak it written. ", title: "Select to translate." },
     splash: {
-      line: "Voice input, voice translation and selection translation, one shortcut away",
       start: "Get started",
     },
     keys: {
@@ -1132,17 +1131,13 @@ export default {
       title: "permissions",
       allow: "Allow",
       on: "On",
-      press: "Press",
-      history: "History stays on this Mac",
-      audio: "Audio goes only to your model",
-      key: "Keys encrypted on this Mac",
+      privacy: "Audio goes only to the model you choose. History and keys stay on this Mac.",
     },
     engine: {
       soft: "Last, ",
       title: "set up the engine",
       untested: "{count} untested",
       missing: "{count} off",
-      ready: "Set up",
       unset: "Not set up",
       go: "Open Engine",
       later: "Set up later",
@@ -1155,7 +1150,6 @@ export default {
     skipAll: "Skip setup",
     // 功能演示（onboarding/scene.mjs）：一个聊天窗口、一个文档窗口里的字
     scene: {
-      spoken: "Spoken",
       today: "Today",
       message: "Message {name}",
       rail: { home: "Home", messages: "DMs", activity: "Activity", docs: "Docs" },

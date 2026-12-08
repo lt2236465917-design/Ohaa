@@ -23,7 +23,7 @@ body {
   -webkit-app-region: drag;
 }
 
-body[data-step="splash"] .steps {
+body[data-step="welcome"] .steps {
   visibility: hidden;
 }
 
@@ -117,7 +117,7 @@ body[data-step="splash"] .steps {
   color: var(--ink-2);
 }
 
-/* 开屏的"开始"、引擎页的"前往引擎"：大一号，宽一些 */
+/* 引擎页的"前往引擎"、"稍后配置"：大一号，宽一些 */
 .button.big {
   min-width: 13rem;
   height: var(--control-lg);
@@ -155,8 +155,7 @@ body[data-step="splash"] .steps {
 }
 
 .key-test[data-pressed] .keycap,
-.keycap[data-down],
-.press[data-tested] .keycap {
+.keycap[data-down] {
   color: var(--on-primary);
   background: var(--primary);
   box-shadow: none;
@@ -168,8 +167,7 @@ body[data-step="splash"] .steps {
 }
 
 /* 等人按：键帽一明一暗 */
-.key-rows [data-await] .keycap:not([data-down]),
-.press[data-await] .keycap:not([data-down]) {
+.key-rows [data-await] .keycap:not([data-down]) {
   animation: await 1.6s ease-in-out infinite;
 }
 
@@ -181,63 +179,17 @@ body[data-step="splash"] .steps {
   }
 }
 
-/* ---------- 开屏：图标、名字、口号、一行介绍、开始 ---------- */
+/* ---------- 欢迎：小图标、口号、演示、底下三个功能一排 ---------- */
 
-.step.splash {
-  align-items: center;
-  text-align: center;
-  animation: none;
+/* 比别的一步窄一点：图标 + 标题 + 演示 + 键位一排，一屏放得下 */
+.step.stacked.welcome {
+  width: min(100%, 44rem);
 }
 
-/* 依次浮上来：图标先到，字跟着，按钮最后 */
-.splash > * {
-  animation: rise-in var(--dur-slow) var(--ease-out) backwards;
-}
-
-.splash > :nth-child(2) {
-  animation-delay: 60ms;
-}
-
-.splash > :nth-child(3) {
-  animation-delay: 120ms;
-}
-
-.splash > :nth-child(4) {
-  animation-delay: 180ms;
-}
-
-.splash > :nth-child(5) {
-  animation-delay: 260ms;
-}
-
-@keyframes rise-in {
-  from {
-    opacity: 0;
-    translate: 0 10px;
-  }
-}
-
-.splash-icon {
-  width: 112px;
-  height: 112px;
-  margin-bottom: 1.25rem;
-  filter: drop-shadow(0 20px 32px color-mix(in oklch, var(--primary) 26%, transparent));
-}
-
-.splash-name {
-  margin: 0 0 0.75rem;
-  font-size: var(--text-heading);
-  font-weight: var(--weight-semibold);
-  color: var(--ink-2);
-}
-
-.splash .step-title {
-  margin-bottom: 0.75rem;
-}
-
-.splash-line {
-  margin: 0 0 2.25rem;
-  color: var(--ink-2);
+.welcome-icon {
+  width: 48px;
+  height: 48px;
+  margin-bottom: var(--space-2);
 }
 
 /* ---------- 功能：标题、演示、底下三个功能一排 ---------- */
@@ -383,7 +335,7 @@ body[data-step="splash"] .steps {
   }
 }
 
-/* 权限：一行一项；麦克风那一行多一排电平，输入监控那一行多一句"按一下"和键帽 */
+/* 权限：一行一项；麦克风那一行多一排电平 */
 .grants {
   margin: 0;
   padding: 0;
@@ -435,37 +387,14 @@ body[data-step="splash"] .steps {
   transition: height 80ms linear;
 }
 
-.press {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--text-body);
-  color: var(--ink-2);
-}
-
-/* 三条隐私说明：一个图标一句话 */
-.privacy {
-  display: grid;
-  gap: 0.5rem;
+/* 隐私说明：一句小字 */
+.privacy-line {
   margin: 2.5rem 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-.privacy li {
-  display: flex;
-  align-items: center;
-  gap: 0.5rem;
-  font-size: var(--text-body);
+  font-size: var(--text-micro);
   color: var(--ink-2);
 }
 
-.privacy .icon {
-  width: 1rem;
-  height: 1rem;
-}
-
-/* ---------- 引擎：哪些齐了，去引擎页 ---------- */
+/* ---------- 引擎：还差什么，去引擎页 ---------- */
 
 .summary {
   margin: 0 0 2rem;
@@ -489,24 +418,6 @@ body[data-step="splash"] .steps {
 .summary .link {
   color: var(--problem);
   text-decoration-color: color-mix(in oklch, var(--problem) 40%, transparent);
-}
-
-/* 未配置：一个小圆点加字 */
-.status-dot {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  color: var(--problem);
-}
-
-.status-dot::before {
-  content: "";
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
 }
 
 .engine-actions {
@@ -567,9 +478,7 @@ body[data-step="splash"] .steps {
   }
 
   .step,
-  .splash > *,
   .key-rows [data-await] .keycap,
-  .press[data-await] .keycap,
   .chord-prompt {
     animation: none;
   }

@@ -1,5 +1,5 @@
-/* 首次引导"功能"那一步的演示画面（scene.mjs）。不加外框：别的应用的窗口直接浮在引导页的底上，是画面里唯一的一个框；
-   窗口里不再套框（消息不用气泡），口述的原话是一段字，不装进卡片。
+/* 首次引导"欢迎"那一步的演示画面（scene.mjs）。不加外框：别的应用的窗口直接浮在引导页的底上，是画面里唯一的一个框；
+   窗口里不再套框（消息不用气泡）。
    悬浮条、划词卡片是真页面嵌进来的（demo/）。颜色只用主题的 token。画面按 880×410 的像素画，整体缩放，所以尺寸写 px */
 
 /* 宽度由引导页定（撑满 onboarding.css 的 .step.stacked），高度按比例由 scene.mjs 写 */
@@ -80,7 +80,8 @@
 .scene .chat {
   --chrome: color-mix(in oklch, var(--bar-surface) 84%, var(--primary));
   top: 6px;
-  left: 264px;
+  /* 画面正中：(880 − 608) / 2 */
+  left: 136px;
   width: 608px;
   height: 318px;
   grid-template-columns: 68px minmax(0, 1fr);
@@ -370,97 +371,6 @@
   }
 }
 
-.speech .speech-mic svg {
-  width: 17px;
-  height: 17px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-/* ---------- 口述的原话：一段字，不装卡片 ---------- */
-
-.speech {
-  position: absolute;
-  top: 104px;
-  left: 8px;
-  display: none;
-  width: 228px;
-}
-
-.scene:is([data-feature="dictate"], [data-feature="translate"]) .speech {
-  display: block;
-}
-
-.speech-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 0 0 8px;
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  color: var(--ink-2);
-  opacity: 0.6;
-  transition: opacity var(--dur-slow) var(--ease-out);
-}
-
-.scene:is([data-phase="speaking"], [data-phase="finishing"], [data-phase="written"]) .speech-label {
-  opacity: 1;
-}
-
-.speech-mic {
-  display: inline-grid;
-  color: var(--primary);
-}
-
-/* 正在听：标签后面一个会呼吸的小圆点 */
-.live {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--ok);
-  opacity: 0;
-}
-
-.scene[data-phase="speaking"] .live {
-  opacity: 1;
-  animation: breathe 1.2s ease-in-out infinite;
-}
-
-@keyframes breathe {
-  50% {
-    opacity: 0.3;
-  }
-}
-
-.speech-text {
-  margin: 0;
-  font-size: var(--text-heading);
-  line-height: 1.6;
-  color: var(--ink);
-  transition: color var(--dur-slow) var(--ease-out);
-}
-
-.speech-text span {
-  opacity: 0;
-  filter: blur(3px);
-  transition:
-    opacity var(--dur-base) var(--ease-out),
-    filter var(--dur-base) var(--ease-out);
-}
-
-.speech-text span.on {
-  opacity: 1;
-  filter: none;
-}
-
-/* 说完了：原话淡一点，眼睛移到输入框里 */
-.scene:is([data-phase="finishing"], [data-phase="written"]) .speech-text {
-  color: var(--ink-2);
-}
-
 /* ---------- 文档窗口：划词翻译 ----------
    一个文档站：左边一栏目录（当前页加粗），右边正文：面包屑、标题、两段字 */
 
@@ -580,7 +490,7 @@
 
 /* 悬浮条摆在聊天窗口正下方（真的悬浮条在屏幕底部正中，画面里窗口就是“屏幕”的主角） */
 .demo-bar {
-  left: calc(264px + (608px - 600px) / 2);
+  left: calc(136px + (608px - 600px) / 2);
   bottom: 0;
 }
 
@@ -595,15 +505,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .speech-label,
-  .speech-text,
-  .speech-text span,
   .pointer {
     transition-duration: 1ms;
   }
 
-  .caret,
-  .live {
+  .caret {
     animation: none;
   }
 }
