@@ -289,8 +289,84 @@ async function shotsBar() {
     await page.waitForSelector(barView("learn"));
     await page.waitForTimeout(SETTLE_MS);
     await shot(page, "bar-learn");
+
+    // done 的序列帧：进 done 后的 0/80/160/320/600ms，看收窄的过渡
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "hold" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("finishing"), { timeout: 15_000 });
+    await server({ type: "release" });
+    await page.waitForSelector(barView("done"), { timeout: 15_000 });
+    await shot(page, "bar-done-seq-0");
+    let at = 0;
+    for (const ms of [80, 160, 320, 600]) {
+      await page.waitForTimeout(ms - at);
+      at = ms;
+      await shot(page, `bar-done-seq-${ms}`);
+    }
+    await keyUp("dictate");
+
+    // error 的序列帧：进 error 后的 0/60/120/180/240ms，看抖一下的动画
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "error" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("error"), { timeout: 15_000 });
+    await shot(page, "bar-error-seq-0");
+    at = 0;
+    for (const ms of [60, 120, 180, 240]) {
+      await page.waitForTimeout(ms - at);
+      at = ms;
+      await shot(page, `bar-error-seq-${ms}`);
+    }
+    await keyUp("dictate");
+
+    // 减弱动态效果：收窄不做过渡、出错不抖，直接到最终样子
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "hold" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("finishing"), { timeout: 15_000 });
+    await server({ type: "release" });
+    await page.waitForSelector(barView("done"), { timeout: 15_000 });
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-reduced-done");
+    await keyUp("dictate");
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "error" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("error"), { timeout: 15_000 });
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-reduced-error");
+    await keyUp("dictate");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
   } finally {
     await app.close();
+  }
+
+  // 英文的出错提示会折成两行：盒子的右边不能空出一大块
+  const en = await launch("bar-harness.mjs", { OHAA_UI_LOCALE: "en" });
+  try {
+    const enPage = await en.firstWindow();
+    watch(enPage, "bar-en");
+    await fakeMicrophone(enPage);
+    const enEmit = (channel, payload) => enPage.evaluate(([c, p]) => window.ohaa.__emit(c, p), [channel, payload]);
+    await enPage.waitForFunction(() => window.ohaa.__hasListener("input"));
+    await enPage.evaluate(() => window.ohaa.__server({ type: "finish", mode: "error" }));
+    await enEmit("input", { event: "binding", action: "dictate", down: true, chord: 0 });
+    await enPage.waitForSelector(barView("starting"));
+    await enEmit("input", { event: "binding", action: "dictate", down: false, chord: 0 });
+    await enPage.waitForSelector(barView("recording"), { timeout: 15_000 });
+    await enEmit("input", { event: "binding", action: "dictate", down: true, chord: 0 });
+    await enPage.waitForSelector(barView("error"), { timeout: 15_000 });
+    await enPage.waitForTimeout(SETTLE_MS);
+    await shot(enPage, "bar-error-en");
+    await enEmit("input", { event: "binding", action: "dictate", down: false, chord: 0 });
+  } finally {
+    await en.close();
   }
 }
 
