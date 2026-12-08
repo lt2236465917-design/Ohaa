@@ -682,6 +682,7 @@ export default {
   },
   "plaza": {
     "title": "引擎",
+    "lede": "選擇識別方式和模型",
     "segments": {
       "label": "引擎分段",
       "voice": "語音",

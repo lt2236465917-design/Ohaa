@@ -584,6 +584,7 @@ export default {
   // The Engine page in the sidebar (renderer/hub/engine/)
   plaza: {
     title: "Engine",
+    lede: "Choose how speech is recognized and which model to use",
     segments: { label: "Engine sections", voice: "Voice", lookup: "Selection" },
     lookup: {
       testedTip: "Evaluated on a batch of selection samples",

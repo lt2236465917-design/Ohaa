@@ -568,6 +568,7 @@ export default {
   // 说明写成名词短语、用" · "连起来，不写"能用"这类口语
   plaza: {
     title: "引擎",
+    lede: "选择识别方式和模型",
     // 标题旁的两段（engine/page.mjs）：语音是三种识别方式的树，划词只有厂商、型号（engine/lookup.mjs）
     segments: { label: "引擎分段", voice: "语音", lookup: "划词" },
     lookup: {

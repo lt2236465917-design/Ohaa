@@ -1,23 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import AIModelSelector from "@/components/kokonut/ai-model-selector";
-import { PromptSuggestion } from "@/components/prompt-kit/prompt-suggestion";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/prompt-kit/reasoning";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
-import {
-  localItems,
-  locateLookup,
-  locateRole,
-  modelsForLookup,
-  modelsForRole,
-  optionId,
-  voiceRoles,
-} from "@/lib/engine-models";
+import { localItems, locateLookup, locateRole, modelsForLookup, modelsForRole, voiceRoles } from "@/lib/engine-models";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
 import { PageHeader } from "@/shell";
-import { itemName, MODE_ORDER, modeName, roleName, searchPlaza } from "../../../hub/engine/plaza-view.mjs";
+import { itemName, MODE_ORDER, modeName, roleName } from "../../../hub/engine/plaza-view.mjs";
 import { needText } from "../../../hub/route-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 
@@ -25,7 +16,6 @@ export function Engine({ setup, say, refresh, engineCue }) {
   const [section, setSection] = useState("voice");
   const [via, setVia] = useState({});
   const [lookupVia, setLookupVia] = useState({});
-  const [query, setQuery] = useState("");
   const [keysOpen, setKeysOpen] = useState(false);
   const [openKey, setOpenKey] = useState(null);
   const [presetsOpen, setPresetsOpen] = useState(false);
@@ -212,14 +202,15 @@ export function Engine({ setup, say, refresh, engineCue }) {
     });
   }
 
-  const hits = query.trim() ? searchPlaza(plaza, query).slice(0, 8) : [];
   const configured = plaza.platforms.filter((item) => item.key).length;
+  const wayProblem = plaza.ways[plaza.mode]?.problem ?? null;
 
   return (
     <section aria-labelledby="models-title">
       <PageHeader
         id="models-title"
         title={t("plaza.title")}
+        lede={t("plaza.lede")}
         tools={
           <>
             <fieldset className="segmented m-0 border-0" aria-label={t("plaza.segments.label")}>
@@ -244,43 +235,8 @@ export function Engine({ setup, say, refresh, engineCue }) {
           </>
         }
       />
-      <Input
-        className="mb-4"
-        type="search"
-        value={query}
-        placeholder={t("plaza.search")}
-        aria-label={t("plaza.search")}
-        onChange={(event) => setQuery(event.target.value)}
-      />
-      {hits.length > 0 ? (
-        <div className="mb-6 space-y-1">
-          {hits.map((hit) => {
-            const name = `${roleName(hit.role)} · ${itemName(hit.group, hit.item, { withBuild: true })}`;
-            return (
-              <PromptSuggestion
-                key={`${hit.role}-${hit.group.id}-${hit.item.name ?? hit.item.choice}`}
-                highlight={query}
-                onClick={() =>
-                  applyRole(hit.role, {
-                    model: optionId(hit.group, hit.item),
-                    effort:
-                      hit.group.kind === "cloud"
-                        ? (hit.group.channels.find((id) => plaza.platforms.find((item) => item.id === id)?.key) ??
-                          hit.group.channels[0])
-                        : hit.item.backend || "local",
-                  })
-                }
-              >
-                {name}
-              </PromptSuggestion>
-            );
-          })}
-        </div>
-      ) : query.trim() ? (
-        <p className="mb-6 text-sm text-muted-foreground">{t("plaza.empty.title")}</p>
-      ) : null}
       {section === "voice" ? (
-        <div className="space-y-5">
+        <div className="flex flex-col gap-3.5">
           <fieldset className="m-0 grid grid-cols-3 gap-3 border-0 p-0" aria-label={t("plaza.columns.modes")}>
             {MODE_ORDER.map((mode) => (
               <button
@@ -291,37 +247,40 @@ export function Engine({ setup, say, refresh, engineCue }) {
                 disabled={!setup.switchable && plaza.mode !== mode}
                 onClick={() => switchMode(mode)}
               >
-                <span className="flex w-full items-center justify-between gap-2 text-sm font-semibold">
-                  <span>{modeName(mode)}</span>
-                  {plaza.mode === mode ? <span className="dot" data-tone="ok" /> : null}
-                </span>
+                <span className="text-sm font-semibold">{modeName(mode)}</span>
                 <span className="text-xs leading-relaxed text-muted-foreground">{t(`plaza.modeDesc.${mode}`)}</span>
               </button>
             ))}
           </fieldset>
           {!setup.switchable ? <p className="text-sm text-muted-foreground">{t("home.mode.locked")}</p> : null}
-          {gaps(setup, plaza.mode).length > 0 ? (
-            <p className="text-sm text-destructive">{gaps(setup, plaza.mode).join(" · ")}</p>
-          ) : null}
-          {voiceRoles(plaza.mode).map((role) => {
+          {voiceRoles(plaza.mode).map((role, index) => {
             const pack = modelsForRole(plaza, role, via);
             if (pack.options.length === 0) return null;
+            // 选定那项差什么（没下载 / 没密钥 / 自定义没配好），差就在选择器下面给一行能直接处理的提示
+            const chosen = pack.value ? locateRole(plaza, role, pack.value.model, via, pack.value.effort) : null;
+            const blocker = chosen ? chosen.view.blocker(role, chosen.group, chosen.item) : null;
             return (
               <div key={role} className="card">
-                <div className="mb-2 flex items-center justify-between gap-3">
-                  <h2 className="text-sm font-medium">{roleName(role)}</h2>
+                <div className="flex items-center gap-3">
+                  <div className="min-w-0 flex-1">
+                    <AIModelSelector
+                      models={pack.options}
+                      value={pack.value ?? undefined}
+                      onChange={(selection) => applyRole(role, selection)}
+                      effortLabel={t("plaza.channel.label")}
+                      modelLabel={t("plaza.modelLabel")}
+                      placement="down"
+                    />
+                  </div>
                   <Button size="sm" variant="ghost" onClick={() => checkRole(role)}>
                     {t("plaza.check.run")}
                   </Button>
                 </div>
-                <AIModelSelector
-                  models={pack.options}
-                  value={pack.value ?? undefined}
-                  onChange={(selection) => applyRole(role, selection)}
-                  effortLabel={t("plaza.channel.label")}
-                  modelLabel={t("plaza.modelLabel")}
-                  placement="down"
-                />
+                <h2 className="sr-only">{roleName(role)}</h2>
+                {index === 0 && wayProblem ? (
+                  <p className="mt-2 text-xs text-muted-foreground">{t.text(wayProblem)}</p>
+                ) : null}
+                <BlockerNotice blocker={blocker} item={chosen?.item} onAct={() => applyRole(role, pack.value)} />
                 <ModelFacts role={role} view={pack.view} />
               </div>
             );
@@ -329,13 +288,15 @@ export function Engine({ setup, say, refresh, engineCue }) {
           <LocalModels plaza={plaza} say={say} refresh={refresh} />
         </div>
       ) : (
-        <LookupSection
-          setup={setup}
-          lookupVia={lookupVia}
-          onChange={applyLookup}
-          onCustom={() => setCustomOpen(true)}
-          say={say}
-        />
+        <div className="flex flex-col gap-3.5">
+          <LookupSection
+            setup={setup}
+            lookupVia={lookupVia}
+            onChange={applyLookup}
+            onCustom={() => setCustomOpen(true)}
+            say={say}
+          />
+        </div>
       )}
       {check ? (
         <div className="mt-8">
@@ -371,6 +332,57 @@ export function Engine({ setup, say, refresh, engineCue }) {
   );
 }
 
+/** 细进度条：本机模型/选定项下载时共用 */
+function DownloadProgress({ download }) {
+  const percent = download?.total ? Math.min(100, Math.floor((download.received / download.total) * 100)) : 0;
+  return (
+    <span className="flex items-center gap-3">
+      <span
+        role="progressbar"
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent}
+        aria-label={t("plaza.state.downloading")}
+        className="h-1 w-24 overflow-hidden rounded-full bg-[var(--fill-strong)]"
+      >
+        <span className="block h-full rounded-full bg-[var(--primary)]" style={{ width: `${percent}%` }} />
+      </span>
+      <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">{percent}%</span>
+    </span>
+  );
+}
+
+/** 选定那项还差什么的一行：左边 muted 说明，右边一键处理（下载 / 配密钥 / 配自定义）；下载中只给进度 */
+const BLOCKER_TEXT = {
+  download: "plaza.state.notDownloaded",
+  key: "plaza.notice.noKey",
+  custom: "plaza.notice.custom",
+};
+const BLOCKER_ACTION = { key: "plaza.actions.configureKey", custom: "plaza.actions.configure" };
+
+function BlockerNotice({ blocker, item, onAct }) {
+  if (blocker === "downloading") {
+    return (
+      <div className="mt-2 flex justify-end">
+        <DownloadProgress download={item?.download} />
+      </div>
+    );
+  }
+  if (!BLOCKER_TEXT[blocker]) return null;
+  const label =
+    blocker === "download"
+      ? t("plaza.actions.download", { size: `${Math.round((item?.bytes ?? 0) / 1e6)} MB` })
+      : t(BLOCKER_ACTION[blocker]);
+  return (
+    <div className="mt-2 flex items-center justify-between gap-3">
+      <p className="text-xs text-muted-foreground">{t(BLOCKER_TEXT[blocker])}</p>
+      <Button size="sm" variant="secondary" onClick={onAct}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
 function moneyMark(currency) {
   return currency === "CNY" ? "¥" : "$";
 }
@@ -399,11 +411,10 @@ function ModelFacts({ role, view }) {
     const via = view.viaOf(role, group);
     const price = view.offerOf(role, group, item)?.price;
     const platform = platformName(view.platformOf(via) ?? { id: via, name: via });
-    if (!price) facts = [{ label: t("plaza.detail.price"), value: "—" }];
-    else if (typeof price.perHour === "number") {
+    if (price && typeof price.perHour === "number") {
       facts = [{ label: t("plaza.cols.hour"), value: `${moneyMark(price.currency)}${price.perHour}` }];
       note = t("plaza.detail.listPrice", { platform });
-    } else {
+    } else if (price) {
       facts = [
         { label: t("plaza.cols.input"), value: `${moneyMark(price.currency)}${price.input}` },
         { label: t("plaza.cols.output"), value: `${moneyMark(price.currency)}${price.output}` },
@@ -421,7 +432,7 @@ function ModelFacts({ role, view }) {
             platform: platformName(view.platformOf(via) ?? { id: via, name: via }),
           });
   return (
-    <div className="mt-3 border-t border-border/70 pt-3">
+    <div className="mt-4">
       <p className="text-sm font-medium">{itemName(group, item, { withBuild: true })}</p>
       {tags.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">{tags.join(" · ")}</p> : null}
       {facts.length > 0 ? (
@@ -445,28 +456,31 @@ function LocalModels({ plaza, say, refresh }) {
   if (items.length === 0) return null;
   const kept = new Set([plaza.chosen.transcriber, plaza.chosen.privateTranscriber]);
   return (
-    <div>
-      <h2 className="mb-2 text-sm font-medium">{t("plaza.groups.local")}</h2>
-      <ul>
+    <div className="card">
+      <h2 className="mb-1 text-sm font-medium">{t("plaza.groups.local")}</h2>
+      <ul className="-mx-2 space-y-1">
         {items.map((item) => (
           <li
             key={item.choice}
-            className="flex items-center justify-between gap-3 border-t border-border/70 py-3 text-sm"
+            className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2 text-sm transition-colors hover:bg-[var(--fill-hover)]"
           >
             <span>{itemName({ kind: "local" }, item, { withBuild: true })}</span>
             {item.download ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  const result = await attempt(() => window.ohaa.cancelDownload(item.choice));
-                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                  else say(t("plaza.toast.canceled"));
-                  await refresh();
-                }}
-              >
-                {t("plaza.actions.cancel")}
-              </Button>
+              <span className="flex items-center gap-3">
+                <DownloadProgress download={item.download} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={async () => {
+                    const result = await attempt(() => window.ohaa.cancelDownload(item.choice));
+                    if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                    else say(t("plaza.toast.canceled"));
+                    await refresh();
+                  }}
+                >
+                  {t("plaza.actions.cancel")}
+                </Button>
+              </span>
             ) : kept.has(item.choice) ? (
               <span className="text-xs text-muted-foreground">{t("plaza.inUse")}</span>
             ) : (
@@ -494,17 +508,35 @@ function LookupSection({ setup, lookupVia, onChange, onCustom, say }) {
   const pack = modelsForLookup(setup, lookupVia);
   const custom = setup.lookup.model.startsWith("custom/");
   return (
-    <div className="space-y-4">
-      {pack.options.length > 0 ? (
-        <AIModelSelector
-          models={pack.options.filter((option) => option.id !== "custom")}
-          value={custom ? undefined : (pack.value ?? undefined)}
-          onChange={onChange}
-          effortLabel={t("plaza.channel.label")}
-          placement="down"
-        />
-      ) : null}
-      <div className="flex items-center justify-between border-t border-border/70 py-3">
+    <div className="card space-y-1">
+      <div className="flex items-center gap-3 pb-2">
+        <div className="min-w-0 flex-1">
+          {pack.options.length > 0 ? (
+            <AIModelSelector
+              models={pack.options.filter((option) => option.id !== "custom")}
+              value={custom ? undefined : (pack.value ?? undefined)}
+              onChange={onChange}
+              effortLabel={t("plaza.channel.label")}
+              modelLabel={t("plaza.modelLabel")}
+              placement="down"
+            />
+          ) : null}
+        </div>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={async () => {
+            const spot = pack.view.chosenSpot();
+            const choice = spot && spot.group.kind !== "custom" ? pack.view.choiceOf(spot.group, spot.item) : null;
+            const changes = choice ? { "lookup.model": choice } : {};
+            const result = await attempt(() => window.ohaa.checkLookup(changes));
+            say(result.ok ? t("plaza.check.ok") : `${t("plaza.check.fail")} · ${problemText(result.problem)}`);
+          }}
+        >
+          {t("plaza.check.run")}
+        </Button>
+      </div>
+      <div className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2 transition-colors hover:bg-[var(--fill-hover)]">
         <div>
           <p className="text-sm font-medium">{t("plaza.custom.name")}</p>
           <p className="text-xs text-muted-foreground">
@@ -515,19 +547,6 @@ function LookupSection({ setup, lookupVia, onChange, onCustom, say }) {
           {custom ? t("plaza.inUse") : t("plaza.actions.configure")}
         </Button>
       </div>
-      <Button
-        size="sm"
-        variant="ghost"
-        onClick={async () => {
-          const spot = pack.view.chosenSpot();
-          const choice = spot && spot.group.kind !== "custom" ? pack.view.choiceOf(spot.group, spot.item) : null;
-          const changes = choice ? { "lookup.model": choice } : {};
-          const result = await attempt(() => window.ohaa.checkLookup(changes));
-          say(result.ok ? t("plaza.check.ok") : `${t("plaza.check.fail")} · ${problemText(result.problem)}`);
-        }}
-      >
-        {t("plaza.check.run")}
-      </Button>
     </div>
   );
 }

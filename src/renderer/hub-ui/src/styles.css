@@ -855,13 +855,13 @@ button.spend-item {
     box-shadow 0.16s var(--ease-out);
 }
 
-.mode-card:hover:not(:disabled) {
+.mode-card:hover:not(:disabled, [aria-pressed="true"], [aria-checked="true"]) {
   background: var(--fill-hover);
 }
 
 .mode-card[aria-pressed="true"],
 .mode-card[aria-checked="true"] {
-  background: color-mix(in oklch, var(--primary) 8%, var(--surface));
+  background: color-mix(in oklch, var(--primary) 12%, var(--surface));
   box-shadow:
     inset 0 0 0 1.5px var(--primary),
     var(--lift);
