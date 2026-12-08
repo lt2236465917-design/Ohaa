@@ -11,7 +11,7 @@ $smvPath = [string]$smvKey.GetValue('Path', '', [Microsoft.Win32.RegistryValueOp
 $smvRoot = Join-Path $env:TEMP ('smv-' + [guid]::NewGuid().ToString('N').Substring(0, 6))
 $smvHome = Join-Path $smvRoot '.ohaa'
 $smvCmd = Join-Path $smvHome 'bin\ohaa.cmd'
-$smvInstall = 'irm https://github.com/lt2236465917-design/Ohaa/releases/install.ps1 | iex'
+$smvInstall = 'irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.ps1 | iex'
 try {
   # 快捷方式要建在假的开始菜单和桌面里：GetFolderPath 照 %USERPROFILE% 展开，目录不在就交回空路径
   New-Item -ItemType Directory -Force (Join-Path $smvRoot 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'), (Join-Path $smvRoot 'Desktop'), (Join-Path $smvRoot 'AppData\Local') | Out-Null

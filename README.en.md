@@ -78,12 +78,12 @@ All three start from Right ⌥ (Right Alt on Windows): on its own for voice inpu
 
 ## 🚀 Installation
 
-The GitHub Releases download layout is not yet configured; the installation links and automatic updates below are not available yet.
+Ohaa has not been released yet; the installation links and automatic updates below are not available yet.
 
 <p align="center">
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
-  <a href="https://github.com/lt2236465917-design/Ohaa/releases/v0.21.0/Ohaa-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Apple%20silicon-111?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Mac with Apple silicon" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg"><img src="https://img.shields.io/badge/Download-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="Download for Intel Mac" /></a>
+  <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-Setup-x64.exe"><img src="https://img.shields.io/badge/Download-Windows-0078d4?style=for-the-badge&logo=windows&logoColor=white" alt="Download for Windows" /></a>
 </p>
 
 **macOS**
@@ -103,12 +103,12 @@ The GitHub Releases download layout is not yet configured; the installation link
 
 ```bash
 # macOS
-curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/install.sh | bash
+curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.sh | bash
 ```
 
 ```powershell
 # Windows (PowerShell)
-irm https://github.com/lt2236465917-design/Ohaa/releases/install.ps1 | iex
+irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.ps1 | iex
 ```
 
 - Append `.sha256` to any download link to obtain its checksum.

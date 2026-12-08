@@ -1,7 +1,7 @@
 #!/bin/bash
 # Ohaa 的安装脚本：检查环境、下载、校验、装进 Ohaa 的目录，然后启动。
 #
-#   curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/install.sh | bash
+#   curl -fsSL https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install.sh | bash
 #
 # 所有东西都装在一个目录里（程序、运行环境，以及之后的设置、key、历史和录音），默认是 ~/.ohaa，可以装在别处。
 # 目录以外只建一个指向命令的链接；装在默认位置以外时，另有一个记着目录在哪的定位文件
@@ -33,8 +33,7 @@
 set -euo pipefail
 
 REPO_URL="https://github.com/lt2236465917-design/Ohaa"
-# 发布包放在这里。根上是这个脚本和 channel.json（最新的版本号在它的 version 里），每个版本的包在各自的目录里：
-# <版本号>/ohaa-darwin-<芯片>.tar.xz 和同名的 .sha256（摆法见 src/update/layout.mjs）
+# latest/download/ 里是脚本和 channel.json；download/v<版本>/ 里是包和同名的 .sha256。
 DOWNLOAD_URL="https://github.com/lt2236465917-design/Ohaa/releases"
 # 能用的几家模型（名字和地址成对），整理文字要连其中一家。和 src/server/providers/index.mjs 里登记的一致
 MODEL_HOSTS=("Gemini" "generativelanguage.googleapis.com" "OpenAI" "api.openai.com" "Bailian" "dashscope.aliyuncs.com")
@@ -150,7 +149,7 @@ check_system() {
   if [ "$ARCH" = "arm64" ]; then ok "Apple silicon"; else ok "Intel"; fi
 
   local tool missing=""
-  for tool in curl tar shasum mktemp awk sed df; do
+  for tool in curl tar shasum mktemp awk od sed df; do
     command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
   done
   [ -z "$missing" ] || fail "Missing built-in tools:$missing" "They come with macOS. Check whether your PATH was changed."
@@ -328,23 +327,23 @@ resolve_version() {
   if [ -n "$version" ]; then
     case "$version" in v*) ;; *) version="v$version" ;; esac
   else
-    version="$(curl -fsSL --max-time 20 "$DOWNLOAD_BASE/channel.json" 2>/dev/null |
+    version="$(curl -fsSL --max-time 20 "$DOWNLOAD_BASE/latest/download/channel.json" 2>/dev/null |
       sed -n 's/.*"version" *: *"\([^"]*\)".*/\1/p' | head -n 1)" || version=""
-    [ -n "$version" ] || fail "Couldn't find the latest version" "URL: $DOWNLOAD_BASE/channel.json" "Check your network and try again in a bit."
+    [ -n "$version" ] || fail "Couldn't find the latest version" "URL: $DOWNLOAD_BASE/latest/download/channel.json" "Check your network and try again in a bit."
     version="v$version"
   fi
   # 版本号要拼进下载地址：不像版本号的不往下走（比如问到的其实是一个报错的网页）
   if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+.][0-9A-Za-z.-]+)?$ ]]; then
     [ -n "${OHAA_VERSION:-}" ] && fail "OHAA_VERSION doesn't look like a version: $OHAA_VERSION" "Write it like v0.2.0."
-    fail "The download server returned a bad version number" "URL: $DOWNLOAD_BASE/channel.json" "Try again in a bit. If it keeps happening, please open an issue at $REPO_URL/issues."
+    fail "The download server returned a bad version number" "URL: $DOWNLOAD_BASE/latest/download/channel.json" "Try again in a bit. If it keeps happening, please open an issue at $REPO_URL/issues."
   fi
   if older_than "${version#v}" "$MIN_VERSION"; then
     fail "This installer can't install $version" "Versions before v$MIN_VERSION are packaged differently." \
       "Run it again without OHAA_VERSION to install the latest, or download that version's installer:" \
-      "$DOWNLOAD_BASE/$version/Ohaa-$ARCH.dmg"
+      "$DOWNLOAD_BASE/download/$version/Ohaa-$ARCH.dmg"
   fi
   check_version_place "$version"
-  BASE_URL="$DOWNLOAD_BASE/$version"
+  BASE_URL="$DOWNLOAD_BASE/download/$version"
 }
 
 # 0.12.0 以前的版本只认默认位置：不读定位文件，卸载时也不删它，留下的定位文件指着删掉的目录，新版的 App 就打不开了。
@@ -625,9 +624,6 @@ main() {
   LOCATION_FILE="$HOME/Library/Application Support/com.lt2236465917-design.ohaa/location.json"
   PREVIOUS_HOME="${OHAA_PREVIOUS_HOME:-}"
   DOWNLOAD_BASE="${OHAA_INSTALL_BASE:-$DOWNLOAD_URL}"
-  # 本机的一个目录也可以当下载地址
-  case "$DOWNLOAD_BASE" in /*) DOWNLOAD_BASE="file://$DOWNLOAD_BASE" ;; esac
-
   printf '\n  %sOhaa installer%s\n' "$BOLD" "$RESET"
   trap cleanup EXIT
 
@@ -661,6 +657,20 @@ main() {
 
   heading "Checks"
   check_system
+  # 本机目录可含空格、中文或 URL 特殊字符；按字节编码才能交给 curl。
+  case "$DOWNLOAD_BASE" in
+    *://*) ;;
+    *)
+      case "$DOWNLOAD_BASE" in /*) ;; *) DOWNLOAD_BASE="$PWD/$DOWNLOAD_BASE" ;; esac
+      case "$DOWNLOAD_BASE" in
+        *[!a-zA-Z0-9._~/-]*)
+          DOWNLOAD_BASE="file://$(printf '%s' "$DOWNLOAD_BASE" | LC_ALL=C od -An -v -tx1 |
+            awk '{ for (i = 1; i <= NF; i++) if ($i == "2f") printf "/"; else printf "%%%s", toupper($i) }')"
+          ;;
+        *) DOWNLOAD_BASE="file://$DOWNLOAD_BASE" ;;
+      esac
+      ;;
+  esac
   ARCHIVE="ohaa-darwin-$ARCH.tar.xz"
   check_home
   # 从准备好的树装（ohaa update）、换家（ohaa move）不用联网

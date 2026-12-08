@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// 打发布：每种装法摆出一棵树，切块存进对象仓库、写一份清单（更新用），再打成首次安装用的包。
+// 打发布：每种装法摆出一棵树，压成整包，最后写 channel.json。
 // 用法：npm run release              两种芯片的 Mac 和 Windows 都打
 //       npm run release -- arm64     只打一种（arm64、x64，或者 windows）：自己试用，发不出去
 //
@@ -12,22 +12,32 @@
 //   win32-x64           Windows：一样是 app\（带 install.ps1）和 runtime\（原版的 Electron）。也在这台 Mac 上打：
 //                       小帮手用项目自带的 Go 交叉编译（scripts/build/go.sh），运行库按 win32-x64 装（npm 的 --os、--cpu）
 //   darwin-<芯片>-app   签了名、过了公证的 Ohaa.app。要本机配好签名和公证（.machine.env 的 MAC_SIGNING_IDENTITY、
-//                       MAC_NOTARY_PROFILE）；没配也打（临时签名或只签名、不公证）、也记清单，好在本机试更新，只是不打 dmg、发不出去
-// 树里的文件按内容切块（chunker.mjs），每块压好存成 store/<sha256>，同一块只存一份；更新只下本机缺的块。
+//                       MAC_NOTARY_PROFILE）；没配也打（临时签名或只签名、不公证），好在本机试更新，只是不打 dmg、发不出去
 // 首次安装用的包：Mac 终端安装的 tar.xz、Mac 的 dmg、Windows 的 zip（irm … | iex）和安装程序 Setup.exe。
 // Windows 上的都没签名：暂时不签。
 //
-// 最后才写 channel.json：传的时候它也最后传（release-layout.mjs），任何时刻照着它去取，东西都已经在了。
+// 发布只公开资产齐全的草稿，因此任何时刻看到 channel.json 都能取得对应的包。
 
 import { execFileSync, spawn } from "node:child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { downloadArtifact } from "@electron/get";
 import { buildHelper } from "../../src/cli/native-helper.mjs";
-import { sha256 as sha256Of } from "../../src/update/chunker.mjs";
-import { chunksIn, describeTree, encodeManifest } from "../../src/update/manifest.mjs";
-import { packObject } from "../../src/update/objects.mjs";
+import {
+  ARCHS,
+  appArchiveName,
+  appTarget,
+  archiveName,
+  CHANNEL,
+  CHANNEL_FORMAT,
+  dmgName,
+  homeTarget,
+  latestPath,
+  versionDir,
+  WINDOWS_ARCHIVE,
+  WINDOWS_SETUP,
+} from "../../src/update/layout.mjs";
 import { makeDmg } from "../build/dmg.mjs";
 import { ELECTRON_MIRROR } from "../build/electron-mirror.mjs";
 import { packageMacApp } from "../build/mac-app.mjs";
@@ -36,20 +46,8 @@ import { trimWindowsLocales } from "../build/slim.mjs";
 import { APP_ENTRIES, stageApp } from "../build/stage-app.mjs";
 import { TAR_ANONYMOUS } from "../build/tar.mjs";
 import { buildWindowsSetup } from "../build/windows-setup.mjs";
-import {
-  ARCHS,
-  appTarget,
-  archiveName,
-  CHANNEL,
-  CHANNEL_FORMAT,
-  dmgName,
-  homeTarget,
-  objectPath,
-  sha256,
-  versionDir,
-  WINDOWS_ARCHIVE,
-  WINDOWS_SETUP,
-} from "./release-layout.mjs";
+import { assertCleanBuild, buildInfo } from "./build-info.mjs";
+import { sha256 } from "./release-layout.mjs";
 
 const packageDir = resolve(import.meta.dirname, "../..");
 const outDir = join(packageDir, "dist", "release");
@@ -67,6 +65,14 @@ const archs = wanted.length > 0 ? wanted.filter((arch) => arch !== WINDOWS) : AR
 const windows = wanted.length === 0 || wanted.includes(WINDOWS);
 // 先读：配错了在编译、打包之前就说
 const signing = signingConfig(packageDir);
+const commit = execFileSync("git", ["rev-parse", "HEAD"], { cwd: packageDir, encoding: "utf8" }).trim();
+const checkSource = () => {
+  if (signing?.notaryProfile) {
+    const status = execFileSync("git", ["status", "--porcelain"], { cwd: packageDir, encoding: "utf8" });
+    assertCleanBuild(signing, status);
+  }
+};
+checkSource();
 
 const { version } = readJson(join(packageDir, "package.json"));
 const electronDir = join(packageDir, "node_modules", "electron");
@@ -85,7 +91,7 @@ async function addRuntime(platform, arch, dest) {
   });
   const name = `electron-v${electronVersion}-${platform}-${arch}.zip`;
   const expected = electronChecksums[name];
-  const actual = sha256(zip);
+  const actual = await sha256(zip);
   if (!expected || actual !== expected) {
     throw new Error(`${name} 的校验值对不上：应该是 ${expected ?? "（表里没有）"}，下到的是 ${actual}`);
   }
@@ -103,38 +109,7 @@ function stageHomeApp(appDir, arch, platform) {
   rmSync(join(appDir, "package-lock.json"));
 }
 
-/** 对象仓库：store/<sha256>，存的是压过的。同一块只压、只存一次 */
-const storeDir = join(outDir, "store");
-function putObject(sha, data) {
-  const path = join(outDir, objectPath(sha));
-  if (!existsSync(path)) writeFileSync(path, packObject(data));
-}
-
-/**
- * 每种装法用哪份清单，最后写进 channel.json。每打好一份就落到 targets.json（不上传）：后面哪一步断了
- * （比如 dmg 公证连不上苹果），只补那一步、再照它写 channel.json 就行，不用整个重打（见 ship.sh 开头）
- */
 const targets = {};
-const TARGETS_FILE = "targets.json";
-
-/**
- * 一棵树切块进对象仓库，清单也存成一个对象
- * @param {{ links?: boolean }} [options] links：树里能不能有符号链接（Windows 上建符号链接要管理员权限，那边的树里不许有）
- */
-async function publishTree(root, target, { links = true } = {}) {
-  const manifest = await describeTree(root, { put: putObject });
-  const link = manifest.entries.find((entry) => entry.type === "link");
-  if (!links && link) throw new Error(`${target} 的树里有符号链接 ${link.path}，那边装不上`);
-  const encoded = encodeManifest(manifest);
-  const sha = sha256Of(encoded);
-  putObject(sha, encoded);
-  targets[target] = sha;
-  writeFileSync(join(outDir, TARGETS_FILE), `${JSON.stringify(targets, null, 2)}\n`);
-  const chunks = chunksIn(manifest);
-  const bytes = [...chunks.values()].reduce((sum, size) => sum + size, 0);
-  const files = manifest.entries.filter((entry) => entry.type === "file").length;
-  console.log(`清单 ${target}：${files} 个文件，${chunks.size} 块，共 ${megabytes(bytes)}（清单 ${sha}）`);
-}
 
 /** 在后台跑一个命令：几个包同时压（xz、zip 都只用一个核） */
 function runInBackground(command, args, options) {
@@ -146,9 +121,12 @@ function runInBackground(command, args, options) {
 }
 
 /** 和 shasum -a 256 的输出同一种格式，安装脚本、下载的人直接拿来核对 */
-function writeChecksum(file) {
-  writeFileSync(`${file}.sha256`, `${sha256(file)}  ${basename(file)}\n`);
-  console.log(`打好了：${file}（${megabytes(statSync(file).size)}）`);
+async function writeChecksum(file, target) {
+  const digest = await sha256(file);
+  const size = statSync(file).size;
+  writeFileSync(`${file}.sha256`, `${digest}  ${basename(file)}\n`);
+  if (target) targets[target] = { file: basename(file), sha256: digest, size };
+  console.log(`打好了：${file}（${megabytes(size)}）`);
 }
 
 if (archs.length > 0) buildHelper(packageDir, { universal: true });
@@ -166,7 +144,6 @@ try {
   // 上一次打的不留：里面要是混着别的版本，传上去的就不是这一次的
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(join(outDir, versionDir(version)), { recursive: true });
-  mkdirSync(storeDir);
 
   for (const arch of archs) {
     // 每种芯片单独摆一份：本地转写的运行库带着那种芯片的原生库
@@ -174,8 +151,6 @@ try {
     stageHomeApp(join(tree, "app"), arch, "darwin");
     // 原版的 Electron.app 不裁：它带着 Electron 自己的签名，删掉里面的文件签名就坏了（slim.mjs）
     await addRuntime("darwin", arch, join(tree, "runtime"));
-    await publishTree(tree, homeTarget("darwin", arch));
-
     const archive = join(outDir, versionDir(version), archiveName(arch));
     // xz 比 gzip 小三成多，macOS 自带的 tar 就解得开。不留本机的用户名、扩展属性这些（tar.mjs）
     const env = { ...process.env, COPYFILE_DISABLE: "1" };
@@ -190,7 +165,7 @@ try {
       "app",
       "runtime",
     ];
-    inBackground(runInBackground("tar", args, { env }).then(() => writeChecksum(archive)));
+    inBackground(runInBackground("tar", args, { env }).then(() => writeChecksum(archive, homeTarget("darwin", arch))));
   }
 
   if (windows) {
@@ -198,13 +173,11 @@ try {
     stageHomeApp(join(tree, "app"), "x64", "win32");
     await addRuntime("win32", "x64", join(tree, "runtime"));
     trimWindowsLocales(join(tree, "runtime"));
-    await publishTree(tree, homeTarget("win32", "x64"), { links: false });
-
     const archive = join(outDir, versionDir(version), WINDOWS_ARCHIVE);
     // zip：Windows 10 自带的 tar 不一定解得开 xz，PowerShell 5.1 用 .NET 解 zip 总行。-X 不存 Unix 的属主这些
     inBackground(
       runInBackground("zip", ["-q", "-9", "-r", "-X", archive, "app", "runtime"], { cwd: tree }).then(() =>
-        writeChecksum(archive),
+        writeChecksum(archive, homeTarget("win32", "x64")),
       ),
     );
     // 直接下载的安装程序：身上带着同一棵树（zstd 压的），双击就装、装完打开 App
@@ -212,18 +185,29 @@ try {
     inBackground(buildWindowsSetup({ packageDir, version, tree, out: setup }).then(() => writeChecksum(setup)));
   }
 
-  // App 总是打、总是记清单：本机试更新（OHAA_INSTALL_BASE=dist/release）也有 App 这种装法。
+  // App 总是打成更新包：本机试更新（OHAA_INSTALL_BASE=dist/release）也有 App 这种装法。
   // 没配签名就是本机的临时签名，配了签名没配公证就只签名（mac-app.mjs）。
   // dmg 只在签名和公证都配了时打：没公证过的 dmg 下回来系统不让开。公证要排队，压包的同时做
   const appsDir = join(staging, "apps");
   for (const arch of archs) {
     const appPath = await packageMacApp({ packageDir, arch, out: appsDir, signing });
-    // 清单照着签好名、钉好票据的这一份记：更新拼出来的和它逐字节相同，签名照样验得过
-    await publishTree(appPath, appTarget(arch));
+    const archive = join(outDir, versionDir(version), appArchiveName(arch));
+    const env = { ...process.env, COPYFILE_DISABLE: "1" };
+    const args = [
+      ...TAR_ANONYMOUS,
+      "--options",
+      "xz:compression-level=9",
+      "-cJf",
+      archive,
+      "-C",
+      dirname(appPath),
+      basename(appPath),
+    ];
+    inBackground(runInBackground("tar", args, { env }).then(() => writeChecksum(archive, appTarget(arch))));
     if (!signing?.notaryProfile) continue;
     const dmg = join(outDir, versionDir(version), dmgName(arch));
     makeDmg({ appPath, dmgPath: dmg, signing });
-    writeChecksum(dmg);
+    await writeChecksum(dmg);
   }
   if (archs.length > 0 && !signing?.notaryProfile) {
     const what = signing
@@ -238,9 +222,14 @@ try {
   rmSync(staging, { recursive: true, force: true });
 }
 
-// 安装脚本和发布包放在一起：下载地址上的和仓库里的是同一份
-cpSync(join(packageDir, "install.sh"), join(outDir, "install.sh"));
-cpSync(join(packageDir, "install.ps1"), join(outDir, "install.ps1"));
+// 最后写 latest，避免本地测试看到还没打完的包。
+checkSource();
+const latest = join(outDir, latestPath(""));
+mkdirSync(latest, { recursive: true });
+cpSync(join(packageDir, "install.sh"), join(latest, "install.sh"));
+cpSync(join(packageDir, "install.ps1"), join(latest, "install.ps1"));
 const channel = { format: CHANNEL_FORMAT, version, electron: electronVersion, targets };
-writeFileSync(join(outDir, CHANNEL), `${JSON.stringify(channel, null, 2)}\n`);
+const build = buildInfo(version, commit, signing, archs.length > 0);
+writeFileSync(join(outDir, "build.json"), `${JSON.stringify(build, null, 2)}\n`);
+writeFileSync(join(latest, CHANNEL), `${JSON.stringify(channel, null, 2)}\n`);
 console.log(`\nOhaa ${version}（Electron ${electronVersion}）的发布在 ${outDir}`);

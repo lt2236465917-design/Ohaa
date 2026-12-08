@@ -346,7 +346,6 @@ function harness({
         appInstall();
         return {
           downloadedBytes: 1_000_000,
-          reusedBytes: 300_000_000,
           commit() {
             updates.apps.push({ version: `v${version}`, path, stillRunning: daemon.current !== null });
             appCommit();
@@ -366,7 +365,7 @@ function harness({
       clean: () => null,
       seeds: () => [],
       async stage({ version }) {
-        return { dir: `staged-${version}`, version, downloadedBytes: 0, reusedBytes: 0, discard() {} };
+        return { dir: `staged-${version}`, version, downloadedBytes: 0, discard() {} };
       },
       async install(staged) {
         updates.installs.push(`v${staged.version}`);

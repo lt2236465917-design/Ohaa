@@ -26,7 +26,7 @@ lint 用仓库根上的 biome：在仓库根 `npm run lint`（已经包含 `webs
 | `src/media.json` | 截图在 COS 上的对象名和大小，由 `scripts/upload-media.mjs` 写 |
 | `Dockerfile`、`compose.yaml`、`nginx.conf` | 上线用的容器 |
 
-下载链接的版本号取仓库根 `package.json` 的：发了新版本，重新构建、部署官网，链接就指向新的安装包。
+下载链接指向 GitHub 最新发布，版本号取仓库根 `package.json`。
 
 选语言的顺序：网址里的 `?lang=en` / `?lang=zh-CN` → 访客上次手动选的 → 浏览器的语言（中文的各种写法都算简体中文，别的都是英文）。切换时网址跟着改，复制链接给别人是同一种语言。
 
@@ -37,10 +37,10 @@ lint 用仓库根上的 biome：在仓库根 `npm run lint`（已经包含 `webs
 ```bash
 cd website
 ../node_modules/.bin/electron scripts/screenshots.mjs -- <临时目录>
-../scripts/release/with-cos-key.sh node scripts/upload-media.mjs <临时目录>
+node scripts/upload-media.mjs <临时目录>
 ```
 
-桶名在本机配置 `.machine.env` 的 `SITE_MEDIA_BUCKET`（带着账号编号，不进仓库），密钥由 `with-cos-key.sh` 给。对象名带内容指纹，图变了名字就变，CDN 缓存一年不用刷新；传过的同名对象跳过。
+在环境中配置 `SITE_MEDIA_BUCKET`、`SITE_MEDIA_REGION`，并从凭据管理器传入 `TENCENTCLOUD_SECRET_ID` 和 `TENCENTCLOUD_SECRET_KEY`。对象名带内容指纹，传过的同名对象跳过。
 
 ## 上线
 

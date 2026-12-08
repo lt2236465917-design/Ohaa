@@ -15,7 +15,7 @@ echo "验 ${V}，临时目录 $D"
 mkdir -p "$D/dl" "$D/cf" "$D/home"
 
 echo "== 1. 下载 dmg、核对校验值"
-(cd "$D/dl" && curl -fsSLO "$B/v$V/Ohaa-arm64.dmg" && curl -fsSLO "$B/v$V/Ohaa-arm64.dmg.sha256") || { echo "下载失败"; rm -rf "$D"; exit 1; }
+(cd "$D/dl" && curl -fsSLO "$B/download/v$V/Ohaa-arm64.dmg" && curl -fsSLO "$B/download/v$V/Ohaa-arm64.dmg.sha256") || { echo "下载失败"; rm -rf "$D"; exit 1; }
 want=$(awk '{print $1}' "$D/dl/Ohaa-arm64.dmg.sha256")
 got=$(shasum -a 256 "$D/dl/Ohaa-arm64.dmg" | awk '{print $1}')
 [ "$want" = "$got" ] && echo "校验值对得上 $got" || echo "校验值不对：要 $want 得 $got"
@@ -48,7 +48,7 @@ echo "已退出、注销、卸载"
 echo "== 4. 终端安装进临时目录，再 update"
 # 不指定版本：照 README 那一行装最新的，装出来应该就是 ${V}（channel.json 换过来了）
 OHAA_HOME="$D/h2" OHAA_BIN_DIR="$D/bin2" OHAA_APP="$D/noapp/Ohaa.app" \
-  sh -c "curl -fsSL $B/install.sh | sh" </dev/null 2>&1 | tail -6
+  sh -c "curl -fsSL $B/latest/download/install.sh | sh" </dev/null 2>&1 | tail -6
 OHAA_HOME="$D/h2" OHAA_APP="$D/noapp/Ohaa.app" "$D/bin2/ohaa" --version 2>&1 | tail -1
 OHAA_HOME="$D/h2" OHAA_BIN_DIR="$D/bin2" OHAA_APP="$D/noapp/Ohaa.app" "$D/bin2/ohaa" update 2>&1 | tail -3
 

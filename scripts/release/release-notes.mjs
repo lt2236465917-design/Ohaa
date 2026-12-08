@@ -1,13 +1,12 @@
 #!/usr/bin/env node
 // GitHub Release 的说明：开头是标签说明那句，下面列这一版合进主干的改动，最后是下载地址。
-// GitHub 上只放源码和这份说明，安装包照旧只在下载地址上（ship.sh）。
+// 安装包作为这个 Release 的资产，由 ship.sh 上传并核对。
 // 推标签时 .github/workflows/release.yml 用它建 Release；本机预览：node scripts/release/release-notes.mjs v0.20.0
 
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { dmgName, versionDir, WINDOWS_SETUP } from "../../src/update/layout.mjs";
+import { ARCHS, dmgName, latestPath, versionDir, WINDOWS_SETUP } from "../../src/update/layout.mjs";
 import { DOWNLOAD_URL } from "../../src/update/release.mjs";
-import { ARCHS } from "./release-layout.mjs";
 
 const CHIP = { arm64: "Apple 芯片", x64: "Intel" };
 
@@ -52,15 +51,15 @@ export function releaseNotes({ version, summary, changes }) {
     "",
     "```bash",
     "# macOS",
-    `curl -fsSL ${DOWNLOAD_URL}/install.sh | bash`,
+    `curl -fsSL ${DOWNLOAD_URL}/${latestPath("install.sh")} | bash`,
     "```",
     "",
     "```powershell",
     "# Windows（PowerShell）",
-    `irm ${DOWNLOAD_URL}/install.ps1 | iex`,
+    `irm ${DOWNLOAD_URL}/${latestPath("install.ps1")} | iex`,
     "```",
     "",
-    "已安装的在「设置 › 通用」中更新，或执行 `ohaa update`。Assets 中只有源码。",
+    "已安装的在「设置 › 通用」中更新，或执行 `ohaa update`。",
     "",
   ].join("\n");
 }

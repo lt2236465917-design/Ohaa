@@ -1,7 +1,7 @@
 {
   "name": "ohaa",
   "productName": "Ohaa",
-  "version": "0.21.0",
+  "version": "1.0.0",
   "private": true,
   "description": "macOS 上的语音输入：按一下热键说话，整理好的文字贴进当前输入框。用你自己的 Gemini 或 OpenAI 的 key",
   "license": "MIT",
@@ -36,9 +36,7 @@
     "build:hub": "vite build --config src/renderer/hub-ui/vite.config.mjs",
     "build:native": "node scripts/build/build-native.mjs",
     "release": "node scripts/release/release.mjs",
-    "publish-release": "node scripts/release/publish-release.mjs",
     "sync-models": "node scripts/release/sync-models.mjs",
-    "stats": "node scripts/ops/stats.mjs",
     "i18n:zh-tw": "node scripts/dev/make-zh-tw.mjs",
     "tokens": "node scripts/dev/make-tokens.mjs",
     "ship": "sh scripts/release/ship.sh",
@@ -94,7 +92,6 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "tailwindcss": "^4.3.5",
-    "tencentcloud-sdk-nodejs-cdn": "4.1.307",
     "vite": "^7.3.8"
   }
 }

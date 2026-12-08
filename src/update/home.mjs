@@ -1,19 +1,18 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { LocalizedError, msg } from "../i18n/index.mjs";
-import { assembleTree } from "./assemble.mjs";
-import { runToEnd } from "./exec.mjs";
+import { run, runToEnd } from "./exec.mjs";
 import { homeTarget } from "./layout.mjs";
 import { parseVersion } from "./versions.mjs";
 
-/** macOS 上拼新版本的目录名的开头（在家目录里）。install.sh 认它：只肯从家目录里的这种目录装；卸载（留数据）时也删它 */
+/** macOS 上解新版本的目录名的开头（在家目录里）。install.sh 认它：只肯从家目录里的这种目录装；卸载（留数据）时也删它 */
 export const STAGING_PREFIX = ".update-";
 
 // 装在家目录里的那一份：安装脚本（install.sh、install.ps1）装的。Mac 上是终端安装，Windows 上两种安装都是它。
-// 换成新版本：先照清单拼好新版本（只下本机缺的块），再让新版本自带的安装脚本把它换上（怎么装是新版本说了算）。
-// 拼在停掉正在运行的那个之前就做完了，停着的只有换程序的那十几秒，下载失败也什么都没动。
+// 换成新版本：先下载、解开整包，再让新版本自带的安装脚本把它换上（怎么装是新版本说了算）。
+// 停掉正在运行的那个之前就准备好，下载失败也什么都没动。
 
 /** 一个程序目录里 package.json 写的版本；没有、读不出、不像版本号的是 null */
 function versionIn(appDir) {
@@ -118,8 +117,8 @@ export function createHomes({
     },
 
     /**
-     * 清掉上次被打断（进程被杀、关机）时拼了一半的（macOS 家目录里 .update- 开头的）。同一时间只有一个更新（state.mjs 的锁）。
-     * Windows 上拼在 versions 下，install.ps1 装下一个版本时会清。删不掉的交回在哪、为什么
+     * 清掉上次被打断（进程被杀、关机）时留下的 .update- 目录。同一时间只有一个更新（state.mjs 的锁）。
+     * Windows 解在 versions 下，install.ps1 装下一个版本时会清。删不掉的交回在哪、为什么
      */
     clean() {
       if (windows || !existsSync(paths.home)) return null;
@@ -134,27 +133,19 @@ export function createHomes({
       return null;
     },
 
-    /** 本机装着的这一份在哪几个目录：拼新版本时当种子（没变的块从这里拷） */
-    seeds() {
-      if (!windows) return [paths.appDir, paths.runtimeDir];
-      const appDir = homeAppDir(paths, platform);
-      return appDir ? [dirname(appDir)] : [];
-    },
-
     /**
-     * 把这个版本拼好（只下本机缺的块，assemble.mjs），交给它自带的安装脚本去换。
-     * 拼在哪：Windows 直接拼进 versions 下一个新目录（install.ps1 原地用它，不挪：刚写出来的文件杀毒软件正扫着，挪不动）；
-     * macOS 拼在家目录里一个 .update- 开头的目录（同一块盘，install.sh 改名就换上）
-     * @param {{ version: string, targets: Record<string, string> }} channel release.channel() 问到的
-     * @param {{ seeds: string[], cacheDir: string, onProgress?: Function }} options
+     * 把整包解到待换目录，交给它自带的安装脚本去换。
+     * Windows 解进 versions 下一个新目录（install.ps1 原地用它）；macOS 解到家目录里的 .update- 目录。
+     * @param {{ version: string, targets: Record<string, { file: string, sha256: string, size: number }> }} channel
+     * @param {{ cacheDir: string, onProgress?: Function }} options
      * @returns {Promise<{ dir: string, discard: () => { dir: string, reason: string } | null,
-     *   downloadedBytes: number, reusedBytes: number }>} discard 交回删不掉的
+     *   downloadedBytes: number }>} discard 交回删不掉的
      */
-    async stage(channel, { seeds, cacheDir, onProgress }) {
+    async stage(channel, { cacheDir, onProgress }) {
       const target = homeTarget(platform, homeArch(platform, arch, translated));
       if (!channel.targets[target])
         throw new LocalizedError(msg("update.noTarget", { target, version: channel.version }));
-      const { manifest, bytes: manifestBytes } = await release.manifest(channel.targets[target]);
+      const entry = channel.targets[target];
       const suffix = randomBytes(4).toString("hex");
       let dir;
       if (windows) {
@@ -173,20 +164,24 @@ export function createHomes({
         }
       };
       try {
-        const stats = await assembleTree({
-          manifest,
-          dest: dir,
-          seeds,
-          fetchObjects: release.fetchObjects,
-          cacheDir,
-          onProgress,
-        });
-        // 下了多少：缺的块加上清单本身
-        return { dir, discard, downloadedBytes: stats.downloadedBytes + manifestBytes, reusedBytes: stats.reusedBytes };
+        const archive = await release.fetchPackage(channel.version, entry, { cacheDir, onProgress });
+        mkdirSync(dirname(dir), { recursive: true });
+        mkdirSync(dir);
+        if (windows) {
+          // 和 install.ps1 一样用 .NET 解 zip，不依赖 PowerShell 的 Expand-Archive。
+          const command =
+            "$ErrorActionPreference = 'Stop'; Add-Type -AssemblyName System.IO.Compression, System.IO.Compression.FileSystem; [IO.Compression.ZipFile]::ExtractToDirectory($env:OHAA_UPDATE_ARCHIVE, $env:OHAA_UPDATE_DEST)";
+          await run("powershell", ["-NoProfile", "-NonInteractive", "-Command", command], {
+            env: { ...env, OHAA_UPDATE_ARCHIVE: archive, OHAA_UPDATE_DEST: dir },
+          });
+        } else {
+          await run("tar", ["-xJf", archive, "-C", dir], { env });
+        }
+        return { dir, discard, downloadedBytes: entry.size };
       } catch (error) {
         discard();
         if (error instanceof LocalizedError) throw error;
-        // 磁盘满了、没有权限这些：说清是在哪拼的、系统怎么说的
+        // 磁盘满了、没有权限这些：说清是在哪准备的、系统怎么说的
         throw new LocalizedError(msg("update.prepareFailed", { dir, reason: error.code ?? error.message }), {
           cause: error,
         });
@@ -194,13 +189,13 @@ export function createHomes({
     },
 
     /**
-     * 让拼好的这个版本自带的安装脚本（app 里的 install.sh、install.ps1）把它换上：怎么装是新版本说了算。
+     * 让解好的版本自带的安装脚本（app 里的 install.sh、install.ps1）把它换上：怎么装是新版本说了算。
      * 只装不启动（谁原来在跑、装完重新打开谁，由更新那一层管）。它说的话照 stdio 接
      * @returns {Promise<number>} 安装脚本的退出码
      */
     install(staged) {
       const installerEnv = { ...env, OHAA_HOME: paths.home, OHAA_INSTALL_FROM: staged.dir };
-      // 它自己用拼好的那份 Electron 当 Node 跑命令，不要把这边的带过去；也不要被这边的版本、下载地址带偏。
+      // 它自己用解好的那份 Electron 当 Node 跑命令，不要把这边的带过去；也不要被这边的版本、下载地址带偏。
       // 第一次安装时设的 OHAA_INSTALL_DIR（同一个终端、或者一路带进了 App）和换家用的 OHAA_PREVIOUS_HOME
       // 也不带：更新只换这个家目录里的程序，安装脚本见到它们会以为要装到别处、换家
       const installOnly = [

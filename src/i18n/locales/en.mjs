@@ -1200,10 +1200,8 @@ export default {
       "{version} needs a fresh install to upgrade: run the install command again in a terminal, or download the new installer.",
     checksum:
       "Downloaded update data ({object}) doesn't match the release; it was probably damaged in transit. Update again.",
-    badManifest:
-      "The update manifest ({manifest}) on the download server is invalid. Try again later; if it keeps happening, please report it.",
     noTarget: "The {version} release has no update for this computer ({target}).",
-    appWrongPackage: "What was put together isn't Ohaa.app {version}, so nothing was installed.",
+    appWrongPackage: "The extracted app isn't Ohaa.app {version}, so nothing was installed.",
     appUnsigned: "The new Ohaa.app isn't properly signed, so it wasn't installed: {reason}",
     appOtherDeveloper:
       "The new Ohaa.app is signed by a different developer ({found}; the installed one is {installed}), so it wasn't installed.",
@@ -1219,7 +1217,7 @@ export default {
       "The new version is installed, but Ohaa couldn't be restarted (exit code {code}). Run ohaa in a terminal to start it; details are in {log}.",
     interrupted: "The last update was interrupted; details are in {log}. You can update again.",
     downloading: "Downloading the update: {percent}%",
-    delta: "Downloaded {download}; the other {reused} came from files already on this computer.",
+    downloadSize: "Update packages: {size}.",
     prepareFailed: "Couldn't prepare the new version in {dir}: {reason}",
     updating: "Updating Ohaa {current} → {latest}",
     updatingApp: "Updating Ohaa.app {current} → {latest}",
