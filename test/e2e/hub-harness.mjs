@@ -9,7 +9,6 @@ const { findTheme } = await import(join(ROOT, "src/themes/index.mjs"));
 const LOCALE = process.env.OHAA_UI_LOCALE ?? "zh-CN";
 const THEME = process.env.OHAA_UI_THEME ?? "cinnabar";
 const SCHEME = process.env.OHAA_UI_SCHEME ?? "light";
-const PLATFORM = process.env.OHAA_UI_PLATFORM ?? process.platform;
 
 nativeTheme.themeSource = SCHEME;
 
@@ -26,10 +25,6 @@ app.whenReady().then(() => {
     width: 1080,
     height: 750,
     show: false,
-    // 和 main.mjs 的主窗口一致：macOS 侧栏用系统材质，窗口底要透明才不盖住它
-    ...(PLATFORM === "darwin"
-      ? { backgroundColor: "#00000000", vibrancy: "sidebar", visualEffectState: "followWindow" }
-      : {}),
     webPreferences: {
       preload: join(ROOT, "test/e2e/mock-preload.cjs"),
       contextIsolation: true,

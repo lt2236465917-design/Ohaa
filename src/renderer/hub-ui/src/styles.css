@@ -66,29 +66,6 @@ body {
   -webkit-app-region: drag;
 }
 
-/* 侧栏贴边：不再是一块浮着的卡片，和内容区之间一条细竖线。没有原生材质时自己画一层淡底 */
-.shell-side {
-  height: 100%;
-  background: var(--fill-thin);
-  border-right: 1px solid var(--line);
-}
-
-/* macOS：侧栏是系统材质（main.mjs 的 vibrancy，main.jsx 标了 data-vibrancy）。
-   页面全透明，侧栏透出材质，右侧内容区兜一块实底 */
-:root[data-vibrancy],
-:root[data-vibrancy] body,
-:root[data-vibrancy] #root {
-  background: transparent;
-}
-
-:root[data-vibrancy] .shell-side {
-  background: transparent;
-}
-
-:root[data-vibrancy] .shell-main {
-  background: var(--bg);
-}
-
 button,
 a,
 input,
