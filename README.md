@@ -78,8 +78,6 @@
 
 ## 🚀 安装
 
-Ohaa 尚未发布，以下安装链接和自动更新暂不可用。
-
 <p align="center">
   <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Apple%20芯片-111?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Apple 芯片）" /></a>
   <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg"><img src="https://img.shields.io/badge/下载-Mac%20·%20Intel-555?style=for-the-badge&logo=apple&logoColor=white" alt="下载 Mac 版（Intel）" /></a>
