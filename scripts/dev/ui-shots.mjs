@@ -520,6 +520,14 @@ async function shotsPages() {
         await page.locator("button.segment").nth(0).click();
         await page.waitForSelector(".mode-card");
         await page.waitForTimeout(SETTLE_MS);
+        // "离线"方式：选定的本机模型还没下，详情卡上应该出"未下载"+下载按钮那一行
+        await page.locator(".mode-card").nth(1).click();
+        await page.waitForSelector("text=Qwen3-ASR");
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "models-private");
+        await page.locator(".mode-card").nth(0).click();
+        await page.waitForSelector("text=Gemini 3.6 Flash");
+        await page.waitForTimeout(SETTLE_MS);
       }
       // 长图：窗口拉高，整页都进画面
       await page.setViewportSize({ width: 1080, height: 1600 });
