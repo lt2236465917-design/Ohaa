@@ -224,7 +224,9 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   }
 
   shell.addEventListener("transitionend", (event) => {
-    if (event.target === shell && (event.propertyName === "width" || event.propertyName === "height")) syncCapture();
+    if (event.propertyName !== "width" && event.propertyName !== "height") return;
+    // 壳的宽高、按钮的宽度（finishing/done 收成 0 再长回来）动完再量一遍要截的几块：动画途中量到的是半路的位置
+    if (event.target === shell || event.target.classList.contains("control")) syncCapture();
   });
 
   // 内容变高时底边不动：用各行的自然高度做目标，才能从一个高度平滑过渡到另一个。

@@ -29,7 +29,7 @@ body {
   align-items: center;
   justify-content: flex-end;
   /* 窗口贴着屏幕可用区域的底边放。条离底边这么远，这段空也是留给阴影的地方 */
-  padding-bottom: 28px;
+  padding-bottom: var(--bar-bottom);
   font: var(--text-body) / 1.35 var(--font);
   color: var(--bar-ink);
   -webkit-font-smoothing: antialiased;
@@ -48,7 +48,7 @@ body {
   height: auto;
   background: var(--bar-surface);
   /* 一行高时正好是两头全圆；报错写成两行时是圆角矩形 */
-  border-radius: 20px;
+  border-radius: var(--bar-radius);
   box-shadow: var(--shadow-bar);
   interpolate-size: allow-keywords;
   transition:
@@ -57,7 +57,7 @@ body {
 }
 
 .shell[data-preview="true"] {
-  width: 320px;
+  width: var(--bar-preview-width);
 }
 
 /* 出现：从下面浮上来。消失：淡出去，淡完由脚本把窗口收起来 */
@@ -91,8 +91,8 @@ body[data-shown="false"] .shell {
 .top {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 8px 12px 0;
+  gap: var(--bar-top-gap);
+  padding: var(--space-2) var(--space-3) 0;
 }
 
 .top:has(.feature-chip[hidden]):has(.hint:empty) {
@@ -111,7 +111,7 @@ body[data-shown="false"] .shell {
 .feature-chip .chip {
   display: inline-flex;
   align-items: center;
-  gap: 0.35em;
+  gap: var(--bar-chip-gap);
   color: var(--bar-ink);
   font-size: var(--text-micro);
   font-weight: var(--weight-semibold);
@@ -120,20 +120,20 @@ body[data-shown="false"] .shell {
 }
 
 .feature-chip .caret {
-  margin-top: -0.35em;
+  margin-top: calc(-1 * var(--bar-chip-gap));
   color: var(--bar-muted);
   font-weight: var(--weight-regular);
 }
 
 .feature-chip .menu {
   position: absolute;
-  bottom: calc(100% + 14px);
+  bottom: calc(100% + var(--bar-menu-gap));
   left: 0;
   display: none;
-  min-width: 9.5rem;
-  padding: 4px;
+  min-width: var(--bar-menu-min-width);
+  padding: var(--space-1);
   background: var(--bar-surface);
-  border-radius: 12px;
+  border-radius: var(--radius-block);
   box-shadow: var(--shadow-bar-menu);
 }
 
@@ -147,7 +147,7 @@ body[data-shown="false"] .shell {
   top: 100%;
   right: 0;
   left: 0;
-  height: 14px;
+  height: var(--bar-menu-gap);
   content: "";
 }
 
@@ -156,8 +156,8 @@ body[data-shown="false"] .shell {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: 5px 8px;
-  border-radius: 8px;
+  padding: var(--bar-option-pad);
+  border-radius: var(--radius-control);
   color: var(--bar-ink);
   font-size: var(--text-body);
   white-space: nowrap;
@@ -170,10 +170,10 @@ body[data-shown="false"] .shell {
 
 .feature-chip .tick-mark {
   flex: none;
-  width: 0.9rem;
-  height: 0.9rem;
+  width: var(--bar-tick);
+  height: var(--bar-tick);
   fill: none;
-  stroke: var(--bar-go);
+  stroke: var(--bar-ink);
   stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
@@ -194,7 +194,7 @@ body[data-shown="false"] .shell {
 /* 一个组合的几个键：挨着排，不写加号 */
 .hint .keys {
   display: inline-flex;
-  gap: 0.3em;
+  gap: var(--bar-keys-gap);
 }
 
 /* 键名：用和正文一样的字体，等宽字体里 ⌥ ⌘ 这些符号又小又偏 */
@@ -215,9 +215,9 @@ body[data-shown="false"] .shell {
   overflow-wrap: anywhere;
   /* 最后一行别只剩一个字 */
   text-wrap: pretty;
-  width: 320px;
+  width: var(--bar-preview-width);
   margin: 0;
-  padding: 5px 11px;
+  padding: var(--bar-preview-pad);
   color: var(--bar-ink);
   font-size: var(--text-body);
   line-height: 1.35;
@@ -235,25 +235,28 @@ body[data-shown="false"] .shell {
   justify-content: space-between;
   gap: var(--space-2);
   width: 100%;
-  min-height: 40px;
-  padding: 6px;
+  min-height: var(--bar-row);
+  padding: var(--bar-inset);
 }
 
 .control {
   flex: none;
   display: grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
+  width: var(--control-sm);
+  height: var(--control-sm);
+  border-radius: var(--radius-full);
+  /* 宽度和 margin 也过渡：finishing、done 时两个按钮连占位一起收掉，整条跟着 .shell 的宽度变化缩窄 */
   transition:
     opacity var(--dur-base) var(--ease-out),
-    transform var(--dur-base) var(--ease-out);
+    transform var(--dur-base) var(--ease-out),
+    width var(--dur-base) var(--ease-out),
+    margin-inline var(--dur-base) var(--ease-out);
 }
 
 .control svg {
-  width: 14px;
-  height: 14px;
+  width: var(--bar-icon-sm);
+  height: var(--bar-icon-sm);
   fill: none;
   stroke: currentColor;
   stroke-width: 2.2;
@@ -276,7 +279,7 @@ body[data-controls="false"] .control {
 }
 
 body[data-controls="false"] .bar {
-  padding-inline: 14px;
+  padding-inline: var(--bar-inset-wide);
   justify-content: center;
 }
 
@@ -285,8 +288,8 @@ body[data-controls="false"] .bar {
 .mid {
   position: relative;
   flex: none;
-  width: 76px;
-  height: 22px;
+  width: var(--bar-mid-width);
+  height: var(--bar-mid-height);
 }
 
 .mid > * {
@@ -306,34 +309,33 @@ body[data-controls="false"] .bar {
 .wave i,
 .think i {
   flex: none;
-  height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-full);
 }
 
 /* 声波：竖条原地不动，字从中间激起一道波传到两边（wave.mjs）。每帧都重画，不要过渡，
    过渡会把一帧一帧的抖动抹平。改高度不用 scaleY：压扁了圆头就没了，伏着时该是一排小圆点 */
 .wave {
-  gap: 2px;
+  gap: var(--bar-wave-gap);
 }
 
 .wave i {
   --h: 0.1;
-  width: 3px;
+  width: var(--bar-stroke);
   height: calc(var(--h) * 100%);
-  min-height: 2px;
-  border-radius: 1px;
+  min-height: var(--bar-stroke);
   background: var(--bar-live);
 }
 
 .think {
-  gap: 3px;
+  gap: var(--bar-think-gap);
 }
 
+/* 整理中那道波也用高度做动画，不用 scaleY：压扁了圆头会变形 */
 .think i {
   --i: 0;
-  width: 3px;
+  width: var(--bar-stroke);
+  height: 20%;
   background: var(--bar-working);
-  transform: scaleY(0.2);
 }
 
 .tick path {
@@ -366,7 +368,7 @@ body[data-view="starting"] .confirm {
   }
 }
 
-/* 整理中：两个按钮退场（这时已经取消不了），中间换成一道匀速滚过的波 */
+/* 整理中：两个按钮连占位一起收掉（这时已经取消不了），中间换成一道匀速滚过的波 */
 body[data-view="finishing"] .think {
   opacity: 1;
 }
@@ -378,12 +380,16 @@ body[data-view="finishing"] .think i {
 
 @keyframes think {
   50% {
-    transform: scaleY(0.78);
+    height: 78%;
   }
 }
 
+/* 收尾：按钮收成 0 宽、负的 margin 把 gap 的位也吃掉，整条缩到只包住中间那块。
+   这一轮出现过暂定文字时壳的宽固定（上面的 data-preview），中间那块照样居中 */
 body[data-view="finishing"] .control,
 body[data-view="done"] .control {
+  width: 0;
+  margin-inline: calc(-1 * var(--space-2));
   opacity: 0;
   transform: scale(0.6);
 }
@@ -411,8 +417,8 @@ body[data-view="done"] .tick path {
   gap: var(--space-2);
   /* 14px 的字下，最长的那句中文提示（没有辅助功能权限：文字已复制，按 ⌘V 粘贴）要一行放得下：
      balance 折成两行后盒子不会跟着收窄，放不下时胶囊右边会空出一大块。窗口 380 宽，两边留给阴影 */
-  max-width: 340px;
-  padding: 0 10px;
+  max-width: var(--bar-message-max);
+  padding: var(--bar-message-pad);
 }
 
 .message span {
@@ -429,8 +435,8 @@ body[data-view="done"] .tick path {
 
 .warning {
   flex: none;
-  width: 16px;
-  height: 16px;
+  width: var(--bar-icon);
+  height: var(--bar-icon);
   fill: none;
   stroke: var(--bar-problem);
   stroke-width: 2;
@@ -449,6 +455,26 @@ body[data-view="error"] .message {
   animation: appear var(--dur-base) var(--ease-out);
 }
 
+/* 出错：轻轻左右抖一下再停。放在 .bar 上不在 .shell 上：壳的 rise 入场动画在 transform 上会打架 */
+body[data-view="error"] .bar {
+  animation: nudge 240ms var(--ease-out);
+}
+
+@keyframes nudge {
+  20% {
+    transform: translateX(-4px);
+  }
+  40% {
+    transform: translateX(4px);
+  }
+  60% {
+    transform: translateX(-2px);
+  }
+  80% {
+    transform: translateX(2px);
+  }
+}
+
 body[data-view="notice"] .warning {
   display: none;
 }
@@ -464,7 +490,7 @@ body[data-view="learn"] .message {
   min-width: 0;
   max-width: none;
   order: 1;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
 }
 
 body[data-view="learn"] .warning {
@@ -500,11 +526,15 @@ body[data-view="learn"] .confirm {
 
   body[data-view="finishing"] .think i {
     animation: none;
-    transform: scaleY(0.45);
+    height: 45%;
   }
 
   body[data-view="done"] .tick path {
     animation: none;
     stroke-dashoffset: 0;
+  }
+
+  body[data-view="error"] .bar {
+    animation: none;
   }
 }

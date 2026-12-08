@@ -92,6 +92,40 @@ export const APP_TOKENS = [
     ],
   },
   {
+    comment: `悬浮条的尺寸：它浮在屏幕边上、大小不随界面缩放，尺寸直接写 px，不换算成 rem。
+     bottom 条离屏幕底边的距离（这段空也留给阴影）· radius 壳的圆角：一行高时两头正好全圆
+     inset、row 条本身的内边距和最小高度；两个按钮点不动时内边距加宽到 inset-wide
+     top-gap 提示行里胶囊和提示之间 · menu 语言选单：离胶囊的缝（缝里也算选单）、最窄的宽、每项的内边距
+     chip-gap 胶囊里字和 ⌄ 的距离（⌄ 往上提同一份）· keys-gap 提示里一个组合的几个键帽之间
+     preview 暂定文字那一轮固定的宽和内边距 · mid 声波区 · wave、think 两组竖条的间距，stroke 竖条的宽（也是伏着时圆点的直径）
+     message 提示/出错那一行 · icon 圆按钮里的图标和出错的图标 · tick 语言选单选中项的勾`,
+    tokens: [
+      ["bar-bottom", "28px"],
+      ["bar-radius", "20px"],
+      ["bar-inset", "6px"],
+      ["bar-inset-wide", "14px"],
+      ["bar-row", "40px"],
+      ["bar-top-gap", "6px"],
+      ["bar-menu-gap", "14px"],
+      ["bar-menu-min-width", "9.5rem"],
+      ["bar-option-pad", "5px 8px"],
+      ["bar-chip-gap", "0.35em"],
+      ["bar-keys-gap", "0.3em"],
+      ["bar-preview-width", "320px"],
+      ["bar-preview-pad", "5px 11px"],
+      ["bar-mid-width", "76px"],
+      ["bar-mid-height", "22px"],
+      ["bar-wave-gap", "2px"],
+      ["bar-think-gap", "3px"],
+      ["bar-stroke", "3px"],
+      ["bar-message-max", "340px"],
+      ["bar-message-pad", "0 10px"],
+      ["bar-icon-sm", "14px"],
+      ["bar-icon", "16px"],
+      ["bar-tick", "0.9rem"],
+    ],
+  },
+  {
     comment: "动效：按下和悬停这类小反馈、状态切换、出现和消失。先快后慢，不回弹",
     tokens: [
       ["dur-fast", "120ms"],

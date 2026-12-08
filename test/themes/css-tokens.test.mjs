@@ -55,6 +55,21 @@ test("样式里不写死颜色：阴影、压暗用的半透明黑也只在 toke
   }
 });
 
+test("悬浮条的尺寸不裸写：bar.css 里 font-size、圆角、内外边距、gap 的值只能是 var、含 var 的 calc、0、auto、inherit", () => {
+  const css = read("bar/bar.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  const offenders = [];
+  for (const match of css.matchAll(
+    /\b(?:font-size|border[\w-]*radius|padding[\w-]*|margin[\w-]*|gap)\s*:\s*([^;}]+)/g,
+  )) {
+    const value = match[1];
+    // var(...) 和 calc(...)（里面的 var 先剥掉，calc 里就没有括号了）都先拿走，剩下的每一段只能是 0、auto、inherit
+    const rest = value.replace(/var\([^()]*\)/g, " ").replace(/calc\([^()]*\)/g, " ");
+    const bare = rest.split(/[\s(),]+/).filter((part) => part && !["0", "auto", "inherit"].includes(part));
+    if (bare.length > 0) offenders.push(`${match[0].trim()}（裸值：${bare.join(" ")}）`);
+  }
+  assert.deepEqual(offenders, []);
+});
+
 test("每个页面都引入共用的 token，而且排在别的样式前面", () => {
   // 悬浮条、主窗口、首次引导三个页面，少了说明目录没扫全。首次引导演示用的页面在再下一层（onboarding/demo/）
   assert.ok(pages.length >= 3);
