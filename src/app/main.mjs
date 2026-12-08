@@ -1820,8 +1820,8 @@ async function main() {
       ...HUB_SIZE,
       title: "Ohaa",
       backgroundColor: windowBackground(),
-      // 和原版一样把标题栏藏起来，红绿灯放进侧栏的左上角
-      ...frame({ x: 26, y: 24 }),
+      // 标题栏藏起来，红绿灯放进通顶标题带里（--title-band 44px 高，垂直居中）
+      ...frame({ x: 19, y: 16 }),
       webPreferences,
     });
     // 第一次打开时去哪一页写在地址里：页面加载完之前发消息是收不到的

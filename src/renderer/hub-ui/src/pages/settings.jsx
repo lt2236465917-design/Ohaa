@@ -371,6 +371,12 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                           {update.label}
                         </Button>
                       ) : null}
+                      {/* 更新状态的文案不一定带当前版本号（正在检查、从源码运行），单独摆出来 */}
+                      <p className="ml-auto shrink-0 text-xs text-muted-foreground">
+                        {t("preferences.update.currentVersion", {
+                          version: setup.update.current ?? setup.update.version,
+                        })}
+                      </p>
                     </div>
                   </Row>
                   <Row label={t("preferences.source")}>

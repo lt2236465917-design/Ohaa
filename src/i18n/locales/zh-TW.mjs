@@ -668,7 +668,6 @@ export default {
     "title": "命令面板",
     "placeholder": "搜尋頁面、設定或操作…",
     "empty": "沒有匹配的命令",
-    "trigger": "快速跳轉…",
     "groups": {
       "pages": "頁面",
       "settings": "設定",
@@ -1220,6 +1219,7 @@ export default {
       "checking": "正在檢查…",
       "upToDate": "v{version} · 已是最新版本",
       "available": "新版本 v{latest} 可用 · 當前 v{current}",
+      "currentVersion": "當前版本 v{version}",
       "otherBehind": "{copy} 仍是 v{current}，可一併更新到 v{latest}",
       "updateTo": "更新到 v{version}",
       "downloading": "正在下載 v{version}…",

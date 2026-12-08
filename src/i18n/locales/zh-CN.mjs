@@ -551,7 +551,6 @@ export default {
     title: "命令面板",
     placeholder: "搜索页面、设置或操作…",
     empty: "没有匹配的命令",
-    trigger: "快速跳转…",
     groups: {
       pages: "页面",
       settings: "设置",
@@ -1027,6 +1026,7 @@ export default {
       checking: "正在检查…",
       upToDate: "v{version} · 已是最新版本",
       available: "新版本 v{latest} 可用 · 当前 v{current}",
+      currentVersion: "当前版本 v{version}",
       otherBehind: "{copy} 仍是 v{current}，可一并更新到 v{latest}",
       updateTo: "更新到 v{version}",
       downloading: "正在下载 v{version}…",

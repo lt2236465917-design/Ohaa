@@ -29,6 +29,7 @@
 
 :root {
   color-scheme: light dark;
+  --fill-thin: color-mix(in oklab, var(--ink) 4%, var(--bg));
   --fill-hover: color-mix(in oklch, var(--ink) 6%, transparent);
   --fill-selected: color-mix(in oklch, var(--ink) 10%, transparent);
   --aura-layer:
@@ -51,6 +52,14 @@
     --surface: color-mix(in oklch, var(--raised) 46%, transparent);
     --surface-solid: var(--raised);
     --sheen: color-mix(in oklch, var(--ink) 9%, transparent);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass: var(--fill-thin);
+    --glass-strong: var(--bg);
+    --glass-filter: none;
   }
 }
 
@@ -85,6 +94,91 @@ label,
 
 :root[data-platform="win32"] .win-pad {
   padding-right: 8.75rem;
+}
+
+/* 通顶标题带：可拖动，macOS 红绿灯、Windows 系统按钮叠在上面 */
+.title-band {
+  height: var(--title-band);
+  flex: none;
+}
+
+/* 侧栏竖条：浮起的玻璃窄条（和页面卡片同材质、同描边投影），四周留空融进光晕底 */
+.shell-rail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-2);
+  padding: var(--space-3) var(--space-2);
+  border-radius: var(--radius-card);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
+  box-shadow: var(--edge), var(--lift);
+}
+
+.rail-logo {
+  width: var(--control-lg);
+  height: var(--control-lg);
+  margin-bottom: var(--space-3);
+}
+
+.rail-nav {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+/* 图标按钮：一格见方、圆角；悬停浅底，当前页一块再深一点的浅底 */
+.rail-button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-lg);
+  height: var(--control-lg);
+  border-radius: var(--radius-block);
+  color: var(--ink-2);
+  transition: color 0.16s var(--ease-out);
+}
+
+.rail-button:hover {
+  color: var(--ink);
+  background: var(--fill-hover);
+}
+
+.rail-button[aria-current="page"] {
+  color: var(--primary);
+}
+
+.rail-button:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.rail-button-active {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  border-radius: var(--radius-block);
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
+}
+
+/* 有更新时挂在齿轮右上角的小红点 */
+.rail-flag {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  z-index: 10;
+  width: 0.375rem;
+  height: 0.375rem;
+  border-radius: var(--radius-full);
+  background: var(--primary);
+}
+
+/* 滚动条：细、不占轨道、轨道透明，各滚动区一样 */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--fill-strong) transparent;
 }
 
 kbd.cap {

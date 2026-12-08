@@ -568,7 +568,6 @@ export default {
     title: "Command Menu",
     placeholder: "Search pages, settings, or actions…",
     empty: "No matching commands",
-    trigger: "Quick jump…",
     groups: {
       pages: "Pages",
       settings: "Settings",
@@ -1060,6 +1059,7 @@ export default {
       checking: "Checking…",
       upToDate: "v{version} · Up to date",
       available: "v{latest} is available · You have v{current}",
+      currentVersion: "Current version v{version}",
       otherBehind: "{copy} is still v{current}; it can be updated to v{latest} too",
       updateTo: "Update to v{version}",
       downloading: "Downloading v{version}…",

@@ -189,9 +189,6 @@ export function App() {
           route={route}
           onNavigate={navigate}
           onSettings={() => openSettings("last")}
-          onAbout={() => openSettings("advanced")}
-          onOpenCommand={() => setCommandOpen(true)}
-          version={appInfo?.version}
           flagged={updateFlagged(setup?.update)}
         >
           {dataError ? <p className="mb-4 text-sm text-destructive">{dataError}</p> : null}

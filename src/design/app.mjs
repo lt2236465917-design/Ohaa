@@ -126,6 +126,14 @@ export const APP_TOKENS = [
     ],
   },
   {
+    comment:
+      "主窗口：顶部一条可拖动的标题带（macOS 红绿灯在里面垂直居中，Windows 的系统按钮同样高），侧栏是只放图标的窄条",
+    tokens: [
+      ["title-band", "2.75rem"],
+      ["rail-width", "4.5rem"],
+    ],
+  },
+  {
     comment: "动效：按下和悬停这类小反馈、状态切换、出现和消失。先快后慢，不回弹",
     tokens: [
       ["dur-fast", "120ms"],
