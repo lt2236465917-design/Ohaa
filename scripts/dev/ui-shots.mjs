@@ -9,12 +9,16 @@
 // 三个壳都在 test/e2e：hub-harness.mjs（主窗口）、bar-harness.mjs（悬浮条，自带假服务端和假麦克风）、
 // onboarding-harness.mjs（首次引导）。页面里的 pageerror、console.error 都收着，跑完一并报出来。
 
+import { execFile } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 import { _electron as electron } from "playwright-core";
+
+const execFileAsync = promisify(execFile);
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
@@ -70,6 +74,33 @@ async function shot(page, name) {
   console.log(`✓ ${name}.png`);
 }
 
+// macOS 侧栏的系统材质（vibrancy）是系统画的，page.screenshot 只拍网页内容，那块会是空的。
+// 要拍到真实材质，得把窗口显示出来，用系统截图对着窗口的区域拍。
+const NATIVE = process.platform === "darwin" && (process.env.OHAA_UI_PLATFORM ?? "darwin") === "darwin";
+async function nativeShot(app, name) {
+  const bounds = await app.evaluate(({ BrowserWindow }) => {
+    const win = BrowserWindow.getAllWindows()[0];
+    win.show();
+    win.focus();
+    return win.getBounds();
+  });
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  const path = join(outDir, `${name}.png`);
+  try {
+    await execFileAsync("screencapture", [
+      "-x",
+      "-o",
+      "-R",
+      `${bounds.x},${bounds.y},${bounds.width},${bounds.height}`,
+      path,
+    ]);
+    console.log(`✓ ${name}.png（系统截图）`);
+  } catch (error) {
+    // 多半是"屏幕录制"权限没给跑脚本的终端/app，拍不了系统材质；不绕过，留人工拍
+    console.warn(`! ${name}.png 没拍成：${error.stderr || error.message}`);
+  }
+}
+
 /**
  * 假的麦克风：页面一开就换上去（init script，跑在 bar.mjs / onboarding.mjs 前面）。
  * 假采集设备的音量一会儿动一会儿不动，拍声波不稳；换成一个正弦波加慢包络的音源，
@@ -113,6 +144,7 @@ async function shotsHub() {
     await page.waitForSelector(".spend-bar");
     await page.waitForTimeout(SETTLE_MS);
     await shot(page, "home");
+    if (NATIVE) await nativeShot(app, "home-native");
 
     // 长图：窗口拉高，让首页几块（大数字、热力图、花费）完整进画面
     await page.setViewportSize({ width: 1080, height: 1500 });
@@ -145,6 +177,7 @@ async function shotsHub() {
     await page.waitForSelector(".spend-bar");
     await page.waitForTimeout(SETTLE_MS);
     await shot(page, "home-dark");
+    if (NATIVE) await nativeShot(dark, "home-native-dark");
   } finally {
     await dark.close();
   }
