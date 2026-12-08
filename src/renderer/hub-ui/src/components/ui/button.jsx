@@ -11,7 +11,8 @@ const buttonVariants = cva(
         secondary: "bg-muted text-foreground hover:bg-[var(--fill-hover)]",
         outline: "border border-border bg-transparent hover:bg-muted",
         ghost: "hover:bg-muted",
-        destructive: "bg-destructive text-primary-foreground hover:opacity-90",
+        destructive:
+          "border border-destructive/60 bg-transparent text-destructive hover:bg-[color-mix(in_oklch,var(--problem)_10%,transparent)]",
       },
       size: {
         default: "h-8 px-4",
