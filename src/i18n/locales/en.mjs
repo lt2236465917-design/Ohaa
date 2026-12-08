@@ -697,6 +697,7 @@ export default {
       local: "On this Mac",
       custom: "Custom",
     },
+    modelLabel: "Model",
     channel: {
       label: "Channel",
       official: "Official",

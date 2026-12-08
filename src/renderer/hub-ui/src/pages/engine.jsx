@@ -319,6 +319,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
                   value={pack.value ?? undefined}
                   onChange={(selection) => applyRole(role, selection)}
                   effortLabel={t("plaza.channel.label")}
+                  modelLabel={t("plaza.modelLabel")}
                   placement="down"
                 />
                 <ModelFacts role={role} view={pack.view} />

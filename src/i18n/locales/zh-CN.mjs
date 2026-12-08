@@ -678,6 +678,7 @@ export default {
       local: "本机",
       custom: "自定义",
     },
+    modelLabel: "模型",
     channel: {
       label: "渠道",
       official: "官方",

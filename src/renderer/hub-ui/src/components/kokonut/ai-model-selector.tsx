@@ -49,6 +49,8 @@ interface AIModelSelectorProps {
   className?: string;
   /** 滑杆上面那一行。原组件写 Effort；听写里这一档是渠道或做法。 */
   effortLabel?: string;
+  /** 模型列表的读屏名称 */
+  modelLabel?: string;
   /** up：贴在输入框上方（原组件）。down：页面标题下方向下展开，避免顶出窗口。 */
   placement?: "up" | "down";
 }
@@ -295,6 +297,7 @@ export default function AIModelSelector({
   defaultOpen = false,
   className,
   effortLabel = "Effort",
+  modelLabel = "Model",
   placement = "up",
 }: AIModelSelectorProps) {
   const first = models[0] ?? DEMO_MODELS[0];
@@ -378,7 +381,6 @@ export default function AIModelSelector({
           <button
             aria-controls={panelId}
             aria-expanded={open}
-            aria-label={`Model: ${model.name}, ${effort?.label} effort. Change`}
             className={cn(
               "flex h-8 items-center gap-2 rounded-full px-2.5 text-xs text-foreground outline-hidden transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-zinc-400/50 dark:text-foreground dark:hover:bg-muted",
               open && "bg-muted dark:bg-popover/10",
@@ -423,7 +425,7 @@ export default function AIModelSelector({
                 initial={{ opacity: 0, scale: 0.97, y: 4 }}
                 transition={{ duration: 0.16, ease: EASE_OUT }}
               >
-                <div aria-label="Model" className="max-h-72 overflow-y-auto" role="radiogroup">
+                <div aria-label={modelLabel} className="max-h-72 overflow-y-auto" role="radiogroup">
                   {models.map((option, index) => {
                     const selected = option.id === model.id;
                     return (
