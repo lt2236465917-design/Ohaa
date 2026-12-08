@@ -44,7 +44,7 @@ const state = {
       acceleration: { value: "auto", choices: ["auto", "cpu"] },
       memory: { value: "5m", choices: ["keep", "5m", "unload"] },
     },
-    update: { available: false, version: "0.21.0", progress: { state: "idle" } },
+    update: { available: false, current: "0.21.0", latest: "0.21.0", progress: { state: "idle" } },
     summary: null,
     plaza: mockPlaza(),
   },
