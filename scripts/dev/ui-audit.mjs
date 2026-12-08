@@ -19,9 +19,13 @@ if (!existsSync(hubEntry)) {
 const errors = [];
 const consoleErrors = [];
 
+// 带着 ELECTRON_RUN_AS_NODE 的壳会把 Electron 跑成普通 Node，剥掉再起（和 ui-shots 一样）
+const { ELECTRON_RUN_AS_NODE: _drop, ...baseEnv } = process.env;
+
 const app = await electron.launch({
   executablePath: electronPath,
   args: [join(ROOT, "test/e2e/hub-harness.mjs")],
+  env: baseEnv,
 });
 
 try {
