@@ -114,6 +114,13 @@ async function shotsHub() {
     await page.waitForTimeout(SETTLE_MS);
     await shot(page, "home");
 
+    // 长图：窗口拉高，让首页几块（大数字、热力图、花费）完整进画面
+    await page.setViewportSize({ width: 1080, height: 1500 });
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "home-full");
+    await page.setViewportSize({ width: 1080, height: 750 });
+    await page.waitForTimeout(SETTLE_MS);
+
     // 设置：从 ?pane=general 重新进一次（页面自己认这个参数），五个分页各一张
     await page.goto(`${page.url().split("?")[0]}?pane=general`);
     await page.getByRole("dialog").waitFor();
