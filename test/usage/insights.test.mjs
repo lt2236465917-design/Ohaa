@@ -54,8 +54,51 @@ test("什么都没说过：都是 0，没有第一天", () => {
       longestStreak: 0,
       firstDay: null,
       perDay: 0,
+      todayWords: 0,
+      dictations: 0,
+      recent: { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 },
+      previous: { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 },
     },
   );
+});
+
+test("近 7 天和再往前 7 天：各算各的字数、时长、速度、省时", () => {
+  // now 是 10-14：近 7 天是 10-08 到 10-14，再往前是 10-01 到 10-07
+  const result = insights(
+    [
+      said(10, 14, "一二三四五六七八", 12), // 近段：8 字 12 秒
+      said(10, 8, "one two", 6), // 边界：10-08 算近段
+      said(10, 7, "one two three four five six seven eight", 24), // 边界：10-07 算前段
+      said(10, 1, "nine ten", 12), // 前段
+      said(9, 30, "不算", 99), // 再往前就不算了
+    ],
+    { now: new Date(2026, 9, 14, 12) },
+  );
+  assert.equal(result.todayWords, 8);
+  assert.equal(result.dictations, 5);
+  // 近段：10 字 18 秒 → 33 wpm；打字要 15 秒，说用了 18 秒，省的不算负
+  assert.deepEqual(result.recent, { words: 10, seconds: 18, wordsPerMinute: 33, savedSeconds: 0 });
+  // 前段：10 字 36 秒
+  assert.deepEqual(result.previous, { words: 10, seconds: 36, wordsPerMinute: 17, savedSeconds: 0 });
+});
+
+test("再往前 7 天没有记录：前一段都是 0", () => {
+  const result = insights([said(10, 10, "一二三四", 6)], { now: new Date(2026, 9, 14, 12) });
+  assert.deepEqual(result.previous, { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 });
+  assert.equal(result.recent.words, 4);
+});
+
+test("今天还没说：todayWords 是 0，昨天说的还算在近一段里", () => {
+  const result = insights([said(10, 13, "一二三四", 6)], { now: new Date(2026, 9, 14, 8) });
+  assert.equal(result.todayWords, 0);
+  assert.equal(result.recent.words, 4);
+});
+
+test("两段的分界跨月也分得对", () => {
+  // now 是 10-02：近段 9-26 到 10-02，前段 9-19 到 9-25
+  const result = insights([said(9, 26, "一二", 6), said(9, 25, "三四", 6)], { now: new Date(2026, 9, 2, 12) });
+  assert.equal(result.recent.words, 2);
+  assert.equal(result.previous.words, 2);
 });
 
 test("活跃天数、最长连续、当前连续：今天说过就数到今天", () => {

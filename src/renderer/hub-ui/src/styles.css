@@ -138,7 +138,7 @@ kbd.cap {
 }
 
 .stat-label {
-  margin: 0.3rem 0 0;
+  margin: 0;
   font-size: var(--text-body);
   color: var(--ink-2);
 }
@@ -147,11 +147,16 @@ kbd.cap {
   color: var(--ink-2);
 }
 
-/* 活跃卡片顶上的一行小字：活跃天数、连续、最长连续 */
-.streak-line {
-  margin: 0 0 var(--space-4);
-  font-size: var(--text-body);
-  color: var(--ink-2);
+/* 活跃卡片顶上的三个数：活跃天数、连续、最长连续，标签在上数字在下 */
+.streaks {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1.25rem;
+}
+
+.streaks .stat-value {
+  font-size: var(--text-title);
 }
 
 .heatmap {
@@ -322,6 +327,10 @@ kbd.cap {
   align-items: flex-start;
   justify-content: space-between;
   gap: 0.75rem 1.5rem;
+}
+
+.spend-head .stat-value {
+  font-size: var(--text-title);
 }
 .spend-chart {
   --plot-height: 7.5rem;
@@ -676,34 +685,64 @@ button.spend-item {
 .hotkey-strip {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
+  gap: 0.5rem;
 }
 
-.hotkey-item {
+.hotkey-pill {
   display: inline-flex;
   align-items: center;
-  gap: var(--space-2);
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem;
+  border-radius: var(--radius-full);
+  background: var(--surface);
+  box-shadow: var(--edge);
   font-size: var(--text-micro);
   color: var(--ink-2);
 }
 
-.hotkey-item-name {
+.hotkey-pill-name {
   font-weight: var(--weight-medium);
   color: var(--ink);
 }
 
-/* 首页最上面的大数字：不要卡片底，直接放在页面上 */
-.hero .stat-value {
-  font-size: var(--text-display);
-  line-height: 1.1;
-  letter-spacing: -0.025em;
+/* 首页统计卡：窄的两列，宽了四列 */
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.875rem;
 }
 
-/* 大数字下面那行小字：省时多少、语速多少 */
-.hero-meta {
-  margin: var(--space-2) 0 0;
-  font-size: var(--text-body);
+@container (min-width: 40rem) {
+  .stat-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+/* 卡顶一行：左边小标签，右边趋势标签 */
+.stat-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 1.5rem;
+}
+
+.stat-card .stat-value {
+  font-size: var(--text-title);
+}
+
+.trend-badge {
+  flex: none;
+}
+
+/* 卡底一行说明，太长就省略号 */
+.stat-note {
+  margin: 0.35rem 0 0;
+  font-size: var(--text-micro);
   color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mode-card {

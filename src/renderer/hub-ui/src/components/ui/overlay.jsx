@@ -4,6 +4,7 @@ import * as HoverCardPrimitive from "@radix-ui/react-hover-card";
 import * as ScrollAreaPrimitive from "@radix-ui/react-scroll-area";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
+import { cva } from "class-variance-authority";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -106,16 +107,18 @@ export function ScrollArea({ className, children }) {
   );
 }
 
-export function Badge({ className, ...props }) {
-  return (
-    <span
-      className={cn(
-        "inline-flex items-center rounded-full bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground",
-        className,
-      )}
-      {...props}
-    />
-  );
+const badgeVariants = cva("inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium", {
+  variants: {
+    variant: {
+      default: "bg-muted text-muted-foreground",
+      outline: "border border-border bg-transparent text-muted-foreground",
+    },
+  },
+  defaultVariants: { variant: "default" },
+});
+
+export function Badge({ className, variant, ...props }) {
+  return <span className={cn(badgeVariants({ variant }), className)} {...props} />;
 }
 
 export function Separator({ className }) {

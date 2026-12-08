@@ -47,6 +47,9 @@ function mockInsights(now = new Date()) {
   }
   const words = 43_600;
   const seconds = 17_500;
+  // 近 7 天对再往前 7 天：字数、省时涨，时长、语速跌，让趋势标签有上有下
+  const recent = { words: 5_200, seconds: 2_100, savedSeconds: 5_700, wordsPerMinute: 149 };
+  const previous = { words: 4_300, seconds: 2_600, savedSeconds: 3_850, wordsPerMinute: 168 };
   return {
     words,
     seconds,
@@ -57,6 +60,10 @@ function mockInsights(now = new Date()) {
     longestStreak: 14,
     firstDay: dayKey(addDays(now, -55)),
     perDay,
+    todayWords: 320,
+    dictations: Object.values(perDay).reduce((sum, count) => sum + count, 0),
+    recent,
+    previous,
   };
 }
 

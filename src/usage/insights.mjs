@@ -36,33 +36,61 @@ function streakEndingOn(day, perDay) {
   return streak;
 }
 
+/** 一段时间合计的样子：字数、说了多久、省了多少、多快。口径和总数一致（wpm 按秒折算、省时按打字速度估） */
+const periodOf = ({ words, seconds }) => ({
+  words,
+  seconds,
+  wordsPerMinute: seconds === 0 ? 0 : Math.round(words / (seconds / 60)),
+  savedSeconds: Math.max(0, Math.round((words / TYPING_WPM) * 60 - seconds)),
+});
+
 /**
  * @param {{ createdAt: string, text: string, duration: number }[]} dictations 完成了的听写（失败的不算）
  * @param {{ now: Date }} options 今天按本机的时区算
  * @returns {{ words: number, seconds: number, wordsPerMinute: number, savedSeconds: number, activeDays: number,
- *   currentStreak: number, longestStreak: number, firstDay: string | null, perDay: Record<string, number> }}
- *   perDay：每天说了几次。当前连续：今天说过就数到今天；今天还没说的话数到昨天，昨天也没说才算断了
+ *   currentStreak: number, longestStreak: number, firstDay: string | null, perDay: Record<string, number>,
+ *   todayWords: number, dictations: number,
+ *   recent: { words: number, seconds: number, wordsPerMinute: number, savedSeconds: number },
+ *   previous: { words: number, seconds: number, wordsPerMinute: number, savedSeconds: number } }}
+ *   perDay：每天说了几次。当前连续：今天说过就数到今天；今天还没说的话数到昨天，昨天也没说才算断了。
+ *   recent：今天和往前 6 天这一段；previous：再往前 7 天——首页统计卡比涨跌用的两段
  */
 export function insights(dictations, { now }) {
   let words = 0;
   let seconds = 0;
+  let todayWords = 0;
+  const recentSum = { words: 0, seconds: 0 };
+  const previousSum = { words: 0, seconds: 0 };
+  const todayKey = dayKey(now);
+  // 两段边界按本机日历的日期串比大小：YYYY-MM-DD 字典序就是先后
+  const recentFrom = dayKey(addDays(now, -6));
+  const previousFrom = dayKey(addDays(now, -13));
   /** @type {Record<string, number>} */
   const perDay = {};
   for (const { createdAt, text, duration } of dictations) {
-    words += countWords(text);
+    const count = countWords(text);
+    words += count;
     seconds += duration;
     const day = dayKey(new Date(createdAt));
     perDay[day] = (perDay[day] ?? 0) + 1;
+    if (day === todayKey) todayWords += count;
+    if (day >= recentFrom && day <= todayKey) {
+      recentSum.words += count;
+      recentSum.seconds += duration;
+    } else if (day >= previousFrom && day < recentFrom) {
+      previousSum.words += count;
+      previousSum.seconds += duration;
+    }
   }
 
   const days = Object.keys(perDay).sort();
   let longestStreak = 0;
   let run = 0;
-  let previous = null;
+  let lastDay = null;
   for (const day of days) {
-    run = previous !== null && dayKey(addDays(parseDay(previous), 1)) === day ? run + 1 : 1;
+    run = lastDay !== null && dayKey(addDays(parseDay(lastDay), 1)) === day ? run + 1 : 1;
     longestStreak = Math.max(longestStreak, run);
-    previous = day;
+    lastDay = day;
   }
   const today = streakEndingOn(now, perDay);
 
@@ -76,6 +104,10 @@ export function insights(dictations, { now }) {
     longestStreak,
     firstDay: days[0] ?? null,
     perDay,
+    todayWords,
+    dictations: dictations.length,
+    recent: periodOf(recentSum),
+    previous: periodOf(previousSum),
   };
 }
 

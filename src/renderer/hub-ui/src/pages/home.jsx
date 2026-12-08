@@ -1,13 +1,14 @@
 import NumberFlow from "@number-flow/react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Badge } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { COUNT_FORMAT, usdFormat, usdValue } from "@/lib/number-flow-format";
 import { PageHeader } from "@/shell";
 import { ACTIONS } from "../../../../hotkeys/actions.mjs";
 import { chordKeycaps } from "../../../../hotkeys/chord.mjs";
 import { formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
-import { activityGrid } from "../../../../usage/insights.mjs";
+import { activityGrid, TYPING_WPM } from "../../../../usage/insights.mjs";
 import { modeName } from "../../../hub/engine/plaza-view.mjs";
 import { curvePath, smoothed, spreadFor } from "../../../hub/trend.mjs";
 import { platformName } from "../../../shared/dom.mjs";
@@ -35,15 +36,70 @@ function Keycaps({ chords }) {
   );
 }
 
+// formatSpan 给的是排好版的字符串，"<1" 转不成数字才退回纯文本
+const SPAN_FORMAT = { maximumFractionDigits: 1 };
+
+function flowSpan(seconds) {
+  const span = formatSpan(seconds);
+  const numeric = Number(span.value);
+  return {
+    value: Number.isNaN(numeric) ? span.value : <NumberFlow value={numeric} format={SPAN_FORMAT} locales="en" />,
+    unit: span.unit,
+  };
+}
+
+// 近 7 天对再往前 7 天的涨跌幅（%），取整；前一段是 0 没法比，不显示
+function pctChange(recent, previous) {
+  if (!previous) return null;
+  return Math.round(((recent - previous) / previous) * 100);
+}
+
+function TrendBadge({ pct }) {
+  if (pct == null) return null;
+  if (pct === 0) {
+    return (
+      <Badge variant="outline" className="trend-badge">
+        {t("home.trendFlat")}
+      </Badge>
+    );
+  }
+  const Icon = pct > 0 ? TrendingUp : TrendingDown;
+  return (
+    <Badge variant="outline" className="trend-badge">
+      <Icon className="size-3" aria-hidden="true" />
+      {pct > 0 ? `+${pct}%` : `${pct}%`}
+    </Badge>
+  );
+}
+
+// 一组数：小标签在上、大数字加小单位在下
 function Stat({ value, unit, label }) {
   const empty = value == null;
   return (
-    <div>
+    <>
+      <p className="stat-label">{label}</p>
       <p className="stat-value" data-empty={empty ? "" : undefined}>
         {empty ? "--" : value}
         {!empty && unit ? <span className="unit">{unit}</span> : null}
       </p>
-      <p className="stat-label">{label}</p>
+    </>
+  );
+}
+
+// 统计卡：标签 + 右上趋势标签，大号数字，底下一行说明
+function StatCard({ label, value, unit, pct, note }) {
+  const empty = value == null;
+  return (
+    <div className="card stat-card">
+      <div className="stat-card-top">
+        <p className="stat-label">{label}</p>
+        <TrendBadge pct={pct} />
+      </div>
+      <p className="stat-value" data-empty={empty ? "" : undefined}>
+        {empty ? "--" : value}
+        {!empty && unit ? <span className="unit">{unit}</span> : null}
+      </p>
+      <p className="stat-note">{note}</p>
     </div>
   );
 }
@@ -292,17 +348,19 @@ function Spend({ usage }) {
   return (
     <div className="card spend" ref={cardRef}>
       <div className="spend-head">
-        <Stat
-          value={
-            // 数字动起来；显示不了的钱数（0、小到不细说的）退回 formatUsd 的纯文本
-            spendTotalFormat ? (
-              <NumberFlow value={usdValue(spendTotal)} format={spendTotalFormat} locales="en" />
-            ) : (
-              formatUsd(spendTotal)
-            )
-          }
-          label={t(`home.spend.${periodName}`)}
-        />
+        <div>
+          <Stat
+            value={
+              // 数字动起来；显示不了的钱数（0、小到不细说的）退回 formatUsd 的纯文本
+              spendTotalFormat ? (
+                <NumberFlow value={usdValue(spendTotal)} format={spendTotalFormat} locales="en" />
+              ) : (
+                formatUsd(spendTotal)
+              )
+            }
+            label={t(`home.spend.${periodName}`)}
+          />
+        </div>
         <div className="segmented">
           {PERIODS.map((id) => (
             <button
@@ -443,8 +501,11 @@ function Spend({ usage }) {
 
 export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
   const empty = !insights || insights.activeDays === 0;
-  const saved = insights && !empty ? formatSpan(insights.savedSeconds) : null;
+  const saved = insights && !empty ? flowSpan(insights.savedSeconds) : null;
+  const time = insights && !empty ? flowSpan(insights.seconds) : null;
   const days = (count) => t("units.days", { count });
+  // 四块统计卡各自比"近 7 天"和"再往前 7 天"；还没用过就不比
+  const pct = (recent, previous) => (!empty ? pctChange(recent, previous) : null);
   const mode = setup?.plaza?.mode;
   const way = mode ? setup.plaza.ways[mode] : null;
   const ready = way ? !way.problem && way.needs.length === 0 : false;
@@ -456,9 +517,9 @@ export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
         lede={
           <div className="hotkey-strip">
             {FEATURES.filter(({ id }) => appInfo?.hotkeys?.[id]?.length > 0).map(({ id }) => (
-              <span key={id} className="hotkey-item">
+              <span key={id} className="hotkey-pill">
                 <Keycaps chords={appInfo.hotkeys[id]} />
-                <span className="hotkey-item-name">{t(`actions.${id}.name`)}</span>
+                <span className="hotkey-pill-name">{t(`actions.${id}.name`)}</span>
               </span>
             ))}
           </div>
@@ -481,27 +542,64 @@ export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
         }
       />
       <div className="insights">
-        <div className="hero">
-          <Stat
+        <div className="stat-grid">
+          <StatCard
+            label={t("home.words")}
             value={empty ? null : <NumberFlow value={insights.words} format={COUNT_FORMAT} locales="en" />}
             unit={insights ? t("units.words", { count: insights.words }) : ""}
-            label={t("home.words")}
+            pct={insights ? pct(insights.recent.words, insights.previous.words) : null}
+            note={insights ? t("home.wordsToday", { count: insights.todayWords }) : null}
           />
-          {!empty && (
-            <p className="hero-meta">
-              {t("home.saved")} {saved.value} {t(`units.${saved.unit}`)} · {t("home.speed")} {insights.wordsPerMinute}{" "}
-              {t("units.wpm")}
-            </p>
-          )}
+          <StatCard
+            label={t("home.saved")}
+            value={saved?.value ?? null}
+            unit={saved ? t(`units.${saved.unit}`) : ""}
+            pct={insights ? pct(insights.recent.savedSeconds, insights.previous.savedSeconds) : null}
+            note={t("home.savedEstimate", { wpm: TYPING_WPM })}
+          />
+          <StatCard
+            label={t("home.speed")}
+            value={empty ? null : <NumberFlow value={insights.wordsPerMinute} format={COUNT_FORMAT} locales="en" />}
+            unit={t("units.wpm")}
+            pct={insights ? pct(insights.recent.wordsPerMinute, insights.previous.wordsPerMinute) : null}
+            note={insights ? t("home.speedRatio", { times: (insights.wordsPerMinute / TYPING_WPM).toFixed(1) }) : null}
+          />
+          <StatCard
+            label={t("home.time")}
+            value={time?.value ?? null}
+            unit={time ? t(`units.${time.unit}`) : ""}
+            pct={insights ? pct(insights.recent.seconds, insights.previous.seconds) : null}
+            note={insights ? t("home.dictationTotal", { count: insights.dictations }) : null}
+          />
         </div>
         <div className="card">
-          {insights ? (
-            <p className="streak-line">
-              {t("home.active")} {insights.activeDays} {days(insights.activeDays)} · {t("home.streak")}{" "}
-              {insights.currentStreak} {days(insights.currentStreak)} · {t("home.longest")} {insights.longestStreak}{" "}
-              {days(insights.longestStreak)}
-            </p>
-          ) : null}
+          <div className="streaks">
+            <div>
+              <Stat
+                value={insights ? <NumberFlow value={insights.activeDays} format={COUNT_FORMAT} locales="en" /> : null}
+                unit={insights ? days(insights.activeDays) : ""}
+                label={t("home.active")}
+              />
+            </div>
+            <div>
+              <Stat
+                value={
+                  insights ? <NumberFlow value={insights.currentStreak} format={COUNT_FORMAT} locales="en" /> : null
+                }
+                unit={insights ? days(insights.currentStreak) : ""}
+                label={t("home.streak")}
+              />
+            </div>
+            <div>
+              <Stat
+                value={
+                  insights ? <NumberFlow value={insights.longestStreak} format={COUNT_FORMAT} locales="en" /> : null
+                }
+                unit={insights ? days(insights.longestStreak) : ""}
+                label={t("home.longest")}
+              />
+            </div>
+          </div>
           <Heatmap insights={insights} />
         </div>
         <Spend usage={usage} />
