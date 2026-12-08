@@ -856,6 +856,7 @@ export default {
 
   history: {
     title: "History",
+    lede: "Records of dictation, translation and selection lookups",
     filter: "Filter by feature",
     all: "All",
     empty: "Nothing yet",
@@ -864,6 +865,7 @@ export default {
     yesterday: "Yesterday",
     silent: "Audio is silent",
     failed: "Failed · ",
+    failedLabel: "Failed",
     copy: "Copy",
     copied: "Copied",
     copyFailed: "Copy failed",

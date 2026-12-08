@@ -2,14 +2,12 @@ import { Copy, Download, Play, RotateCw, Square } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai/conversation";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai/reasoning";
-import { Source as SourceRow, Sources, SourcesContent, SourcesTrigger } from "@/components/ai/sources";
 import { Source, SourceContent, SourceTrigger } from "@/components/prompt-kit/source";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, Input } from "@/components/ui/form";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
-import { cn } from "@/lib/utils";
 import { PageHeader } from "@/shell";
 import { ACTIONS, SPOKEN_ACTIONS } from "../../../../hotkeys/actions.mjs";
 import { formatSeconds, formatTokens, formatUsd } from "../../../../usage/format.mjs";
@@ -193,6 +191,7 @@ export function History({ active, tick, setup, say }) {
       <PageHeader
         id="history-title"
         title={t("history.title")}
+        lede={t("history.lede")}
         tools={
           <fieldset className="segmented m-0 border-0" aria-label={t("history.filter")}>
             {["all", ...FEATURES].map((id) => (
@@ -209,7 +208,7 @@ export function History({ active, tick, setup, say }) {
           </fieldset>
         }
       />
-      <div className="mb-6 flex gap-2">
+      <div className="mb-3.5 flex gap-2">
         <Input
           type="search"
           value={query}
@@ -222,33 +221,31 @@ export function History({ active, tick, setup, say }) {
           {t("history.export")}
         </Button>
       </div>
-      {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
+      {error ? <p className="mb-3.5 text-sm text-destructive">{error}</p> : null}
       {rows.length === 0 && !error ? (
         <ConversationEmptyState title={query.trim() ? t("history.noResults") : t("history.empty")} />
       ) : (
-        <Conversation>
+        <Conversation className="gap-3.5">
           {groups.map((group) => (
             <section key={group.start.toISOString()}>
-              <h2 className="mb-3 text-xs font-medium text-muted-foreground">{dayTitle(group.start, now)}</h2>
-              <ConversationContent className="space-y-3">
+              <h2 className="mb-2 text-xs font-medium text-muted-foreground">{dayTitle(group.start, now)}</h2>
+              <ConversationContent className="card gap-1 py-3!">
                 {group.rows.map((row) => {
                   const failed = row.status === "failed";
                   const silent = !failed && row.refinedText === "";
-                  const text = failed
-                    ? `${t("history.failed")}${row.error}`
-                    : silent
-                      ? t("history.silent")
-                      : row.refinedText;
                   const detail = detailsOf(row);
                   return (
-                    <article key={row.id} className="card space-y-2.5">
+                    <article
+                      key={row.id}
+                      className="group -mx-2 space-y-2 rounded-[var(--radius-control)] px-2 py-2.5 transition-colors hover:bg-[var(--fill-hover)]"
+                    >
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <time dateTime={row.createdAt}>{clock.format(new Date(row.createdAt))}</time>
                           <span className="tag">{t(`actions.${row.kind}.name`)}</span>
                           {row.rerunOf ? <span>· {t("history.rerun")}</span> : null}
                         </div>
-                        <div className="flex items-center gap-1">
+                        <div className="flex items-center gap-1 opacity-55 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                           {row.audioFile ? (
                             <Button
                               size="icon-sm"
@@ -288,15 +285,13 @@ export function History({ active, tick, setup, say }) {
                           ) : null}
                         </div>
                       </div>
-                      {failed || silent ? (
-                        <p
-                          className={cn(
-                            "text-sm leading-relaxed",
-                            failed ? "text-destructive" : "text-muted-foreground",
-                          )}
-                        >
-                          {text}
+                      {failed ? (
+                        <p className="text-sm leading-relaxed">
+                          <span className="text-destructive">{t("history.failedLabel")}</span>
+                          <span className="text-muted-foreground"> · {row.error}</span>
                         </p>
+                      ) : silent ? (
+                        <p className="text-sm leading-relaxed text-muted-foreground">{t("history.silent")}</p>
                       ) : (
                         <button
                           type="button"
@@ -304,34 +299,26 @@ export function History({ active, tick, setup, say }) {
                           onClick={() => copy(row.refinedText)}
                           className="block w-full cursor-pointer text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
                         >
-                          {text}
+                          {row.refinedText}
                         </button>
                       )}
-                      {row.sourceText ? (
-                        <Source title={t(`actions.${row.kind}.name`)} description={row.sourceText}>
-                          <SourceTrigger
-                            label={row.outputLanguage ? t(`languages.${row.outputLanguage}`) : t("history.rerun")}
-                          />
-                          <SourceContent />
-                        </Source>
-                      ) : null}
-                      {row.usage?.models?.length ? (
-                        <Sources>
-                          <SourcesTrigger count={row.usage.models.length}>
-                            {t("history.models", { models: row.usage.models.length })}
-                          </SourcesTrigger>
-                          <SourcesContent>
-                            {row.usage.models.map((model) => (
-                              <SourceRow key={model}>{model}</SourceRow>
-                            ))}
-                          </SourcesContent>
-                        </Sources>
-                      ) : null}
-                      {detail ? (
-                        <Reasoning>
-                          <ReasoningTrigger>{t("history.details")}</ReasoningTrigger>
-                          <ReasoningContent>{detail}</ReasoningContent>
-                        </Reasoning>
+                      {row.sourceText || detail ? (
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {row.sourceText ? (
+                            <Source title={t(`actions.${row.kind}.name`)} description={row.sourceText}>
+                              <SourceTrigger
+                                label={row.outputLanguage ? t(`languages.${row.outputLanguage}`) : t("history.rerun")}
+                              />
+                              <SourceContent />
+                            </Source>
+                          ) : null}
+                          {detail ? (
+                            <Reasoning className="contents">
+                              <ReasoningTrigger>{t("history.details")}</ReasoningTrigger>
+                              <ReasoningContent className="basis-full">{detail}</ReasoningContent>
+                            </Reasoning>
+                          ) : null}
+                        </div>
                       ) : null}
                     </article>
                   );

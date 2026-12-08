@@ -1001,6 +1001,7 @@ export default {
   },
   "history": {
     "title": "歷史",
+    "lede": "語音輸入、翻譯和劃詞的記錄",
     "filter": "按功能篩選",
     "all": "全部",
     "empty": "還沒有記錄",
@@ -1009,6 +1010,7 @@ export default {
     "yesterday": "昨天",
     "silent": "音訊無聲",
     "failed": "失敗 · ",
+    "failedLabel": "失敗",
     "copy": "複製",
     "copied": "已複製",
     "copyFailed": "複製失敗",

@@ -836,6 +836,7 @@ export default {
 
   history: {
     title: "历史",
+    lede: "语音输入、翻译和划词的记录",
     // 标题右边按功能筛：全部，和每个功能的名字（actions.<动作>.name）
     filter: "按功能筛选",
     all: "全部",
@@ -845,6 +846,7 @@ export default {
     yesterday: "昨天",
     silent: "音频无声",
     failed: "失败 · ",
+    failedLabel: "失败",
     copy: "复制",
     copied: "已复制",
     copyFailed: "复制失败",
