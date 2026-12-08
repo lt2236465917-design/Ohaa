@@ -1,11 +1,19 @@
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
-const { mockHotkeyActions, mockHotkeys, mockInsights, mockUsageReport } = require("./mock-data.cjs");
+const {
+  mockHistory,
+  mockHotkeyActions,
+  mockHotkeys,
+  mockInsights,
+  mockPlaza,
+  mockTerms,
+  mockUsageReport,
+} = require("./mock-data.cjs");
 
 const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
 const locale = ipcRenderer.sendSync("locale:get");
 
 const state = {
-  terms: ["Ohaa", "Antigravity", "TypeScript"],
+  terms: mockTerms(),
   setup: {
     home: "/tmp/ohaa-mock",
     helper: "running",
@@ -22,7 +30,15 @@ const state = {
     key: { state: "ready" },
     localModel: { state: "ready" },
     translate: { to: ["en"], max: 5, choices: ["en", "ja", "ko"] },
-    lookup: { to: "zh-CN", choices: ["zh-CN", "en", "ja"] },
+    // lookupSetup.describe()：译成哪种 + 交给哪个模型 + 自定义服务的地址参数和 key 在哪
+    lookup: {
+      to: "zh-CN",
+      choices: ["zh-CN", "en", "ja"],
+      model: "deepseek/deepseek-flash",
+      customUrl: "",
+      customParams: "",
+      customKey: null,
+    },
     local: {
       source: { value: "original", choices: ["original", "cn"] },
       acceleration: { value: "auto", choices: ["auto", "cpu"] },
@@ -30,19 +46,7 @@ const state = {
     },
     update: { available: false, version: "0.21.0", progress: { state: "idle" } },
     summary: null,
-    plaza: {
-      mode: "native",
-      ways: {
-        native: { problem: null, needs: [], hops: [{ role: "native", platform: "gemini", kind: "cloud" }] },
-        local: { problem: null, needs: [], hops: [{ role: "transcribe", platform: "local", kind: "local" }] },
-        private: { problem: null, needs: [], hops: [{ role: "transcribe", platform: "local", kind: "local" }] },
-      },
-      platforms: [{ id: "gemini", name: "Gemini", key: { state: "ok" } }],
-      chosen: { native: null, transcribe: null, polish: null, customUrl: "", customParams: {} },
-      shelves: { native: [], transcribe: [], polish: [], lookup: [] },
-      presets: [],
-      lookup: { platforms: [] },
-    },
+    plaza: mockPlaza(),
   },
 };
 
@@ -64,17 +68,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   insights: async () => mockInsights(),
   usageReport: async () => mockUsageReport(),
   getSetup: async () => JSON.parse(JSON.stringify(state.setup)),
-  listHistory: async () => [
-    {
-      id: "h-1",
-      kind: "dictate",
-      createdAt: "2026-11-27T09:30:00.000Z",
-      duration: 4.2,
-      text: "这是一条用于 UI 自动化检查的听写记录。",
-      rawText: "这是一条用于 UI 自动化检查的听写记录",
-      usage: null,
-    },
-  ],
+  listHistory: async () => mockHistory(),
   exportHistory: async () => ({ count: 1 }),
   historyAudio: async () => null,
   rerunOptions: async () => ({ mode: "native", modes: { native: { problem: null, settings: [] } } }),
@@ -85,7 +79,14 @@ contextBridge.exposeInMainWorld("ohaa", {
     file: "/tmp/ohaa-mock/vocabulary.json",
     problem: null,
     limits: { maxTerms: 500 },
-    current: state.setup.plaza.ways[state.setup.plaza.mode],
+    // vocabulary:get 的 current 是 { mode, hops }，每一跳带上它收词表的做法（vocabulary.mjs 的 vocabularyHops）
+    current: {
+      mode: state.setup.plaza.mode,
+      hops: state.setup.plaza.ways[state.setup.plaza.mode].hops.map((hop) => ({
+        ...hop,
+        kind: hop.platform === "local" ? "hotwords" : "prompt",
+      })),
+    },
     support: {
       native: { kind: "prompt", maxTerms: 500 },
       transcribe: [],
@@ -123,6 +124,22 @@ contextBridge.exposeInMainWorld("ohaa", {
     state.setup.plaza.mode = mode;
     return {};
   },
+  // 引擎页其余动作：截图里点不到，但页面上有按钮就照真返回结构补齐，免得误触时报错
+  setModel: async () => ({}),
+  setTranscriber: async () => ({}),
+  setPolish: async () => ({}),
+  setLookupModel: async () => ({}),
+  checkModel: async () => ({ ok: true }),
+  checkTranscriber: async () => ({ ok: true }),
+  checkLookup: async () => ({ ok: true }),
+  downloadModel: async () => ({}),
+  cancelDownload: async () => ({}),
+  deleteModel: async () => ({}),
+  saveKey: async () => ({}),
+  forgetKey: async () => ({}),
+  openKeyPage: async () => {},
+  saveLookupCustom: async () => ({ ok: true }),
+  forgetLookupCustomKey: async () => ({}),
   setTheme: async (theme) => {
     state.setup.theme.value = theme;
     return {};
