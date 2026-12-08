@@ -1,0 +1,347 @@
+#!/usr/bin/env node
+// UI 截图：起真的 Electron 窗口、加载真的页面，把各个样子拍成 PNG，给改样式前后对照用。
+//
+// 用法：node scripts/dev/ui-shots.mjs <hub|bar|onboarding|all> [--out <目录>]
+//   npm run shots -- all --out /tmp/ohaa-ui-shots/before
+// 主题 / 深浅色 / 界面语言沿用 e2e 的环境变量（默认 cinnabar / light / zh-CN）：
+//   OHAA_UI_THEME=ink OHAA_UI_SCHEME=dark OHAA_UI_LOCALE=en node scripts/dev/ui-shots.mjs all --out /tmp/shots
+//
+// 三个壳都在 test/e2e：hub-harness.mjs（主窗口）、bar-harness.mjs（悬浮条，自带假服务端和假麦克风）、
+// onboarding-harness.mjs（首次引导）。页面里的 pageerror、console.error 都收着，跑完一并报出来。
+
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { _electron as electron } from "playwright-core";
+
+const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
+const require = createRequire(import.meta.url);
+const electronPath = require("electron");
+const hubEntry = join(ROOT, "src/renderer/hub-dist/index.html");
+
+// ---------- 参数 ----------
+
+const args = process.argv.slice(2);
+const outIndex = args.indexOf("--out");
+const outDir = resolve(outIndex >= 0 ? (args[outIndex + 1] ?? "") : join(tmpdir(), "ohaa-ui-shots"));
+const target = args.find((arg) => !arg.startsWith("-")) ?? "all";
+const TARGETS = ["hub", "bar", "onboarding"];
+const wanted = target === "all" ? TARGETS : [target];
+if (!TARGETS.includes(target) && target !== "all") {
+  console.error(`不认识的目标：${target}。用法：node scripts/dev/ui-shots.mjs <hub|bar|onboarding|all> --out <目录>`);
+  process.exit(2);
+}
+if (wanted.includes("hub") && !existsSync(hubEntry)) {
+  console.error("缺少 src/renderer/hub-dist/index.html，请先运行 npm run build:hub");
+  process.exit(1);
+}
+mkdirSync(outDir, { recursive: true });
+
+// ---------- 公共 ----------
+
+/** 页面里的异常和 console.error，按壳存着，跑完报出来 */
+const errors = [];
+const consoleErrors = [];
+
+function watch(page, tag) {
+  page.on("pageerror", (error) => errors.push(`[${tag}] ${error.message}`));
+  page.on("console", (message) => {
+    if (message.type() === "error") consoleErrors.push(`[${tag}] ${message.text()}`);
+  });
+}
+
+// 带着 ELECTRON_RUN_AS_NODE 的壳会把 Electron 跑成普通 Node（import "electron" 拿到的只是路径），剥掉再起
+const { ELECTRON_RUN_AS_NODE: _drop, ...baseEnv } = process.env;
+const launch = (harness, env = {}) =>
+  electron.launch({
+    executablePath: electronPath,
+    args: [join(ROOT, "test/e2e", harness)],
+    env: { ...baseEnv, ...env },
+  });
+
+/** 每个样子拍之前等这么久：入场动画（浮上来、渐显）都放完 */
+const SETTLE_MS = 450;
+
+async function shot(page, name) {
+  const path = join(outDir, `${name}.png`);
+  await page.screenshot({ path });
+  console.log(`✓ ${name}.png`);
+}
+
+/**
+ * 假的麦克风：页面一开就换上去（init script，跑在 bar.mjs / onboarding.mjs 前面）。
+ * 假采集设备的音量一会儿动一会儿不动，拍声波不稳；换成一个正弦波加慢包络的音源，
+ * 电平有节奏地起起伏伏，每 50 ms 报一次的音量才真的"在说话"。
+ */
+function fakeMicrophone(page) {
+  return page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = async (constraints) => {
+      if (!constraints?.audio) throw new DOMException("截图壳只给音频", "NotFoundError");
+      const context = new AudioContext();
+      const oscillator = context.createOscillator();
+      oscillator.type = "sine";
+      oscillator.frequency.value = 180;
+      const gain = context.createGain();
+      gain.gain.value = 0.55;
+      // 慢包络让音量起伏：波形有波峰波谷
+      const lfo = context.createOscillator();
+      lfo.frequency.value = 2.4;
+      const lfoGain = context.createGain();
+      lfoGain.gain.value = 0.4;
+      lfo.connect(lfoGain).connect(gain.gain);
+      const destination = context.createMediaStreamDestination();
+      oscillator.connect(gain).connect(destination);
+      oscillator.start();
+      lfo.start();
+      return destination.stream;
+    };
+  });
+}
+
+// ---------- 主窗口 ----------
+
+async function shotsHub() {
+  const app = await launch("hub-harness.mjs");
+  try {
+    const page = await app.firstWindow();
+    watch(page, "hub");
+    await page.waitForSelector("h1");
+    // 等数据卡都出来：热力图的格子、花费图的柱子
+    await page.waitForSelector(".heatmap .cell");
+    await page.waitForSelector(".spend-bar");
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "home");
+
+    // 设置：从 ?pane=general 重新进一次（页面自己认这个参数），五个分页各一张
+    await page.goto(`${page.url().split("?")[0]}?pane=general`);
+    await page.getByRole("dialog").waitFor();
+    const panes = ["general", "hotkeys", "translation", "local-models", "permissions"];
+    for (const [index, pane] of panes.entries()) {
+      if (index > 0) await page.getByRole("tab").nth(index).click();
+      await page.waitForTimeout(SETTLE_MS);
+      await shot(page, `settings-${pane}`);
+    }
+  } finally {
+    await app.close();
+  }
+
+  // 深色模式另起一份。藏着的窗口 nativeTheme.themeSource 传不进 prefers-color-scheme，用 emulateMedia 强压深色
+  const dark = await launch("hub-harness.mjs");
+  try {
+    const page = await dark.firstWindow();
+    watch(page, "hub-dark");
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.waitForSelector("h1");
+    await page.waitForSelector(".heatmap .cell");
+    await page.waitForSelector(".spend-bar");
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "home-dark");
+  } finally {
+    await dark.close();
+  }
+}
+
+// ---------- 悬浮条 ----------
+
+const barView = (view) => `body[data-view="${view}"]`;
+
+async function shotsBar() {
+  const app = await launch("bar-harness.mjs");
+  try {
+    const page = await app.firstWindow();
+    watch(page, "bar");
+    await fakeMicrophone(page);
+    const emit = (channel, payload) => page.evaluate(([c, p]) => window.ohaa.__emit(c, p), [channel, payload]);
+    const server = (command) => page.evaluate((command) => window.ohaa.__server(command), command);
+    const keyDown = (action) => emit("input", { event: "binding", action, down: true, chord: 0 });
+    const keyUp = (action) => emit("input", { event: "binding", action, down: false, chord: 0 });
+    /** 干净状态重来：页面重载，假服务端回到默认（来了就回成品） */
+    const reset = async () => {
+      await page.reload();
+      await page.waitForSelector(".shell");
+      // 等 bar.mjs 把输入回调注册上再戳事件，早了第一下按键白按
+      await page.waitForFunction(() => window.ohaa.__hasListener("input"));
+      await server({ type: "finish", mode: "complete" });
+    };
+    /** 按一下语音输入开始录，等到"正在听" */
+    const record = async (action = "dictate") => {
+      await keyDown(action);
+      // 进了"正在开麦"就松开：按住超过长按上限（600ms）算长按、这次作废；录音是松开也照常开始的
+      await page.waitForSelector(barView("starting"));
+      await keyUp(action);
+      await page.waitForSelector(barView("recording"), { timeout: 15_000 });
+    };
+    /** 等声波的波起来一些再拍：最高的那根过半 */
+    const waveUp = async () => {
+      try {
+        await page.waitForFunction(
+          () =>
+            Math.max(
+              0,
+              ...[...document.querySelectorAll(".wave i")].map((bar) =>
+                Number.parseFloat(bar.style.getPropertyValue("--h") || "0"),
+              ),
+            ) > 0.45,
+          null,
+          { timeout: 15_000 },
+        );
+      } catch (error) {
+        const diag = await page.evaluate(
+          () =>
+            new Promise((resolve) => {
+              requestAnimationFrame(() =>
+                resolve({
+                  view: document.body.dataset.view,
+                  bars: document.querySelectorAll(".wave i").length,
+                  heights: [...document.querySelectorAll(".wave i")].map((b) => b.style.getPropertyValue("--h")),
+                  raf: "ok",
+                }),
+              );
+              setTimeout(() => resolve({ raf: "dead", view: document.body.dataset.view }), 2_000);
+            }),
+        );
+        console.error("waveUp 诊断:", JSON.stringify(diag));
+        throw error;
+      }
+    };
+
+    // starting：按下去、麦克风还没就绪（sessionConfig 放慢了，这个状态留得够久）
+    await reset();
+    await keyDown("dictate");
+    await page.waitForSelector(barView("starting"));
+    // 一露出来就松开：按着不放到截图完（450ms 之后）快碰上长按上限，松开太晚这次录音会被作废
+    await keyUp("dictate");
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-starting");
+
+    // recording：默认开着操作提示（"再按一下 ⌥ 完成"）；这一关一开各拍一张
+    await page.waitForSelector(barView("recording"), { timeout: 15_000 });
+    await waveUp();
+    await shot(page, "bar-recording");
+    await emit("hint", "off");
+    await page.waitForTimeout(250);
+    await shot(page, "bar-recording-nohint");
+    await emit("hint", "on");
+    await page.waitForTimeout(250);
+    await shot(page, "bar-recording-hint");
+
+    // 暂定文字：一行、折成两行各一张
+    await server({ type: "partial", text: "暂定文字：这句话还没说完" });
+    await page.waitForTimeout(250);
+    await shot(page, "bar-recording-preview-1line");
+    await server({
+      type: "partial",
+      text: "暂定文字越长，在条上占的行越多，这一段长到要折成两行才放得下，第二行也多写几个字",
+    });
+    await page.waitForTimeout(250);
+    await shot(page, "bar-recording-preview-2line");
+
+    // finishing：服务端先按着不回；放它回以后打勾（勾画完再拍）
+    await server({ type: "finish", mode: "hold" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("finishing"), { timeout: 15_000 });
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-finishing");
+    await server({ type: "release" });
+    await page.waitForSelector(barView("done"), { timeout: 15_000 });
+    await page.waitForTimeout(500);
+    await shot(page, "bar-done");
+    await keyUp("dictate");
+
+    // notice：空闲时来一句提醒（等 done 收起来再发，免得叠在一起）
+    await page.waitForTimeout(1_200);
+    await emit("notice", { key: "delivery.pasteFailed" });
+    await page.waitForSelector(barView("notice"));
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-notice");
+
+    // translate：语音翻译，提示行左边一个语言胶囊
+    await reset();
+    await record("translate");
+    await page.waitForSelector(".feature-chip .chip");
+    await waveUp();
+    await shot(page, "bar-translate");
+    // 按住着的键松开，免得下一次按被当成"再按一下完成"
+    await keyUp("translate");
+
+    // error：服务端回错（这里借"缺麦克风权限"当出错的那句话）
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "error" });
+    await keyDown("dictate");
+    await page.waitForSelector(barView("error"), { timeout: 15_000 });
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-error");
+    await keyUp("dictate");
+
+    // learn：问要不要把刚改的词收进词典
+    await reset();
+    await emit("vocab", "Ohaa");
+    await page.waitForSelector(barView("learn"));
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "bar-learn");
+  } finally {
+    await app.close();
+  }
+}
+
+// ---------- 首次引导 ----------
+
+async function shotsOnboarding() {
+  const app = await launch("onboarding-harness.mjs");
+  try {
+    const page = await app.firstWindow();
+    watch(page, "onboarding");
+    await fakeMicrophone(page);
+    const base = page.url().split("?")[0];
+    const step = async (name) => {
+      await page.goto(`${base}?step=${name}`);
+      await page.locator(`.step[data-step="${name}"]`).waitFor();
+    };
+
+    // 开屏
+    await step("splash");
+    await page.waitForSelector(".splash-icon");
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "onboarding-splash");
+
+    // 功能：演示放到悬浮条出来（录音/整理中）再拍
+    await step("features");
+    await page.waitForFunction(
+      () => {
+        const phase = document.querySelector("#scene")?.dataset.phase;
+        return phase === "speaking" || phase === "finishing" || phase === "written";
+      },
+      null,
+      { timeout: 20_000 },
+    );
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "onboarding-features");
+
+    // 快捷键、权限（麦克风给了、辅助功能没给，两种状态都在）、引擎
+    for (const name of ["keys", "permissions", "engine"]) {
+      await step(name);
+      await page.waitForTimeout(SETTLE_MS);
+      await shot(page, `onboarding-${name}`);
+    }
+  } finally {
+    await app.close();
+  }
+}
+
+// ---------- 跑 ----------
+
+const run = { hub: shotsHub, bar: shotsBar, onboarding: shotsOnboarding };
+for (const name of wanted) await run[name]();
+
+console.log(`\n截图在 ${outDir}`);
+if (errors.length > 0) {
+  console.error(`\npageerror（${errors.length} 个）：`);
+  for (const error of errors) console.error(`  ${error}`);
+}
+if (consoleErrors.length > 0) {
+  console.error(`\nconsole.error（${consoleErrors.length} 个）：`);
+  for (const error of consoleErrors) console.error(`  ${error}`);
+}

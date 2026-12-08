@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
+const { mockHotkeyActions, mockHotkeys, mockInsights, mockUsageReport } = require("./mock-data.cjs");
 
 const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
 const locale = ipcRenderer.sendSync("locale:get");
@@ -17,7 +18,9 @@ const state = {
     dockIcon: { supported: false, shown: false },
     barHint: "on",
     permissions: { microphone: "granted", listen: true, trusted: true },
-    hotkeyActions: [],
+    hotkeyActions: mockHotkeyActions(),
+    key: { state: "ready" },
+    localModel: { state: "ready" },
     translate: { to: ["en"], max: 5, choices: ["en", "ja", "ko"] },
     lookup: { to: "zh-CN", choices: ["zh-CN", "en", "ja"] },
     local: {
@@ -56,24 +59,10 @@ contextBridge.exposeInMainWorld("ohaa", {
   onHotkeyRecording: noop,
   appInfo: async () => ({
     version: "0.21.0",
-    hotkeys: { dictate: [["MetaLeft", "Space"]] },
+    hotkeys: mockHotkeys(),
   }),
-  insights: async () => ({
-    words: 1280,
-    savedSeconds: 180,
-    wordsPerMinute: 145,
-    seconds: 530,
-    activeDays: 7,
-    currentStreak: 3,
-    longestStreak: 5,
-    firstDay: "2026-11-20",
-    perDay: { "2026-11-27": 420 },
-  }),
-  usageReport: async () => ({
-    total: { calls: 0 },
-    today: { calls: 0, costUsd: 0, models: [], series: { unit: "hour", buckets: [] } },
-    month: { calls: 0, costUsd: 0, models: [], series: { unit: "day", buckets: [] } },
-  }),
+  insights: async () => mockInsights(),
+  usageReport: async () => mockUsageReport(),
   getSetup: async () => JSON.parse(JSON.stringify(state.setup)),
   listHistory: async () => [
     {
