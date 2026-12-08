@@ -509,7 +509,22 @@ async function shotsPages() {
         await shot(page, "history-expanded");
       },
     },
-    { name: "vocabulary", ready: (page) => page.waitForSelector(".card ul li") },
+    {
+      name: "vocabulary",
+      ready: (page) => page.waitForSelector(".card ul li"),
+      // hover 行 → 图标按钮淡入；勾一个词 → 选择条出现、所有勾选框常显
+      extra: async (page) => {
+        const row = page.locator(".card ul li").first();
+        await row.hover();
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "vocabulary-hover");
+        await row.locator('input[type="checkbox"]').check();
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "vocabulary-selected");
+        await row.locator('input[type="checkbox"]').uncheck();
+        await page.waitForTimeout(SETTLE_MS);
+      },
+    },
   ];
 
   for (const spec of specs) {
