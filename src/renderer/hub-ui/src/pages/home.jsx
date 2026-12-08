@@ -1,10 +1,12 @@
+import NumberFlow from "@number-flow/react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t } from "@/lib/i18n";
+import { COUNT_FORMAT, usdFormat, usdValue } from "@/lib/number-flow-format";
 import { PageHeader } from "@/shell";
 import { ACTIONS } from "../../../../hotkeys/actions.mjs";
 import { chordKeycaps } from "../../../../hotkeys/chord.mjs";
-import { formatCount, formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
+import { formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
 import { activityGrid } from "../../../../usage/insights.mjs";
 import { modeName } from "../../../hub/engine/plaza-view.mjs";
 import { curvePath, smoothed, spreadFor } from "../../../hub/trend.mjs";
@@ -33,10 +35,10 @@ function Keycaps({ chords }) {
   );
 }
 
-function Stat({ value, unit, label, bare = false }) {
+function Stat({ value, unit, label }) {
   const empty = value == null;
   return (
-    <div className={bare ? undefined : "stat"}>
+    <div>
       <p className="stat-value" data-empty={empty ? "" : undefined}>
         {empty ? "--" : value}
         {!empty && unit ? <span className="unit">{unit}</span> : null}
@@ -278,6 +280,8 @@ function Spend({ usage }) {
         })
       : "",
   ].filter(Boolean);
+  const spendTotal = period.costUsd ?? 0;
+  const spendTotalFormat = usdFormat(spendTotal);
   const tipped = tipIndex == null || buckets[tipIndex] == null ? null : buckets[tipIndex];
   const tippedModels = tipped
     ? period.models
@@ -288,7 +292,17 @@ function Spend({ usage }) {
   return (
     <div className="card spend" ref={cardRef}>
       <div className="spend-head">
-        <Stat bare value={formatUsd(period.costUsd ?? 0)} label={t(`home.spend.${periodName}`)} />
+        <Stat
+          value={
+            // 数字动起来；显示不了的钱数（0、小到不细说的）退回 formatUsd 的纯文本
+            spendTotalFormat ? (
+              <NumberFlow value={usdValue(spendTotal)} format={spendTotalFormat} locales="en" />
+            ) : (
+              formatUsd(spendTotal)
+            )
+          }
+          label={t(`home.spend.${periodName}`)}
+        />
         <div className="segmented">
           {PERIODS.map((id) => (
             <button
@@ -430,7 +444,6 @@ function Spend({ usage }) {
 export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
   const empty = !insights || insights.activeDays === 0;
   const saved = insights && !empty ? formatSpan(insights.savedSeconds) : null;
-  const time = insights && !empty ? formatSpan(insights.seconds) : null;
   const days = (count) => t("units.days", { count });
   const mode = setup?.plaza?.mode;
   const way = mode ? setup.plaza.ways[mode] : null;
@@ -443,9 +456,9 @@ export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
         lede={
           <div className="hotkey-strip">
             {FEATURES.filter(({ id }) => appInfo?.hotkeys?.[id]?.length > 0).map(({ id }) => (
-              <span key={id} className="hotkey-pill">
+              <span key={id} className="hotkey-item">
                 <Keycaps chords={appInfo.hotkeys[id]} />
-                <span className="hotkey-pill-name">{t(`actions.${id}.name`)}</span>
+                <span className="hotkey-item-name">{t(`actions.${id}.name`)}</span>
               </span>
             ))}
           </div>
@@ -468,58 +481,27 @@ export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
         }
       />
       <div className="insights">
-        <div className="card hero-stats">
-          <div className="hero-primary">
-            <Stat
-              bare
-              value={empty ? null : formatCount(insights.words)}
-              unit={insights ? t("units.words", { count: insights.words }) : ""}
-              label={t("home.words")}
-            />
-            <Stat
-              bare
-              value={saved?.value ?? null}
-              unit={saved ? t(`units.${saved.unit}`) : ""}
-              label={t("home.saved")}
-            />
-          </div>
-          <div className="hero-secondary">
-            <Stat
-              bare
-              value={empty ? null : String(insights.wordsPerMinute)}
-              unit={t("units.wpm")}
-              label={t("home.speed")}
-            />
-            <Stat bare value={time?.value ?? null} unit={time ? t(`units.${time.unit}`) : ""} label={t("home.time")} />
-            <Stat
-              bare
-              value={insights ? String(insights.currentStreak) : null}
-              unit={insights ? days(insights.currentStreak) : ""}
-              label={t("home.streak")}
-            />
-          </div>
+        <div className="hero">
+          <Stat
+            value={empty ? null : <NumberFlow value={insights.words} format={COUNT_FORMAT} locales="en" />}
+            unit={insights ? t("units.words", { count: insights.words }) : ""}
+            label={t("home.words")}
+          />
+          {!empty && (
+            <p className="hero-meta">
+              {t("home.saved")} {saved.value} {t(`units.${saved.unit}`)} · {t("home.speed")} {insights.wordsPerMinute}{" "}
+              {t("units.wpm")}
+            </p>
+          )}
         </div>
         <div className="card">
-          <div className="streaks">
-            <Stat
-              bare
-              value={insights ? String(insights.activeDays) : null}
-              unit={insights ? days(insights.activeDays) : ""}
-              label={t("home.active")}
-            />
-            <Stat
-              bare
-              value={insights ? String(insights.currentStreak) : null}
-              unit={insights ? days(insights.currentStreak) : ""}
-              label={t("home.streak")}
-            />
-            <Stat
-              bare
-              value={insights ? String(insights.longestStreak) : null}
-              unit={insights ? days(insights.longestStreak) : ""}
-              label={t("home.longest")}
-            />
-          </div>
+          {insights ? (
+            <p className="streak-line">
+              {t("home.active")} {insights.activeDays} {days(insights.activeDays)} · {t("home.streak")}{" "}
+              {insights.currentStreak} {days(insights.currentStreak)} · {t("home.longest")} {insights.longestStreak}{" "}
+              {days(insights.longestStreak)}
+            </p>
+          ) : null}
           <Heatmap insights={insights} />
         </div>
         <Spend usage={usage} />
