@@ -220,7 +220,10 @@ function sceneHtml({ saidLabel, wroteLabel, said, wrote, bar, scheme }) {
     main {
       width: 880px; box-sizing: border-box; padding: 34px 36px 22px; border-radius: 20px;
       font: var(--text-body) / 1.6 var(--font); color: var(--ink);
-      background: var(--bg);
+      background:
+        radial-gradient(120% 90% at 0% 0%, color-mix(in oklch, var(--aura) 60%, transparent), transparent 60%),
+        radial-gradient(90% 80% at 100% 100%, color-mix(in oklch, var(--aura-2) 55%, transparent), transparent 60%),
+        var(--bg);
       border: 1px solid var(--border);
     }
     .row { display: grid; grid-template-columns: 1fr 40px 1.1fr; align-items: center; gap: 14px; }

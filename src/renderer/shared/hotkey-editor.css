@@ -41,7 +41,7 @@
 }
 
 .chord:hover {
-  background: var(--fill-hover);
+  background: var(--surface-solid);
 }
 
 .chord-keys {

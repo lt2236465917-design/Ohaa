@@ -59,7 +59,7 @@ body[data-step="welcome"] .steps {
 }
 
 .step-groups button::after {
-  background: var(--primary);
+  background: var(--gradient);
   opacity: 0;
   transition: opacity var(--dur-base) var(--ease-out);
 }
@@ -236,7 +236,7 @@ body[data-step="welcome"] .steps {
   content: "";
   position: absolute;
   inset: 0;
-  background: var(--primary);
+  background: var(--gradient);
   transform: scaleX(0);
   transform-origin: 0 50%;
 }
@@ -382,7 +382,7 @@ body[data-step="welcome"] .steps {
 .level i {
   width: 3px;
   height: calc(var(--h, 0.18) * 1.25rem);
-  background: var(--primary);
+  background: var(--gradient);
   border-radius: var(--radius-full);
   transition: height 80ms linear;
 }

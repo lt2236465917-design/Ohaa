@@ -14,7 +14,7 @@ const NAV = [
 export function Shell({ route, onNavigate, onSettings, onAbout, onOpenCommand, version, flagged, children }) {
   return (
     <div className="grid h-full grid-cols-[13.5rem_minmax(0,1fr)]">
-      <aside className="drag m-2 flex flex-col rounded-2xl bg-[var(--fill-thin)] px-3 pt-14 pb-3">
+      <aside className="drag m-2 flex flex-col rounded-2xl bg-[var(--glass)] px-3 pt-14 pb-3 backdrop-blur-xl">
         <p className="mb-4 flex items-center gap-2 px-2 text-lg font-semibold tracking-tight">
           <img src={icon} alt="" width="22" height="22" />
           Ohaa

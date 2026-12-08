@@ -1,8 +1,9 @@
-/* 普通窗口（主窗口、首次引导）的底子：底色、字体，和界面规范 v1 的全部控件（按钮、输入框、状态、
+/* 普通窗口（主窗口、首次引导）的底子：光晕、玻璃、字体，和界面规范 v1 的全部控件（按钮、输入框、状态、
    选择控件、列表）。跟随系统的深浅色。
    颜色由主题给（src/themes 里"窗口"那一组，浅深各一份），字号、圆角、动效在 tokens.css。
-   结构照原版，观感是自己的：窗口是纯底色，弹层、对话框是实底，靠描边和阴影分开。
-   灰阶从正文色叠一层半透明调出来：hover 6%、selected 10%、fill-thin 4%、border 7%。 */
+   结构照原版，观感是自己的：窗口背后有主题色的两团光（aura、aura2），侧栏、对话框是透出光的玻璃，
+   主按钮和口述卡是从 primary 走到 glow 的渐变。灰阶从正文色叠一层半透明调出来：
+   hover 7%、selected 15%、container 5%、border 7%。 */
 
 :root {
   color-scheme: light dark;
@@ -13,10 +14,21 @@
   --fill-strong: color-mix(in oklch, var(--ink) 14%, transparent);
   --line: color-mix(in oklch, var(--ink) 8%, transparent);
 
-  /* 选中的那一项、弹层、对话框：实底，不透出窗口底 */
+  /* 主题的渐变：口述卡、进度、电平（按钮不用，见下面的胶囊） */
+  --gradient: linear-gradient(135deg, var(--primary), var(--glow));
+  /* 窗口背后的两团光，一直不动：玻璃透出来的就是它 */
+  --aura-layer:
+    radial-gradient(56rem 38rem at -8% -12%, var(--aura), transparent 72%),
+    radial-gradient(48rem 34rem at 108% 112%, var(--aura-2), transparent 72%);
+  /* 浮在光上的面：卡片、列表。半透明，透出一点光的颜色 */
+  --surface: color-mix(in oklch, var(--bg) 74%, transparent);
+  /* 选中的那一项：比面再实一点 */
   --surface-solid: var(--bg);
-  /* 卡片、列表的面：实底，和选中项同一个值（留着这个名字，免得到处改） */
-  --surface: var(--surface-solid);
+  /* 玻璃：更透，背后的东西模糊、颜色提一点 */
+  --glass: color-mix(in oklch, var(--bg) 46%, transparent);
+  --glass-filter: blur(28px) saturate(1.7);
+  /* 对话框那种要读一整页字的玻璃：实一些 */
+  --glass-strong: color-mix(in oklch, var(--bg) 82%, transparent);
   /* 面的上沿一道亮边：浅色下是底色（白），深色下是淡淡的正文色 */
   --sheen: color-mix(in oklch, var(--bg) 90%, transparent);
   --edge: 0 0 0 1px var(--line), inset 0 1px 0 var(--sheen);
@@ -27,8 +39,26 @@
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --surface: color-mix(in oklch, var(--raised) 46%, transparent);
     --surface-solid: var(--raised);
+    --glass: color-mix(in oklch, var(--bg) 52%, transparent);
+    --glass-strong: color-mix(in oklch, var(--bg) 78%, transparent);
     --sheen: color-mix(in oklch, var(--ink) 9%, transparent);
+  }
+}
+
+/* 系统里打开了"降低透明度"：玻璃换成实底 */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface: var(--surface-solid);
+    --glass: var(--fill-thin);
+    --glass-strong: var(--bg);
+    --glass-filter: none;
+  }
+
+  /* 平时悬停是从半透明换成实底，这里两者一样：叠一层淡的墨色，悬停才看得出来（引擎页的节点同理，见 engine.css） */
+  :where(.button, .select, .picker-trigger, .node, .leaf):hover:not(:disabled) {
+    background-image: linear-gradient(var(--fill-hover), var(--fill-hover));
   }
 }
 
@@ -58,7 +88,7 @@
 body {
   margin: 0;
   color: var(--ink);
-  background: var(--bg);
+  background: var(--aura-layer), var(--bg);
   font: var(--text-body) / 1.6 var(--font);
   font-kerning: normal;
   -webkit-font-smoothing: antialiased;
@@ -380,7 +410,8 @@ p {
   margin: 0.375rem 0;
   padding: 0.3125rem;
   color: var(--ink);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   border: none;
   border-radius: var(--radius-block);
   box-shadow: var(--edge), var(--shadow-popover);
@@ -464,7 +495,7 @@ p {
 }
 
 .switch:checked {
-  background: var(--primary);
+  background: var(--gradient);
 }
 
 .switch:checked::before {
@@ -754,7 +785,7 @@ button.badge:focus-visible {
 }
 
 :where([aria-checked="true"]) > .radio-mark {
-  background: var(--primary);
+  background: var(--gradient);
   box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 15%, transparent);
 }
 

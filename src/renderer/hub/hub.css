@@ -30,7 +30,8 @@
   flex-direction: column;
   margin: 0.5rem;
   padding: 3.5rem 0.75rem 0.75rem;
-  background: var(--fill-thin);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
   border-radius: var(--radius-card);
   box-shadow: var(--edge);
 }
@@ -139,7 +140,8 @@
   inset: 0 0 auto 13.5rem;
   z-index: 1;
   height: 2.75rem;
-  background: var(--fill-thin);
+  background: var(--glass);
+  backdrop-filter: var(--glass-filter);
   box-shadow: 0 1px 0 var(--line);
   opacity: 0;
   transition: opacity var(--dur-base) var(--ease-out);
@@ -914,7 +916,8 @@
   max-width: 20rem;
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-block);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   box-shadow: var(--edge), var(--lift);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
@@ -1093,7 +1096,8 @@
   width: min(26rem, 100vw - 4rem);
   padding: 0;
   color: var(--ink);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   border: none;
   border-radius: var(--radius-card);
   box-shadow: var(--edge), var(--shadow-dialog);
@@ -1106,6 +1110,7 @@
 
 .dialog::backdrop {
   background: var(--scrim);
+  backdrop-filter: blur(6px);
   animation: fade-in var(--dur-slow) var(--ease-out);
 }
 
@@ -1186,7 +1191,8 @@
   font-size: var(--text-body);
   font-weight: var(--weight-medium);
   color: var(--ink);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   border-radius: var(--radius-full);
   box-shadow: var(--edge), var(--lift);
   translate: -50% 0;
@@ -1209,7 +1215,8 @@
   height: min(38rem, 100vh - 4rem);
   padding: 0;
   color: var(--ink);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   border: none;
   border-radius: var(--radius-card);
   box-shadow: var(--edge), var(--shadow-dialog);
@@ -1235,7 +1242,15 @@
 
 .settings::backdrop {
   background: var(--scrim);
+  backdrop-filter: blur(6px);
   animation: fade-in var(--dur-slow) var(--ease-out);
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .settings::backdrop,
+  .dialog::backdrop {
+    backdrop-filter: none;
+  }
 }
 
 @keyframes dialog-in {

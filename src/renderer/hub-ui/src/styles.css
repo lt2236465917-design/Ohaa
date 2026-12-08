@@ -29,20 +29,26 @@
 
 :root {
   color-scheme: light dark;
-  --fill-thin: color-mix(in oklab, var(--ink) 4%, var(--bg));
   --fill-hover: color-mix(in oklch, var(--ink) 6%, transparent);
   --fill-selected: color-mix(in oklch, var(--ink) 10%, transparent);
+  --aura-layer:
+    radial-gradient(56rem 38rem at -8% -12%, var(--aura), transparent 72%),
+    radial-gradient(48rem 34rem at 108% 112%, var(--aura-2), transparent 72%);
+  --glass: color-mix(in oklch, var(--bg) 74%, transparent);
+  --glass-filter: blur(28px) saturate(1.7);
+  --glass-strong: color-mix(in oklch, var(--bg) 82%, transparent);
   --fill-strong: color-mix(in oklch, var(--ink) 14%, transparent);
   --line: color-mix(in oklch, var(--ink) 8%, transparent);
-  /* 卡片、弹层的面：实底，不透出窗口底（window.css 同名变量，这里自己有一份） */
+  --surface: color-mix(in oklch, var(--bg) 74%, transparent);
   --surface-solid: var(--bg);
-  --surface: var(--surface-solid);
   --sheen: color-mix(in oklch, var(--bg) 90%, transparent);
   --edge: 0 0 0 1px var(--line), inset 0 1px 0 var(--sheen);
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
+    --glass-strong: color-mix(in oklch, var(--bg) 78%, transparent);
+    --surface: color-mix(in oklch, var(--raised) 46%, transparent);
     --surface-solid: var(--raised);
     --sheen: color-mix(in oklch, var(--ink) 9%, transparent);
   }
@@ -57,7 +63,7 @@ body,
 body {
   margin: 0;
   color: var(--ink);
-  background: var(--bg);
+  background: var(--aura-layer), var(--bg);
   font: var(--text-body) / 1.55 var(--font);
   -webkit-font-smoothing: antialiased;
 }
@@ -545,7 +551,8 @@ button.spend-item {
   max-width: 20rem;
   padding: 0.625rem 0.75rem;
   border-radius: var(--radius-block);
-  background: var(--surface-solid);
+  background: var(--glass-strong);
+  backdrop-filter: var(--glass-filter);
   box-shadow: var(--edge), var(--lift);
   font-size: var(--text-micro);
   font-variant-numeric: tabular-nums;
