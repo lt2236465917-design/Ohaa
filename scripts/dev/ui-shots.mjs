@@ -308,33 +308,62 @@ async function shotsOnboarding() {
       await page.locator(`.step[data-step="${name}"]`).waitFor();
     };
 
-    // 开屏
-    await step("splash");
-    await page.waitForSelector(".splash-icon");
-    await page.waitForTimeout(SETTLE_MS);
-    await shot(page, "onboarding-splash");
-
-    // 功能：演示放到悬浮条出来（录音/整理中）再拍
-    await step("features");
+    // 欢迎：演示放到悬浮条出来、暂定文字至少有字了再拍（iframe 里是 demo/bar.html，同源能读）
+    await step("welcome");
     await page.waitForFunction(
       () => {
-        const phase = document.querySelector("#scene")?.dataset.phase;
-        return phase === "speaking" || phase === "finishing" || phase === "written";
+        const bar = document.querySelector(".demo-bar")?.contentDocument;
+        const preview = bar?.getElementById("preview");
+        return preview && preview.textContent.length > 0;
       },
       null,
       { timeout: 20_000 },
     );
     await page.waitForTimeout(SETTLE_MS);
-    await shot(page, "onboarding-features");
+    await shot(page, "onboarding-welcome");
 
-    // 快捷键、权限（麦克风给了、辅助功能没给，两种状态都在）、引擎
-    for (const name of ["keys", "permissions", "engine"]) {
+    // 权限（麦克风给了、辅助功能没给，两种状态都在）、快捷键、引擎（还差快捷键、一项权限）
+    for (const name of ["permissions", "keys", "engine"]) {
       await step(name);
       await page.waitForTimeout(SETTLE_MS);
       await shot(page, `onboarding-${name}`);
     }
   } finally {
     await app.close();
+  }
+
+  // 全都完成：权限全开的 setup 重起一次，快捷键那一步把小帮手转的按键发一遍，三个功能都算按到了
+  const doneApp = await launch("onboarding-harness.mjs", { OHAA_UI_SETUP: "done" });
+  try {
+    const page = await doneApp.firstWindow();
+    watch(page, "onboarding");
+    await page.goto(`${page.url().split("?")[0]}?step=keys`);
+    await page.locator('.step[data-step="keys"]').waitFor();
+    for (const action of ["dictate", "translate", "lookup"]) {
+      await page.evaluate((name) => {
+        window.ohaa.__emit("hotkey", { event: "binding", action: name, down: true });
+        window.ohaa.__emit("hotkey", { event: "binding", action: name, down: false });
+      }, action);
+    }
+    await page.locator("#next").click();
+    await page.locator('.step[data-step="engine"]').waitFor();
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "onboarding-engine-done");
+  } finally {
+    await doneApp.close();
+  }
+
+  // Windows：欢迎页（分段条两段、场景里是 Windows 窗口按钮）
+  const winApp = await launch("onboarding-harness.mjs", { OHAA_UI_PLATFORM: "win32" });
+  try {
+    const page = await winApp.firstWindow();
+    watch(page, "onboarding");
+    await page.goto(`${page.url().split("?")[0]}?step=welcome`);
+    await page.locator('.step[data-step="welcome"]').waitFor();
+    await page.waitForTimeout(SETTLE_MS);
+    await shot(page, "onboarding-welcome-win32");
+  } finally {
+    await winApp.close();
   }
 }
 

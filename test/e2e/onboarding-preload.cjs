@@ -9,6 +9,8 @@ const { mockHotkeyActions } = require("./mock-data.cjs");
 const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
 const locale = ipcRenderer.sendSync("locale:get");
 const platform = process.env.OHAA_UI_PLATFORM ?? process.platform;
+/** "done"：权限全开，截图用来拍"全都完成"的引擎页 */
+const done = process.env.OHAA_UI_SETUP === "done";
 
 const setup = {
   home: "/tmp/ohaa-mock",
@@ -17,8 +19,8 @@ const setup = {
   switchable: true,
   theme: { value: "cinnabar", choices: ["cinnabar", "indigo", "ink"] },
   language: { value: "zh-CN" },
-  // 部分已开：麦克风、输入监控给了，辅助功能没给
-  permissions: { microphone: "granted", listen: true, trusted: false },
+  // 部分已开：麦克风、输入监控给了，辅助功能没给（done：全开）
+  permissions: { microphone: "granted", listen: true, trusted: done },
   hotkeyActions: mockHotkeyActions(),
   // 还没配引擎：最后一步列出来"待配置"，把人送去引擎页
   key: { state: "missing" },
