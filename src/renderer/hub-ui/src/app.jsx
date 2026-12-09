@@ -46,6 +46,8 @@ export function App() {
   const say = useCallback((text, options = {}) => {
     if (!text) return undefined;
     const { tone = "default", action, id, duration } = options;
+    // 换了一件事就换一条提示：旧的收掉，不留着排队（带 id 的是同一件事的后续，原地更新）
+    if (!id) toast.dismiss();
     const fn =
       tone === "success" ? toast.success : tone === "error" ? toast.error : tone === "loading" ? toast.loading : toast;
     return fn(text, {
