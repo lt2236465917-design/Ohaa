@@ -233,12 +233,12 @@ export default {
 
   settings: {
     describe: {
-      mode: "识别方式：native（直出）是录音直接交给收音频的模型，local（混合）是先转成文字、再交给任意大模型整理，private（离线）是只用本机模型转文字、什么都不上传",
+      mode: "识别方式：native（云端识别）是录音直接交给收音频的模型，local（混合识别）是先转成文字、再交给任意大模型整理，private（本地识别）是只用本机模型转文字、什么都不上传",
       model: "用哪一家的哪个模型整理，写成 厂商/模型；只写厂商就用它的默认模型。换模型用 ohaa model",
       thinking: "Gemini 的思考档位，越高越慢。别家的模型用不上",
-      transcriber: "local（混合）方式用哪个模型转文字，本机模型要先下载好（ohaa transcriber download）",
-      privateTranscriber: "private（离线）方式用哪个本机模型转文字，只能是本机模型，要先下载好",
-      polish: "local（混合）方式把文字交给哪一家的哪个模型整理，写成 厂商/模型；自定义服务写 custom/模型名",
+      transcriber: "local（混合识别）方式用哪个模型转文字，本机模型要先下载好（ohaa transcriber download）",
+      privateTranscriber: "private（本地识别）方式用哪个本机模型转文字，只能是本机模型，要先下载好",
+      polish: "local（混合识别）方式把文字交给哪一家的哪个模型整理，写成 厂商/模型；自定义服务写 custom/模型名",
       customUrl: "自定义服务的地址（兼容 OpenAI 接口的那种），比如 https://api.example.com/v1",
       customParams:
         '发给自定义服务的额外请求参数，一段 JSON 对象，比如 {"reasoning_effort": "minimal"}；验证和整理都带上，不能写 model、messages、stream',
@@ -283,10 +283,10 @@ export default {
     issues: { jsonWrapped: "偶发把结果包在 JSON 里、返回 HTTP 500" },
   },
   modes: {
-    native: "直出：录音直接交给模型",
-    local: "混合：先转文字，再交给模型整理",
-    private: "离线：只用本机模型，什么都不上传",
-    privateOnlyLocal: "离线方式只用本机模型，{model} 是云端模型",
+    native: "云端识别：录音直接交给模型",
+    local: "混合识别：先转文字，再交给模型整理",
+    private: "本地识别：只用本机模型，什么都不上传",
+    privateOnlyLocal: "本地识别方式只用本机模型，{model} 是云端模型",
     notIn: "现在是 {current} 模式，{what}要在 {mode} 模式里才能换",
     notOfMode: "{name} 不是 {mode} 模式的设置；切换至 {mode} 时可一并设置的是 {names}",
     notDownloaded: "{model} 还没下载（{size}）：先下载再用",
@@ -294,7 +294,7 @@ export default {
       model: "收音频的模型",
       transcriber: "转文字的模型",
       polish: "整理的模型",
-      privateTranscriber: "离线方式的本机模型",
+      privateTranscriber: "本地识别方式的本机模型",
     },
   },
   local: {
@@ -356,7 +356,7 @@ export default {
     unknown: "模型清单里没有 {id}",
     noSpace: "磁盘空间不够：下载 {model} 还要 {need}，磁盘只剩 {free}",
     downloadFailed: "{model} 没下下来：{reason}",
-    inUse: "{model} 正在用，删不了：先换一个模型，或切回直出",
+    inUse: "{model} 正在用，删不了：先换一个模型，或切回云端识别",
     checkNoSpeech: "念不出检查用的那句话（用的是系统朗读）：{reason}",
     checkFailed: "{model} 转文字出错：{reason}",
     checkEmpty: "{model} 一个字都没转出来",
@@ -414,7 +414,7 @@ export default {
     noKeyService: "还没有填 {provider} API key：在终端运行 ohaa key，或者点菜单栏上 Ohaa 的图标打开设置",
     noKeyServiceFor: "还没有填 {provider} API key：在终端运行 ohaa key {id}，或者点菜单栏上 Ohaa 的图标打开设置",
     failedFor: "{provider} 的 key 未通过：{reason}",
-    whichVendor: "离线方式不用 key；要给某一家存 key，写明是哪一家",
+    whichVendor: "本地识别方式不用 key；要给某一家存 key，写明是哪一家",
   },
 
   model: {
@@ -444,7 +444,7 @@ export default {
     disconnected: "和服务端的连接断了",
     timeout: "等了 {seconds} 秒没有等到成品",
     serverError: "服务端报错 {code}：{detail}",
-    // 识别方式做不了这件事（离线方式没有能翻译的模型）：离线方式不支持语音翻译
+    // 识别方式做不了这件事（本地识别方式没有能翻译的模型）：本地识别方式不支持语音翻译
     unsupported: "{mode}方式不支持{feature}",
   },
 
@@ -568,9 +568,11 @@ export default {
   // 说明写成名词短语、用" · "连起来，不写"能用"这类口语
   plaza: {
     title: "引擎",
-    lede: "选择识别方式和模型",
+    lede: "决定你说的话由谁转成文字",
+    ledeLookup: "决定选中的文字由谁来翻译",
+    lookupDesc: "选中一段文字后按快捷键，就由这个模型翻译",
     // 标题旁的两段（engine/page.mjs）：语音是三种识别方式的树，划词只有厂商、型号（engine/lookup.mjs）
-    segments: { label: "引擎分段", voice: "语音", lookup: "划词" },
+    segments: { label: "引擎分段", voice: "语音输入", lookup: "划词翻译" },
     lookup: {
       testedTip: "经成批划词样例评测",
       customKey: "自定义服务 API 密钥",
@@ -579,14 +581,27 @@ export default {
       keyRemoved: "自定义服务密钥已删除",
     },
     search: "搜索模型或厂商",
-    modes: { native: "直出", local: "混合", private: "离线" },
+    modes: { native: "云端识别", local: "混合识别", private: "本地识别" },
     modeDesc: {
-      native: "云端一步出字，速度与准确兼得",
-      local: "本机转文字、云端整理，兼顾隐私与流畅",
-      private: "全程本机离线运行，音频与文字不离设备",
+      native: "录音交给云端模型直接出字，最快最准",
+      local: "先在电脑上转成文字，再由云端把句子改通顺",
+      private: "全程在电脑上完成，不联网也可用",
+    },
+    modeFacts: {
+      native: "需联网 · 按用量付费 · 录音会发给服务商",
+      local: "需联网 · 按用量付费 · 录音不离开电脑，只发文字",
+      private: "免费 · 需先下载模型 · 什么都不上传",
+    },
+    // 方式卡下面每块模型卡的标题：混合识别里是"转成文字 → 改顺"两步
+    cardTitle: {
+      lookup: "划词翻译用哪个模型",
+      native: "用哪个云端模型",
+      step1: "第 1 步 · 转成文字",
+      step2: "第 2 步 · 在云端把句子改顺",
+      private: "用哪个本地模型",
     },
     // 树的三个步骤，和每一步做什么（悬停时看）
-    roles: { native: "直出", transcribe: "转文字", polish: "整理" },
+    roles: { native: "识别", transcribe: "转文字", polish: "整理" },
     roleDesc: { native: "录音直接出字", transcribe: "录音转成文字", polish: "把文字改顺" },
     // 树上每列上面那一行小字
     columns: { modes: "识别方式", roles: "步骤", makers: "厂商", models: "型号" },
@@ -611,10 +626,10 @@ export default {
       listPriceTokens: "{platform}标价 · 每百万 tokens",
       best: "同组最佳",
       license: "{license} 许可",
-      audioLocal: "音频留存本机",
-      audioTo: "音频发送至 {platform}",
-      textTo: "文字发送至 {platform}",
-      textToCustom: "文字发送至自定义服务",
+      audioLocal: "录音只留在这台电脑上",
+      audioTo: "录音会发给 {platform}",
+      textTo: "只有文字会发给 {platform}",
+      textToCustom: "只有文字会发给你的自定义服务",
       notOnChannel: "{platform}未提供此型号",
     },
     via: { local: "本机" },
@@ -623,46 +638,49 @@ export default {
     chosenTip: "{mode}方式下使用",
     actionFailed: "操作未完成",
     check: {
-      run: "检测",
-      running: "检测中",
-      ok: "检测通过",
-      fail: "检测失败",
-      again: "重新检测",
-      okAgain: "检测通过，重新检测",
-      failAgain: "检测失败，重新检测",
+      run: "测试",
+      running: "测试中",
+      ok: "测试通过",
+      fail: "测试失败",
+      again: "重新测试",
+      okAgain: "测试通过，重新测试",
+      failAgain: "测试失败，重新测试",
       modelTip: "发送样例请求验证",
       localTip: "以系统朗读的样句转文字验证",
       keyTip: "以该密钥发起一次最小请求",
     },
     cols: {
-      input: "输入",
+      input: "输入价格",
       inputTip: "输入单价 · 每百万 tokens",
-      output: "输出",
+      output: "输出价格",
       outputTip: "输出单价 · 每百万 tokens",
-      hour: "每小时",
+      hour: "每小时录音费用",
       hourTip: "每小时音频转文字的费用",
       hourApprox: "每小时音频转文字的费用 · 按 token 计费，依实测折算",
       noPrice: "以平台定价为准",
-      zh: "中文",
+      zh: "中文准确度",
       zhTip: "中文口述准确度 · 47 条真实录音评分，满分 5",
-      mix: "中英混合",
+      mix: "中英混合准确度",
       mixTip: "中英混合准确度 · 45 条真实录音评分，满分 5",
-      minute: "1 分钟耗时",
+      minute: "1 分钟录音用时",
       minuteTip: "1 分钟音频转成文字所需时间 · 按本机实测的实时倍率折算",
-      memory: "内存",
+      memory: "占用内存",
       memoryTip: "转文字时的峰值内存",
-      size: "体积",
+      size: "下载大小",
       sizeTip: "下载体积",
     },
     units: { seconds: "秒" },
     tags: {
       default: "默认",
       defaultTip: "安装后默认启用",
+      recommended: "推荐",
       tested: "已评测",
       testedTip: "经成批真实录音评测",
       issue: "已知问题",
-      unverified: "未验证",
+      unverified: "未评测",
       unverifiedTip: "按官方文档收录，尚未实际调用",
+      backendMetal: "用显卡加速",
+      backendCpu: "兼容性更好",
     },
     build: "{backend} 版",
     buildTip: "量化 {variant}",
@@ -679,6 +697,8 @@ export default {
       local: "本机",
       custom: "自定义",
     },
+    // 引擎页底下已下载模型的那张卡
+    downloaded: { title: "已下载的模型", desc: "占用硬盘空间，不用的可以删掉" },
     modelLabel: "模型",
     channel: {
       label: "渠道",
@@ -700,14 +720,14 @@ export default {
     },
     custom: {
       name: "自定义服务",
-      desc: "OpenAI 兼容接口",
+      desc: "接入你自己的 AI 服务（OpenAI 格式接口）",
       url: "接口地址",
       urlPlaceholder: "接口地址，如 https://api.example.com/v1",
       model: "模型名",
       modelPlaceholder: "模型名",
       params: "额外参数",
       paramsPlaceholder: "额外参数（JSON，选填）",
-      paramsTip: '发给这个服务的额外请求参数，如 {"reasoning_effort": "minimal"}，检测和整理都会带上',
+      paramsTip: '发给这个服务的额外请求参数，如 {"reasoning_effort": "minimal"}，测试和整理都会带上',
       keyKept: "密钥已配置，留空则不更改",
       modelMissing: "请填写模型名",
     },
@@ -715,6 +735,8 @@ export default {
     // 标题行右边的密钥面板（renderer/hub/engine/keys.mjs）
     keys: {
       title: "密钥",
+      trigger: "API 密钥 {done}/{total}",
+      explain: "使用云端模型时，要到服务商网站申请一个 API 密钥，粘贴到这里",
       meta: "已配置 {done}/{total}",
       local: "密钥仅存于本机 · {home}",
       coverage: "可用",
@@ -738,7 +760,7 @@ export default {
       // 自定义服务没有清单，存好 key 不会多出列着的模型
       keySavedOnly: "密钥已保存",
       customUpdated: "自定义服务设置已更新",
-      customChecked: "检测通过 · 启用后生效",
+      customChecked: "测试通过 · 启用后生效",
       keyRemoved: "{platform} 密钥已删除",
       canceled: "已取消下载",
       removed: "{model} 已删除",
@@ -747,13 +769,19 @@ export default {
 
   // 引擎页标题行右边的推荐组合（src/models/presets.mjs、renderer/hub/preset-picker.mjs）。月成本统一按每天 100 次、一个月 30 天
   presets: {
-    title: "推荐组合",
+    title: "推荐方案",
+    trigger: "推荐方案",
+    desc: "并排比较每个方案的费用和准确度，选一个一键启用",
     perMonth: "/ 月",
+    monthly: "每月约 {amount}",
+    free: "免费",
+    accuracy: "识别准确率 {percent}%",
+    accuracyNone: "识别准确率 --%",
     costTip: "每天 {daily} 次 · 每次约 {seconds} 秒 · 工作日高峰价",
     costUnknown: "价格不明",
     enable: "启用",
     enabling: "启用中",
-    checkTip: "整套检测：本机模型转一句样例，云端各家以这套设置发起一次最小请求",
+    checkTip: "整套测试：本机模型转一句样例，云端各家以这套设置发起一次最小请求",
     enabled: "已启用 {name}",
     download: "下载 {size}",
     downloading: "{model} 下载中",
@@ -889,7 +917,7 @@ export default {
     // 写成一句话：原来"仅保存在本机 · 随听写请求发出"两半并排，读起来像是自相矛盾
     local: { device: "存在本机，不上传", cloud: "存在本机，听写时随请求发给识别模型" },
     localTip:
-      "词典保存在 {file}，不上传、不同步。听写时，所用模型收得下的那部分词随这次请求一并发出；离线方式下不离开本机",
+      "词典保存在 {file}，不上传、不同步。听写时，所用模型收得下的那部分词随这次请求一并发出；本地识别方式下不离开本机",
     composer: { placeholder: "输入新词", close: "收起" },
     addDialog: {
       title: "添加词汇",
@@ -900,7 +928,7 @@ export default {
     support: {
       title: "支持的模型",
       all: "全部模型",
-      roles: { native: "直出", transcribe: "转文字", polish: "整理" },
+      roles: { native: "识别", transcribe: "转文字", polish: "整理" },
       limitTerms: "前 {count} 个词",
       limitChars: "前 {count} 字",
       limitAll: "全部词",
@@ -1294,7 +1322,7 @@ export default {
                                 加词、删词，几个词一次给（有空格的词加引号）
   ohaa dict import <文件>   从一列的 CSV 或一行一个词的文本导入，已有的跳过
   ohaa usage [--json]      看花了多少钱：今天、本月、累计的花费、token，模型多久回话，按型号分开
-  ohaa mode                看三种识别模式各用什么：native（直出）录音直接交给模型，local（混合）先转文字、再交给模型整理，private（离线）只用本机模型转文字、什么都不上传
+  ohaa mode                看三种识别模式各用什么：native（云端识别）录音直接交给模型，local（混合识别）先转文字、再交给模型整理，private（本地识别）只用本机模型转文字、什么都不上传
   ohaa mode <native|local|private> [--model …] [--transcriber …] [--polish … --url … --params …]
                                 切模式，当场生效。可以连带那种模式自己的设置，比如第一次进 local 就用自定义服务
   ohaa model               native 模式：看能用哪几家的模型（{providers}）、各家的 key 有没有、现在用的哪个
@@ -1397,7 +1425,7 @@ export default {
       notInline:
         "key 不要写在命令后面：那样它会留在 shell 的历史记录里。运行 ohaa key 再粘贴，或者从管道喂：pbpaste | ohaa key。要给某一家填，后面写它的名字：{providers}",
       forgotten: "存着的 {provider} 的 key 已经删掉。",
-      whichVendor: "离线模式不用 key。要给某一家填，后面写它的名字：{providers}",
+      whichVendor: "本地识别方式不用 key。要给某一家填，后面写它的名字：{providers}",
       cancelled: "已取消，key 没有改动。",
       nothingRead: "没有读到 key，原来的没有改动。",
       badShapeUnchanged: "{problem}。原来的没有改动。",
@@ -1529,10 +1557,10 @@ export default {
     },
     choose: {
       question: "先选怎么把录音变成文字（以后可以用 ohaa mode、ohaa model 换）：",
-      native: "native（直出）模式：录音直接交给模型",
-      local: "local（混合）模式：本机先转文字，只把文字交给模型整理（第一次要下载约 {size} 的本地模型）",
-      private: "private（离线）模式：只用本机模型转文字，不整理、什么都不上传（第一次要下载约 {size} 的本地模型）",
-      privateOption: "离线        不用 key",
+      native: "native（云端识别）模式：录音直接交给模型",
+      local: "local（混合识别）模式：本机先转文字，只把文字交给模型整理（第一次要下载约 {size} 的本地模型）",
+      private: "private（本地识别）模式：只用本机模型转文字，不整理、什么都不上传（第一次要下载约 {size} 的本地模型）",
+      privateOption: "本地识别    不用 key",
       custom: "  想用别的服务（兼容 OpenAI 接口）：装好后运行 ohaa mode local --polish custom/<模型名> --url <地址>",
     },
     model: {
@@ -1601,7 +1629,7 @@ export default {
       keyEnvUnverified:
         "这次运行用的是环境变量 {variable} 里的，没有保存；启动时没连上 {provider}，还没验证这把能不能用",
       keyExternal: "连的是单独启动的服务端，key 在那边配",
-      keyNone: "不用 key（离线模式）",
+      keyNone: "不用 key（本地识别方式）",
       keySaved: "已保存，验证通过",
       keySavedUnverified: "已保存；启动时没连上 {provider}，还没验证这把能不能用",
       keyChecking: "正在验证…",

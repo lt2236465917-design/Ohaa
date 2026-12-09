@@ -492,7 +492,7 @@ test("第一次用：按模式分组问用哪一家，选 DeepSeek 就进 local 
   assert.equal(code, 0, output.out + output.err);
   assert.match(
     questions[0],
-    /native（直出）模式[\s\S]*1.*Gemini[\s\S]*2.*OpenAI[\s\S]*3.*Bailian[\s\S]*local（混合）模式.*850 MB[\s\S]*4.*DeepSeek[\s\S]*5.*Bailian/,
+    /native（云端识别）模式[\s\S]*1.*Gemini[\s\S]*2.*OpenAI[\s\S]*3.*Bailian[\s\S]*local（混合识别）模式.*850 MB[\s\S]*4.*DeepSeek[\s\S]*5.*Bailian/,
   );
   assert.match(questions[0], /custom\/<模型名> --url/);
   assert.deepEqual([saved("mode"), saved("polish")], ["local", "deepseek/deepseek-flash"]);
@@ -2546,8 +2546,8 @@ test("ohaa mode private：不问 key，本机模型下好了就切；状态面�
 
   const panel = harness({ daemon: fakeDaemon({ running: PRIVATE_READY }) });
   assert.equal(await panel.ohaa("status"), 0);
-  assert.match(panel.output.out, /不用 key（离线模式）/);
-  assert.match(panel.output.out, /离线：只用本机模型，什么都不上传/);
+  assert.match(panel.output.out, /不用 key（本地识别方式）/);
+  assert.match(panel.output.out, /本地识别：只用本机模型，什么都不上传/);
 });
 
 test("数据隐私模式里 ohaa transcriber 换的是它自己的那一项，local 的第一跳不动；云端的不收；key 要写明哪一家", async () => {
@@ -2560,9 +2560,9 @@ test("数据隐私模式里 ohaa transcriber 换的是它自己的那一项，lo
   assert.equal(settings.transcriber.value, "qwen3-asr-0.6b-q8");
 
   assert.equal(await ohaa("transcriber", "bailian/qwen3-asr-flash"), 1);
-  assert.match(output.err, /离线方式只用本机模型/);
+  assert.match(output.err, /本地识别方式只用本机模型/);
   assert.equal(await ohaa("key"), 2);
-  assert.match(output.err, /离线模式不用 key/);
+  assert.match(output.err, /本地识别方式不用 key/);
 });
 
 test("第一跳交给云端（审查 4 号）：换成云端、检查、下载、切进 local、第一次启动，都照常说话，不崩", async () => {
@@ -2602,7 +2602,7 @@ test("第一次启动的选项里有数据隐私模式：选它不问 key，设�
     answers: ["private"],
   });
   assert.equal(await ohaa(), 0);
-  assert.match(questions.join("\n"), /private（离线）模式：只用本机模型转文字/);
+  assert.match(questions.join("\n"), /private（本地识别）模式：只用本机模型转文字/);
   assert.deepEqual(asked, []);
   assert.equal(resolveSettings({ file: paths.settingsFile, env: {} }).mode.value, "private");
 });
@@ -2610,10 +2610,10 @@ test("第一次启动的选项里有数据隐私模式：选它不问 key，设�
 test("mode：列出两种模式、各自用的模型，现在用的打一个点，说怎么切、两种模式里各自怎么换模型", async () => {
   const { ohaa, output } = harness();
   assert.equal(await ohaa("mode"), 0);
-  assert.match(output.out, /● native\s+直出：录音直接交给模型\s+Gemini 的 gemini-3\.6-flash/);
+  assert.match(output.out, /● native\s+云端识别：录音直接交给模型\s+Gemini 的 gemini-3\.6-flash/);
   assert.match(
     output.out,
-    /\n {4}local\s+混合：先转文字，再交给模型整理\s+qwen3-asr-0\.6b-q8 → DeepSeek 的 deepseek-flash/,
+    /\n {4}local\s+混合识别：先转文字，再交给模型整理\s+qwen3-asr-0\.6b-q8 → DeepSeek 的 deepseek-flash/,
   );
   assert.match(output.out, /ohaa mode local/);
   assert.match(output.out, /ohaa model\b/);

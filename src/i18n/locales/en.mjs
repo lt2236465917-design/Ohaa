@@ -240,14 +240,14 @@ export default {
 
   settings: {
     describe: {
-      mode: "Recognition mode: native (Direct) sends the recording to a model that takes audio; local (Hybrid) turns speech into text first, then has any LLM refine it; private (Offline) only transcribes on this Mac and uploads nothing",
+      mode: "Recognition mode: native (Cloud) sends the recording to a model that takes audio; local (Hybrid) turns speech into text first, then has any LLM refine it; private (On-device) only transcribes on this Mac and uploads nothing",
       model:
         "Which provider and model refines your words, as provider/model; a provider alone uses its default. Switch with ohaa model",
       thinking: "Gemini's thinking level; higher is slower. Other providers don't use it",
       transcriber:
         "In local (Hybrid) mode, which model turns speech into text; on-device models need downloading first (ohaa transcriber download)",
       privateTranscriber:
-        "In private (Offline) mode, which on-device model transcribes; on-device models only, download it first",
+        "In private (On-device) mode, which on-device model transcribes; on-device models only, download it first",
       polish:
         "In local (Hybrid) mode, which provider and model refines the text, as provider/model; for a custom service write custom/<model>",
       customUrl: "Address of your custom service (OpenAI-compatible), e.g. https://api.example.com/v1",
@@ -299,10 +299,10 @@ export default {
     issues: { jsonWrapped: "Occasionally wraps the text in JSON or returns HTTP 500" },
   },
   modes: {
-    native: "Direct: the recording goes straight to the model",
+    native: "Cloud: the recording goes straight to the model",
     local: "Hybrid: speech to text first, then a model refines it",
-    private: "Offline: on-device models only, nothing uploaded",
-    privateOnlyLocal: "Offline mode only uses on-device models; {model} is a cloud model",
+    private: "On-device: only on-device models, nothing uploaded",
+    privateOnlyLocal: "On-device mode only uses on-device models; {model} is a cloud model",
     notIn: "You're in {current} mode; {what} can only be changed in {mode} mode",
     notOfMode: "{name} isn't a {mode} setting; switching to {mode} can also set {names}",
     notDownloaded: "{model} isn't downloaded yet ({size}): download it first",
@@ -310,7 +310,7 @@ export default {
       model: "the audio model",
       transcriber: "the speech-to-text model",
       polish: "the refining model",
-      privateTranscriber: "the Offline mode's on-device model",
+      privateTranscriber: "the on-device model used in On-device mode",
     },
   },
   local: {
@@ -373,7 +373,7 @@ export default {
     unknown: "There's no model called {id}",
     noSpace: "Not enough disk space: {model} needs {need} more, and only {free} is free",
     downloadFailed: "{model} didn't download: {reason}",
-    inUse: "{model} is in use and can't be deleted: switch to another model or back to Direct first",
+    inUse: "{model} is in use and can't be deleted: switch to another model or back to Cloud first",
     checkNoSpeech: "Couldn't speak the test sentence (uses the system voice): {reason}",
     checkFailed: "{model} failed to transcribe: {reason}",
     checkEmpty: "{model} didn't transcribe a single word",
@@ -434,7 +434,7 @@ export default {
     noKeyServiceFor:
       "No {provider} API key yet: run ohaa key {id} in a terminal, or open Settings from the Ohaa menu bar icon",
     failedFor: "{provider} key failed: {reason}",
-    whichVendor: "Offline mode doesn't use a key; to save one, say which provider it's for",
+    whichVendor: "On-device mode doesn't use a key; to save one, say which provider it's for",
   },
 
   model: {
@@ -584,8 +584,10 @@ export default {
   // The Engine page in the sidebar (renderer/hub/engine/)
   plaza: {
     title: "Engine",
-    lede: "Choose how speech is recognized and which model to use",
-    segments: { label: "Engine sections", voice: "Voice", lookup: "Selection" },
+    lede: "Choose who turns your speech into text",
+    ledeLookup: "Choose who translates the text you select",
+    lookupDesc: "Select text and press the shortcut, and this model translates it",
+    segments: { label: "Engine sections", voice: "Voice input", lookup: "Selection translation" },
     lookup: {
       testedTip: "Evaluated on a batch of selection samples",
       customKey: "Custom service API key",
@@ -594,14 +596,27 @@ export default {
       keyRemoved: "Custom service key removed",
     },
     search: "Search models",
-    modes: { native: "Direct", local: "Hybrid", private: "Offline" },
+    modes: { native: "Cloud", local: "Hybrid", private: "On-device" },
     modeDesc: {
-      native: "Direct cloud transcription, fast and accurate",
-      local: "Local transcription with cloud refinement",
-      private: "100% offline on-device, nothing leaves your Mac",
+      native: "A cloud model turns your recording into text. Fastest and most accurate.",
+      local: "Transcribed on this computer, then a cloud model polishes the wording.",
+      private: "Everything runs on this computer, even without internet.",
+    },
+    modeFacts: {
+      native: "Needs internet · Pay per use · Audio sent to the provider",
+      local: "Needs internet · Pay per use · Only text leaves this computer",
+      private: "Free · Download a model first · Nothing is uploaded",
+    },
+    // Headings of the model cards under the mode cards: Hybrid is two steps, transcribe then polish
+    cardTitle: {
+      lookup: "Translation model",
+      native: "Cloud model",
+      step1: "Step 1 · Transcribe",
+      step2: "Step 2 · Polish in the cloud",
+      private: "On-device model",
     },
     // The tree's three steps, and what each one does (on hover)
-    roles: { native: "Direct", transcribe: "Transcribe", polish: "Refine" },
+    roles: { native: "Recognize", transcribe: "Transcribe", polish: "Refine" },
     roleDesc: {
       native: "Recording straight to text",
       transcribe: "Recording to text",
@@ -630,10 +645,10 @@ export default {
       listPriceTokens: "{platform} list price · per million tokens",
       best: "Best in group",
       license: "{license} license",
-      audioLocal: "Audio stays on this device",
-      audioTo: "Audio sent to {platform}",
-      textTo: "Text sent to {platform}",
-      textToCustom: "Text sent to your custom service",
+      audioLocal: "Your audio stays on this computer",
+      audioTo: "Your audio is sent to {platform}",
+      textTo: "Only text is sent to {platform}",
+      textToCustom: "Only text is sent to your custom service",
       notOnChannel: "{platform} doesn't offer this model",
     },
     via: { local: "This Mac" },
@@ -642,46 +657,49 @@ export default {
     chosenTip: "Used in {mode}",
     actionFailed: "Not completed",
     check: {
-      run: "Check",
-      running: "Checking",
-      ok: "Passed",
-      fail: "Failed",
-      again: "Check again",
-      okAgain: "Passed, check again",
-      failAgain: "Failed, check again",
+      run: "Test",
+      running: "Testing",
+      ok: "Test passed",
+      fail: "Test failed",
+      again: "Test again",
+      okAgain: "Test passed, test again",
+      failAgain: "Test failed, test again",
       modelTip: "Send a sample request",
       localTip: "Transcribe a spoken sample",
       keyTip: "Send a minimal request with this key",
     },
     cols: {
-      input: "Input",
+      input: "Input price",
       inputTip: "Input price · per million tokens",
-      output: "Output",
+      output: "Output price",
       outputTip: "Output price · per million tokens",
-      hour: "Per hour",
+      hour: "Cost per hour of audio",
       hourTip: "Cost to transcribe one hour of audio",
       hourApprox: "Cost to transcribe one hour of audio · Billed by token, estimated from a measured run",
       noPrice: "See the platform's pricing",
-      zh: "Chinese",
+      zh: "Chinese accuracy",
       zhTip: "Chinese accuracy · 47 real recordings, out of 5",
-      mix: "Mixed",
+      mix: "Mixed Chinese–English accuracy",
       mixTip: "Chinese–English accuracy · 45 real recordings, out of 5",
-      minute: "1-min time",
+      minute: "Time for 1 min of audio",
       minuteTip: "Time to transcribe one minute of audio · From the measured real-time factor",
       memory: "Memory",
       memoryTip: "Peak memory while transcribing",
-      size: "Size",
+      size: "Download size",
       sizeTip: "Download size",
     },
     units: { seconds: "s" },
     tags: {
       default: "Default",
       defaultTip: "Enabled after install",
+      recommended: "Recommended",
       tested: "Evaluated",
       testedTip: "Evaluated on a batch of real recordings",
       issue: "Known issue",
-      unverified: "Unverified",
+      unverified: "Not yet tested",
       unverifiedTip: "Added from the official docs; not yet called",
+      backendMetal: "GPU accelerated",
+      backendCpu: "Best compatibility",
     },
     build: "{backend}",
     buildTip: "Quantization {variant}",
@@ -698,6 +716,8 @@ export default {
       local: "On this Mac",
       custom: "Custom",
     },
+    // The card of already-downloaded models at the bottom of the engine page
+    downloaded: { title: "Downloaded models", desc: "These take up disk space. Remove any you don't use." },
     modelLabel: "Model",
     channel: {
       label: "Channel",
@@ -719,7 +739,7 @@ export default {
     },
     custom: {
       name: "Custom service",
-      desc: "OpenAI-compatible API",
+      desc: "Connect your own AI service (OpenAI-format API)",
       url: "API address",
       urlPlaceholder: "API address, e.g. https://api.example.com/v1",
       model: "Model name",
@@ -727,7 +747,7 @@ export default {
       params: "Extra parameters",
       paramsPlaceholder: "Extra parameters (JSON, optional)",
       paramsTip:
-        'Extra request parameters for this service, e.g. {"reasoning_effort": "minimal"}; sent with checks and refining',
+        'Extra request parameters for this service, e.g. {"reasoning_effort": "minimal"}; sent with tests and refining',
       keyKept: "Key configured; leave blank to keep it",
       modelMissing: "Enter a model name",
     },
@@ -735,6 +755,8 @@ export default {
     // The keys panel on the right of the title row (renderer/hub/engine/keys.mjs)
     keys: {
       title: "Keys",
+      trigger: "API keys {done}/{total}",
+      explain: "To use a cloud model, get an API key from the provider's website and paste it here",
       meta: "{done}/{total} configured",
       local: "Keys stay on this device · {home}",
       coverage: "Covers",
@@ -757,7 +779,7 @@ export default {
       keySaved: { one: "Key saved · {count} model now available", other: "Key saved · {count} models now available" },
       keySavedOnly: "Key saved",
       customUpdated: "Custom service settings updated",
-      customChecked: "Check passed · takes effect when enabled",
+      customChecked: "Test passed · takes effect when enabled",
       keyRemoved: "{platform} key removed",
       canceled: "Download canceled",
       removed: "{model} removed",
@@ -767,13 +789,19 @@ export default {
   // Recommended setups next to the Engine page title (src/models/presets.mjs, renderer/hub/preset-picker.mjs). Monthly cost at 100 a day, 30 days
   presets: {
     title: "Recommended setups",
+    trigger: "Recommended setups",
+    desc: "Compare cost and accuracy side by side, then turn one on",
     perMonth: "/ mo",
+    monthly: "About {amount} / month",
+    free: "Free",
+    accuracy: "Recognition accuracy {percent}%",
+    accuracyNone: "Recognition accuracy --%",
     costTip: "{daily} a day · about {seconds} s each · weekday peak prices",
     costUnknown: "Price unknown",
     enable: "Enable",
     enabling: "Enabling",
     checkTip:
-      "Checks the whole setup: the on-device model transcribes a sample, each cloud service gets a minimal request",
+      "Tests the whole setup: the on-device model transcribes a sample, each cloud service gets a minimal request",
     enabled: "Enabled {name}",
     download: "Download {size}",
     downloading: "Downloading {model}",
@@ -907,7 +935,7 @@ export default {
       cloud: "Stored on this device, sent to the model when you dictate",
     },
     localTip:
-      "The dictionary is saved in {file} and is never uploaded or synced. When you dictate, the words your model can take are sent along with that request; in Offline mode they never leave this device",
+      "The dictionary is saved in {file} and is never uploaded or synced. When you dictate, the words your model can take are sent along with that request; in On-device mode they never leave this device",
     composer: { placeholder: "Type a new word", close: "Close" },
     addDialog: {
       title: "Add a term",
@@ -918,7 +946,7 @@ export default {
     support: {
       title: "Supported models",
       all: "All models",
-      roles: { native: "Direct", transcribe: "Transcribe", polish: "Refine" },
+      roles: { native: "Recognize", transcribe: "Transcribe", polish: "Refine" },
       limitTerms: "First {count} words",
       limitChars: "First {count} characters",
       limitAll: "All words",
@@ -1340,7 +1368,7 @@ export default {
                                 Add or delete words, several at once (quote words with spaces)
   ohaa dict import <file>  Import a one-column CSV or a one-word-per-line text file; existing words are skipped
   ohaa usage [--json]      What it cost: spend and tokens today, this month, and in total, model reply times, per model
-  ohaa mode                The three recognition modes and what each uses: native (Direct) sends the recording to the model; local (Hybrid) transcribes, then a model refines it; private (Offline) transcribes with an on-device model and uploads nothing
+  ohaa mode                The three recognition modes and what each uses: native (Cloud) sends the recording to the model; local (Hybrid) transcribes, then a model refines it; private (On-device) transcribes with an on-device model and uploads nothing
   ohaa mode <native|local|private> [--model …] [--transcriber …] [--polish … --url … --params …]
                                 Switch mode, live. Can bring that mode's own settings, e.g. a custom service on first entering local
   ohaa model               Native mode: available providers ({providers}), whether each has a key, which one is in use
@@ -1447,7 +1475,7 @@ export default {
       notInline:
         "Don't put the key after the command: it would stay in your shell history. Run ohaa key and paste it, or pipe it in: pbpaste | ohaa key. To set one for a specific provider, add its name: {providers}",
       forgotten: "Deleted the saved {provider} key.",
-      whichVendor: "Offline mode doesn't use a key. To set one for a provider, add its name: {providers}",
+      whichVendor: "On-device mode doesn't use a key. To set one for a provider, add its name: {providers}",
       cancelled: "Cancelled; the key is unchanged.",
       nothingRead: "No key read; the old one is unchanged.",
       badShapeUnchanged: "{problem}. The old one is unchanged.",
@@ -1593,12 +1621,12 @@ export default {
     },
     choose: {
       question: "First, pick how recordings become text (change it later with ohaa mode or ohaa model):",
-      native: "native (Direct) mode: the recording goes straight to the model",
+      native: "native (Cloud) mode: the recording goes straight to the model",
       local:
         "local (Hybrid) mode: transcribed on this Mac, only the text goes to a model for refining (first use downloads a {size} local model)",
       private:
-        "private (Offline) mode: transcribed on this Mac only; no refining, nothing uploaded (first use downloads a {size} local model)",
-      privateOption: "Offline    no key needed",
+        "private (On-device) mode: transcribed on this Mac only; no refining, nothing uploaded (first use downloads a {size} local model)",
+      privateOption: "On-device  no key needed",
       custom:
         "  To use another service (OpenAI-compatible): after setup, run ohaa mode local --polish custom/<model> --url <url>",
     },
@@ -1669,7 +1697,7 @@ export default {
       keyEnvUnverified:
         "Using the one in the {variable} env var this run, not saved; couldn't reach {provider} at launch, so it isn't verified yet",
       keyExternal: "Connected to a separately started server; the key is set there",
-      keyNone: "Not needed (Offline mode)",
+      keyNone: "Not needed (On-device mode)",
       keySaved: "Saved and verified",
       keySavedUnverified: "Saved; couldn't reach {provider} at launch, so it isn't verified yet",
       keyChecking: "Verifying…",
@@ -1869,13 +1897,13 @@ ohaa help     all commands`,
     },
     settings: {
       describe: {
-        mode: "Recognition mode: native (Direct) sends the recording to a model that takes audio; local (Hybrid) turns speech into text first, then has any LLM refine it; private (Offline) only transcribes on this PC and uploads nothing",
+        mode: "Recognition mode: native (Cloud) sends the recording to a model that takes audio; local (Hybrid) turns speech into text first, then has any LLM refine it; private (On-device) only transcribes on this PC and uploads nothing",
         language: "Interface language; system follows Windows",
       },
     },
     modes: {
       local: "Hybrid: speech to text first, then a model refines it",
-      private: "Offline: on-device models only, nothing uploaded",
+      private: "On-device: only on-device models, nothing uploaded",
     },
     setup: { openSettings: "tray icon › Settings" },
     key: {

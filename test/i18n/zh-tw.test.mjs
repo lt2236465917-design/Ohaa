@@ -10,7 +10,7 @@ test("繁体文案就是简体转出来的那份：改了简体文案没重新�
 
 test("转成台湾的字形和说法，opencc 转错的几处修好了", () => {
   assert.equal(traditional("默认设置"), "預設設定");
-  assert.equal(traditional("离线：只用本机模型"), "離線：只用本機模型");
+  assert.equal(traditional("本地识别：只用本机模型"), "本地識別：只用本機模型");
   assert.equal(traditional("是只用本机模型"), "是只用本機模型");
   assert.equal(traditional("要先给辅助功能权限"), "要先給輔助功能權限");
   assert.equal(traditional("系统的“显示桌面”"), "系統的「顯示桌面」");

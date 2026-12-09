@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import AIModelSelector from "@/components/kokonut/ai-model-selector";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/prompt-kit/reasoning";
 import { Button } from "@/components/ui/button";
@@ -210,7 +210,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
       <PageHeader
         id="models-title"
         title={t("plaza.title")}
-        lede={t("plaza.lede")}
+        lede={t(section === "lookup" ? "plaza.ledeLookup" : "plaza.lede")}
         tools={
           <>
             <fieldset className="segmented m-0 border-0" aria-label={t("plaza.segments.label")}>
@@ -227,10 +227,10 @@ export function Engine({ setup, say, refresh, engineCue }) {
               ))}
             </fieldset>
             <Button variant="secondary" onClick={() => setPresetsOpen(true)}>
-              {t("presets.title")}
+              {t("presets.trigger")}
             </Button>
             <Button variant="secondary" onClick={() => setKeysOpen(true)}>
-              {t("plaza.keys.title")} {configured}/{plaza.platforms.length}
+              {t("plaza.keys.trigger", { done: configured, total: plaza.platforms.length })}
             </Button>
           </>
         }
@@ -249,6 +249,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
               >
                 <span className="text-sm font-semibold">{modeName(mode)}</span>
                 <span className="text-xs leading-relaxed text-muted-foreground">{t(`plaza.modeDesc.${mode}`)}</span>
+                <span className="text-xs leading-relaxed text-muted-foreground/80">{t(`plaza.modeFacts.${mode}`)}</span>
               </button>
             ))}
           </fieldset>
@@ -261,6 +262,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
             const blocker = chosen ? chosen.view.blocker(role, chosen.group, chosen.item) : null;
             return (
               <div key={role} className="card">
+                <h2 className="mb-2 text-sm font-medium">{t(CARD_TITLE[plaza.mode]?.[role]) || roleName(role)}</h2>
                 <div className="flex items-center gap-3">
                   <div className="min-w-0 flex-1">
                     <AIModelSelector
@@ -276,7 +278,6 @@ export function Engine({ setup, say, refresh, engineCue }) {
                     {t("plaza.check.run")}
                   </Button>
                 </div>
-                <h2 className="sr-only">{roleName(role)}</h2>
                 {index === 0 && wayProblem ? (
                   <p className="mt-2 text-xs text-muted-foreground">{t.text(wayProblem)}</p>
                 ) : null}
@@ -387,26 +388,48 @@ function moneyMark(currency) {
   return currency === "CNY" ? "¥" : "$";
 }
 
+/** 模型卡的可见标题：哪个方式 + 哪个角色 → plaza.cardTitle 里的哪条 */
+const CARD_TITLE = {
+  native: { native: "plaza.cardTitle.native" },
+  local: { transcribe: "plaza.cardTitle.step1", polish: "plaza.cardTitle.step2" },
+  private: { transcribe: "plaza.cardTitle.private" },
+};
+
+/** 本机构建的跑法提示（catalog 里还有 vulkan，先不给提示） */
+const BACKEND_HINT = { metal: "plaza.tags.backendMetal", cpu: "plaza.tags.backendCpu" };
+
 function ModelFacts({ role, view }) {
   const spot = view.chosenSpot(role);
   if (!spot) return null;
   const { group, item } = spot;
-  const tags = (item.tags ?? []).map((tag) =>
-    tag.kind === "issue" ? t(`models.issues.${tag.issue}`) : t(`plaza.tags.${tag.kind}`),
-  );
+  const rawTags = item.tags ?? [];
+  const tested = rawTags.some((tag) => tag.kind === "tested");
+  // “默认”显示成“推荐”（实测过的把评测说明挂到它的 tooltip 上）；“已评测”不再单独露出来
+  const tags = [];
+  for (const tag of rawTags) {
+    if (tag.kind === "issue") tags.push({ text: t(`models.issues.${tag.issue}`), tip: null });
+    else if (tag.kind === "default")
+      tags.push({
+        text: t("plaza.tags.recommended"),
+        tip: tested ? t("plaza.tags.testedTip") : t("plaza.tags.defaultTip"),
+      });
+    else if (tag.kind === "unverified")
+      tags.push({ text: t("plaza.tags.unverified"), tip: t("plaza.tags.unverifiedTip") });
+  }
+  const backendHint = group.kind === "local" ? BACKEND_HINT[item.backend] : null;
   let facts = [];
   let note = "";
   if (group.kind === "local" && item.specs) {
     const specs = [
-      ["zh", "plaza.cols.zh", 1],
-      ["mix", "plaza.cols.mix", 1],
-      ["minuteSeconds", "plaza.cols.minute", 1],
-      ["memoryGB", "plaza.cols.memory", 1],
-      ["sizeMB", "plaza.cols.size", 0],
+      ["zh", "plaza.cols.zh", (value) => `${value.toFixed(1)} / 5`],
+      ["mix", "plaza.cols.mix", (value) => `${value.toFixed(1)} / 5`],
+      ["minuteSeconds", "plaza.cols.minute", (value) => t("units.seconds", { value: Math.round(value) })],
+      ["memoryGB", "plaza.cols.memory", (value) => `${value.toFixed(1)} GB`],
+      ["sizeMB", "plaza.cols.size", (value) => `${Math.round(value)} MB`],
     ];
     facts = specs
       .filter(([key]) => typeof item.specs[key] === "number")
-      .map(([key, label, digits]) => ({ label: t(label), value: item.specs[key].toFixed(digits) }));
+      .map(([key, label, format]) => ({ label: t(label), value: format(item.specs[key]) }));
   } else if (group.kind === "cloud") {
     const via = view.viaOf(role, group);
     const price = view.offerOf(role, group, item)?.price;
@@ -434,7 +457,16 @@ function ModelFacts({ role, view }) {
   return (
     <div className="mt-4">
       <p className="text-sm font-medium">{itemName(group, item, { withBuild: true })}</p>
-      {tags.length > 0 ? <p className="mt-1 text-xs text-muted-foreground">{tags.join(" · ")}</p> : null}
+      {tags.length > 0 || backendHint ? (
+        <p className="mt-1 text-xs text-muted-foreground">
+          {[...tags, ...(backendHint ? [{ text: t(backendHint), tip: null }] : [])].map((tag, index) => (
+            <Fragment key={tag.text}>
+              {index > 0 ? " · " : ""}
+              <span title={tag.tip ?? undefined}>{tag.text}</span>
+            </Fragment>
+          ))}
+        </p>
+      ) : null}
       {facts.length > 0 ? (
         <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {facts.map((fact) => (
@@ -457,7 +489,8 @@ function LocalModels({ plaza, say, refresh }) {
   const kept = new Set([plaza.chosen.transcriber, plaza.chosen.privateTranscriber]);
   return (
     <div className="card">
-      <h2 className="mb-1 text-sm font-medium">{t("plaza.groups.local")}</h2>
+      <h2 className="mb-1 text-sm font-medium">{t("plaza.downloaded.title")}</h2>
+      <p className="mb-2 text-xs text-muted-foreground">{t("plaza.downloaded.desc")}</p>
       <ul className="-mx-2 space-y-1">
         {items.map((item) => (
           <li
@@ -509,6 +542,8 @@ function LookupSection({ setup, lookupVia, onChange, onCustom, say }) {
   const custom = setup.lookup.model.startsWith("custom/");
   return (
     <div className="card space-y-1">
+      <h2 className="text-sm font-medium">{t("plaza.cardTitle.lookup")}</h2>
+      <p className="pb-2 text-xs text-muted-foreground">{t("plaza.lookupDesc")}</p>
       <div className="flex items-center gap-3 pb-2">
         <div className="min-w-0 flex-1">
           {pack.options.length > 0 ? (
@@ -614,6 +649,7 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
         <DialogDescription>
           {t("plaza.keys.meta", { done: platforms.filter((item) => item.key).length, total: platforms.length })}
         </DialogDescription>
+        <p className="mt-1 text-xs text-muted-foreground">{t("plaza.keys.explain")}</p>
         <div className="mt-4 min-h-0 flex-1 space-y-4 overflow-y-auto">
           <div className="flex flex-wrap gap-1">
             {platforms.map((item) => (
@@ -727,6 +763,12 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
   );
 }
 
+/**
+ * 方案里"转得准不准"：转文字那一步是本机模型的，报这类芯片上实测的中文分；
+ * 是云端模型的，清单里标过已评测就说已评测；两个都没有就不写
+ */
+const PRESET_BUTTON = "w-28";
+
 function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
   const presets = setup.plaza.presets ?? [];
   async function enable(preset) {
@@ -743,43 +785,70 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogTitle>{t("presets.title")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("presets.title")}</DialogDescription>
-        <ul className="mt-2 max-h-[60vh] overflow-y-auto">
+        <DialogDescription className="sr-only">{t("presets.desc")}</DialogDescription>
+        <ul className="-mx-2 mt-2 max-h-[60vh] space-y-1 overflow-y-auto px-2">
           {presets.map((preset) => {
-            const platformOf = (id) => setup.plaza.platforms.find((item) => item.id === id) ?? { id, name: id };
-            const downloadOf = (id) => localItems(setup.plaza).find((item) => item.choice === id)?.download ?? null;
-            const missing = preset.problem
-              ? [t.text(preset.problem)]
-              : preset.needs.map((need) => needText(need, { hops: preset.hops, platformOf, downloadOf }));
-            const monthly =
-              preset.monthly == null
-                ? t("presets.costUnknown")
-                : `${t.locale.startsWith("zh") ? "¥" : "$"}${(t.locale.startsWith("zh") ? preset.monthly.cny : preset.monthly.usd).toFixed(2)}`;
+            // 费用和准确度放一行并排比：钱是按月估的（币种跟着语言走），算不出来或 0 各有一句话
+            const amount =
+              preset.monthly == null ? null : t.locale.startsWith("zh") ? preset.monthly.cny : preset.monthly.usd;
+            const costTip = t("presets.costTip", {
+              daily: setup.plaza.typical.daily,
+              seconds: setup.plaza.typical.seconds,
+            });
+            const facts = [
+              amount == null
+                ? { text: t("presets.costUnknown"), tip: costTip }
+                : amount < 0.005
+                  ? { text: t("presets.free"), tip: null }
+                  : {
+                      text: t("presets.monthly", {
+                        amount: `${t.locale.startsWith("zh") ? "¥" : "$"}${amount.toFixed(2)}`,
+                      }),
+                      tip: costTip,
+                    },
+            ];
+            facts.push({
+              text:
+                typeof preset.accuracy === "number"
+                  ? t("presets.accuracy", { percent: Math.round(preset.accuracy) })
+                  : t("presets.accuracyNone"),
+              tip: null,
+            });
             const download = preset.needs.find((need) => need.kind === "download");
             const key = preset.needs.find((need) => need.kind === "key");
             return (
-              <li key={preset.id} className="flex items-center justify-between gap-3 border-t border-border/70 py-3">
+              <li
+                key={preset.id}
+                className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2.5 hover:bg-[var(--fill-hover)]"
+              >
                 <div className="min-w-0">
                   <p className="text-sm font-medium">
                     {t(`presets.items.${preset.id}.name`)} · {modeName(preset.mode)}
                   </p>
-                  <p className="truncate text-xs text-muted-foreground">
-                    {preset.hops.map((hop) => hop.name).join(" → ")}
+                  <p className="mt-0.5 text-xs text-muted-foreground">
+                    {facts.map((fact, index) => (
+                      <Fragment key={fact.text}>
+                        {index > 0 ? " · " : ""}
+                        <span title={fact.tip ?? undefined}>{fact.text}</span>
+                      </Fragment>
+                    ))}
                   </p>
-                  {missing.length > 0 ? <p className="text-xs text-destructive">{missing.join(" · ")}</p> : null}
+                  {preset.problem ? <p className="text-xs text-destructive">{t.text(preset.problem)}</p> : null}
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                  <span className="text-xs text-muted-foreground">{monthly}</span>
+                <div className="flex shrink-0 items-center">
                   {preset.active ? (
-                    <span className="text-xs">{t("plaza.inUse")}</span>
+                    <Button size="sm" variant="secondary" className={PRESET_BUTTON} disabled>
+                      {t("plaza.inUse")}
+                    </Button>
                   ) : key ? (
-                    <Button size="sm" variant="secondary" onClick={() => onKey(key.platform)}>
+                    <Button size="sm" variant="secondary" className={PRESET_BUTTON} onClick={() => onKey(key.platform)}>
                       {t("plaza.actions.configureKey")}
                     </Button>
                   ) : download ? (
                     <Button
                       size="sm"
                       variant="secondary"
+                      className={PRESET_BUTTON}
                       onClick={async () => {
                         const result = await attempt(() => window.ohaa.downloadModel(download.model));
                         if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
@@ -791,37 +860,9 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                       })}
                     </Button>
                   ) : (
-                    <span className="flex gap-2">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={async () => {
-                          const local = preset.settings.transcriber ?? preset.settings.privateTranscriber;
-                          const usesLocal = preset.hops.some((hop) => hop.platform === "local");
-                          const usesCloud = preset.hops.some((hop) => hop.platform !== "local");
-                          if (usesLocal) {
-                            const checked = await attempt(() => window.ohaa.checkTranscriber(local));
-                            if (!checked.ok) {
-                              say(`${t("plaza.check.fail")} · ${problemText(checked.problem)}`);
-                              return;
-                            }
-                          }
-                          if (usesCloud) {
-                            const checked = await attempt(() => window.ohaa.checkModel(preset.mode, preset.settings));
-                            if (!checked.ok) {
-                              say(`${t("plaza.check.fail")} · ${problemText(checked.problem)}`);
-                              return;
-                            }
-                          }
-                          say(t("plaza.check.ok"));
-                        }}
-                      >
-                        {t("plaza.check.run")}
-                      </Button>
-                      <Button size="sm" onClick={() => enable(preset)}>
-                        {t("presets.enable")}
-                      </Button>
-                    </span>
+                    <Button size="sm" className={PRESET_BUTTON} onClick={() => enable(preset)}>
+                      {t("presets.enable")}
+                    </Button>
                   )}
                 </div>
               </li>

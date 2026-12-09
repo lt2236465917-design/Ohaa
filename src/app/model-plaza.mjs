@@ -289,6 +289,7 @@ export function describePlaza({ mode, chosen, keys, status, chip, freeBytes, pri
       // 正在用：方式就是它，按设置走的路线也和它的一样
       active: mode === preset.mode && JSON.stringify(route) === JSON.stringify(routes[preset.mode]),
       monthly: monthlyOf(route, prices, at),
+      accuracy: preset.accuracy ?? null,
     })),
     // 月成本的口径，界面上写出来
     typical: { daily: DAILY_DICTATIONS, seconds: Math.round(TYPICAL.seconds) },

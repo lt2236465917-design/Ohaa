@@ -6,6 +6,8 @@
 // 加一个：这里加一项，文案加 presets.items.<id> 的 name、desc（中英各一份）。删一个：删这两处。
 // test/models/presets.test.mjs 守着：引用的模型都在清单里、带的设置都属于那种方式、成本算得出来、文案中英都有。
 // 页面上是一列下拉的选项（renderer/hub/preset-picker.mjs），几个都排得齐。
+// accuracy：这套方案的语音识别准确率，百分数（0–100），整套方案用同一批录音、同一种算法评出来再填；
+// 还没评的写 null，推荐方案里显示占位。
 
 export const PRESETS = Object.freeze(
   [
@@ -44,7 +46,12 @@ export const PRESETS = Object.freeze(
       chips: ["intel-mac"],
     },
   ].map((preset) =>
-    Object.freeze({ ...preset, settings: Object.freeze(preset.settings), chips: Object.freeze(preset.chips ?? null) }),
+    Object.freeze({
+      ...preset,
+      settings: Object.freeze(preset.settings),
+      chips: Object.freeze(preset.chips ?? null),
+      accuracy: preset.accuracy ?? null,
+    }),
   ),
 );
 

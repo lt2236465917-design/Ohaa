@@ -367,12 +367,12 @@ export default {
   },
   "settings": {
     "describe": {
-      "mode": "識別方式：native（直出）是錄音直接交給收音訊的模型，local（混合）是先轉成文字、再交給任意大模型整理，private（離線）是只用本機模型轉文字、什麼都不上傳",
+      "mode": "識別方式：native（雲端識別）是錄音直接交給收音訊的模型，local（混合識別）是先轉成文字、再交給任意大模型整理，private（本地識別）是只用本機模型轉文字、什麼都不上傳",
       "model": "用哪一家的哪個模型整理，寫成 廠商/模型；只寫廠商就用它的預設模型。換模型用 ohaa model",
       "thinking": "Gemini 的思考檔位，越高越慢。別家的模型用不上",
-      "transcriber": "local（混合）方式用哪個模型轉文字，本機模型要先下載好（ohaa transcriber download）",
-      "privateTranscriber": "private（離線）方式用哪個本機模型轉文字，只能是本機模型，要先下載好",
-      "polish": "local（混合）方式把文字交給哪一家的哪個模型整理，寫成 廠商/模型；自定義服務寫 custom/模型名",
+      "transcriber": "local（混合識別）方式用哪個模型轉文字，本機模型要先下載好（ohaa transcriber download）",
+      "privateTranscriber": "private（本地識別）方式用哪個本機模型轉文字，只能是本機模型，要先下載好",
+      "polish": "local（混合識別）方式把文字交給哪一家的哪個模型整理，寫成 廠商/模型；自定義服務寫 custom/模型名",
       "customUrl": "自定義服務的地址（相容 OpenAI 介面的那種），比如 https://api.example.com/v1",
       "customParams": "發給自定義服務的額外請求引數，一段 JSON 物件，比如 {\"reasoning_effort\": \"minimal\"}；驗證和整理都帶上，不能寫 model、messages、stream",
       "modelSource": "本機模型從哪下載：cn 是國內源（魔搭 ModelScope），original 是 Hugging Face 原始地址。選的那個下不動會自動換另一個，下了一截的接著下",
@@ -413,10 +413,10 @@ export default {
     }
   },
   "modes": {
-    "native": "直出：錄音直接交給模型",
-    "local": "混合：先轉文字，再交給模型整理",
-    "private": "離線：只用本機模型，什麼都不上傳",
-    "privateOnlyLocal": "離線方式只用本機模型，{model} 是雲端模型",
+    "native": "雲端識別：錄音直接交給模型",
+    "local": "混合識別：先轉文字，再交給模型整理",
+    "private": "本地識別：只用本機模型，什麼都不上傳",
+    "privateOnlyLocal": "本地識別方式只用本機模型，{model} 是雲端模型",
     "notIn": "現在是 {current} 模式，{what}要在 {mode} 模式裡才能換",
     "notOfMode": "{name} 不是 {mode} 模式的設定；切換至 {mode} 時可一併設定的是 {names}",
     "notDownloaded": "{model} 還沒下載（{size}）：先下載再用",
@@ -424,7 +424,7 @@ export default {
       "model": "收音訊的模型",
       "transcriber": "轉文字的模型",
       "polish": "整理的模型",
-      "privateTranscriber": "離線方式的本機模型"
+      "privateTranscriber": "本地識別方式的本機模型"
     }
   },
   "local": {
@@ -493,7 +493,7 @@ export default {
     "unknown": "模型清單裡沒有 {id}",
     "noSpace": "磁碟空間不夠：下載 {model} 還要 {need}，磁碟只剩 {free}",
     "downloadFailed": "{model} 沒下下來：{reason}",
-    "inUse": "{model} 正在用，刪不了：先換一個模型，或切回直出",
+    "inUse": "{model} 正在用，刪不了：先換一個模型，或切回雲端識別",
     "checkNoSpeech": "念不出檢查用的那句話（用的是系統朗讀）：{reason}",
     "checkFailed": "{model} 轉文字出錯：{reason}",
     "checkEmpty": "{model} 一個字都沒轉出來"
@@ -549,7 +549,7 @@ export default {
     "noKeyService": "還沒有填 {provider} API key：在終端執行 ohaa key，或者點選單欄上 Ohaa 的圖示開啟設定",
     "noKeyServiceFor": "還沒有填 {provider} API key：在終端執行 ohaa key {id}，或者點選單欄上 Ohaa 的圖示開啟設定",
     "failedFor": "{provider} 的 key 未通過：{reason}",
-    "whichVendor": "離線方式不用 key；要給某一家存 key，寫明是哪一家"
+    "whichVendor": "本地識別方式不用 key；要給某一家存 key，寫明是哪一家"
   },
   "model": {
     "timeout": "{provider} 太久沒回話，過一會兒再試",
@@ -682,11 +682,13 @@ export default {
   },
   "plaza": {
     "title": "引擎",
-    "lede": "選擇識別方式和模型",
+    "lede": "決定你說的話由誰轉成文字",
+    "ledeLookup": "決定選中的文字由誰來翻譯",
+    "lookupDesc": "選中一段文字後按快捷鍵，就由這個模型翻譯",
     "segments": {
       "label": "引擎分段",
-      "voice": "語音",
-      "lookup": "劃詞"
+      "voice": "語音輸入",
+      "lookup": "劃詞翻譯"
     },
     "lookup": {
       "testedTip": "經成批劃詞樣例評測",
@@ -697,17 +699,29 @@ export default {
     },
     "search": "搜尋模型或廠商",
     "modes": {
-      "native": "直出",
-      "local": "混合",
-      "private": "離線"
+      "native": "雲端識別",
+      "local": "混合識別",
+      "private": "本地識別"
     },
     "modeDesc": {
-      "native": "雲端一步出字，速度與準確兼得",
-      "local": "本機轉文字、雲端整理，兼顧隱私與流暢",
-      "private": "全程本機離線執行，音訊與文字不離裝置"
+      "native": "錄音交給雲端模型直接出字，最快最準",
+      "local": "先在電腦上轉成文字，再由雲端把句子改通順",
+      "private": "全程在電腦上完成，不聯網也可用"
+    },
+    "modeFacts": {
+      "native": "需聯網 · 按用量付費 · 錄音會發給服務商",
+      "local": "需聯網 · 按用量付費 · 錄音不離開電腦，只發文字",
+      "private": "免費 · 需先下載模型 · 什麼都不上傳"
+    },
+    "cardTitle": {
+      "lookup": "劃詞翻譯用哪個模型",
+      "native": "用哪個雲端模型",
+      "step1": "第 1 步 · 轉成文字",
+      "step2": "第 2 步 · 在雲端把句子改順",
+      "private": "用哪個本地模型"
     },
     "roles": {
-      "native": "直出",
+      "native": "識別",
       "transcribe": "轉文字",
       "polish": "整理"
     },
@@ -748,10 +762,10 @@ export default {
       "listPriceTokens": "{platform}標價 · 每百萬 tokens",
       "best": "同組最佳",
       "license": "{license} 許可",
-      "audioLocal": "音訊留存本機",
-      "audioTo": "音訊傳送至 {platform}",
-      "textTo": "文字傳送至 {platform}",
-      "textToCustom": "文字傳送至自定義服務",
+      "audioLocal": "錄音只留在這臺電腦上",
+      "audioTo": "錄音會發給 {platform}",
+      "textTo": "只有文字會發給 {platform}",
+      "textToCustom": "只有文字會發給你的自定義服務",
       "notOnChannel": "{platform}未提供此型號"
     },
     "via": {
@@ -762,35 +776,35 @@ export default {
     "chosenTip": "{mode}方式下使用",
     "actionFailed": "操作未完成",
     "check": {
-      "run": "檢測",
-      "running": "檢測中",
-      "ok": "檢測通過",
-      "fail": "檢測失敗",
-      "again": "重新檢測",
-      "okAgain": "檢測通過，重新檢測",
-      "failAgain": "檢測失敗，重新檢測",
+      "run": "測試",
+      "running": "測試中",
+      "ok": "測試通過",
+      "fail": "測試失敗",
+      "again": "重新測試",
+      "okAgain": "測試通過，重新測試",
+      "failAgain": "測試失敗，重新測試",
       "modelTip": "傳送樣例請求驗證",
       "localTip": "以系統朗讀的樣句轉文字驗證",
       "keyTip": "以該金鑰發起一次最小請求"
     },
     "cols": {
-      "input": "輸入",
+      "input": "輸入價格",
       "inputTip": "輸入單價 · 每百萬 tokens",
-      "output": "輸出",
+      "output": "輸出價格",
       "outputTip": "輸出單價 · 每百萬 tokens",
-      "hour": "每小時",
+      "hour": "每小時錄音費用",
       "hourTip": "每小時音訊轉文字的費用",
       "hourApprox": "每小時音訊轉文字的費用 · 按 token 計費，依實測折算",
       "noPrice": "以平臺定價為準",
-      "zh": "中文",
+      "zh": "中文準確度",
       "zhTip": "中文口述準確度 · 47 條真實錄音評分，滿分 5",
-      "mix": "中英混合",
+      "mix": "中英混合準確度",
       "mixTip": "中英混合準確度 · 45 條真實錄音評分，滿分 5",
-      "minute": "1 分鐘耗時",
+      "minute": "1 分鐘錄音用時",
       "minuteTip": "1 分鐘音訊轉成文字所需時間 · 按本機實測的即時倍率折算",
-      "memory": "記憶體",
+      "memory": "佔用記憶體",
       "memoryTip": "轉文字時的峰值記憶體",
-      "size": "體積",
+      "size": "下載大小",
       "sizeTip": "下載體積"
     },
     "units": {
@@ -799,11 +813,14 @@ export default {
     "tags": {
       "default": "預設",
       "defaultTip": "安裝後預設啟用",
+      "recommended": "推薦",
       "tested": "已評測",
       "testedTip": "經成批真實錄音評測",
       "issue": "已知問題",
-      "unverified": "未驗證",
-      "unverifiedTip": "按官方文件收錄，尚未實際呼叫"
+      "unverified": "未評測",
+      "unverifiedTip": "按官方文件收錄，尚未實際呼叫",
+      "backendMetal": "用顯示卡加速",
+      "backendCpu": "相容性更好"
     },
     "build": "{backend} 版",
     "buildTip": "量化 {variant}",
@@ -819,6 +836,10 @@ export default {
     "groups": {
       "local": "本機",
       "custom": "自定義"
+    },
+    "downloaded": {
+      "title": "已下載的模型",
+      "desc": "佔用硬碟空間，不用的可以刪掉"
     },
     "modelLabel": "模型",
     "channel": {
@@ -844,14 +865,14 @@ export default {
     },
     "custom": {
       "name": "自定義服務",
-      "desc": "OpenAI 相容介面",
+      "desc": "接入你自己的 AI 服務（OpenAI 格式介面）",
       "url": "介面地址",
       "urlPlaceholder": "介面地址，如 https://api.example.com/v1",
       "model": "模型名",
       "modelPlaceholder": "模型名",
       "params": "額外引數",
       "paramsPlaceholder": "額外引數（JSON，選填）",
-      "paramsTip": "發給這個服務的額外請求引數，如 {\"reasoning_effort\": \"minimal\"}，檢測和整理都會帶上",
+      "paramsTip": "發給這個服務的額外請求引數，如 {\"reasoning_effort\": \"minimal\"}，測試和整理都會帶上",
       "keyKept": "金鑰已配置，留空則不更改",
       "modelMissing": "請填寫模型名"
     },
@@ -860,6 +881,8 @@ export default {
     },
     "keys": {
       "title": "金鑰",
+      "trigger": "API 金鑰 {done}/{total}",
+      "explain": "使用雲端模型時，要到服務商網站申請一個 API 金鑰，貼上到這裡",
       "meta": "已配置 {done}/{total}",
       "local": "金鑰僅存於本機 · {home}",
       "coverage": "可用",
@@ -884,20 +907,26 @@ export default {
       },
       "keySavedOnly": "金鑰已儲存",
       "customUpdated": "自定義服務設定已更新",
-      "customChecked": "檢測通過 · 啟用後生效",
+      "customChecked": "測試通過 · 啟用後生效",
       "keyRemoved": "{platform} 金鑰已刪除",
       "canceled": "已取消下載",
       "removed": "{model} 已刪除"
     }
   },
   "presets": {
-    "title": "推薦組合",
+    "title": "推薦方案",
+    "trigger": "推薦方案",
+    "desc": "並排比較每個方案的費用和準確度，選一個一鍵啟用",
     "perMonth": "/ 月",
+    "monthly": "每月約 {amount}",
+    "free": "免費",
+    "accuracy": "識別準確率 {percent}%",
+    "accuracyNone": "識別準確率 --%",
     "costTip": "每天 {daily} 次 · 每次約 {seconds} 秒 · 工作日高峰價",
     "costUnknown": "價格不明",
     "enable": "啟用",
     "enabling": "啟用中",
-    "checkTip": "整套檢測：本機模型轉一句樣例，雲端各家以這套設定發起一次最小請求",
+    "checkTip": "整套測試：本機模型轉一句樣例，雲端各家以這套設定發起一次最小請求",
     "enabled": "已啟用 {name}",
     "download": "下載 {size}",
     "downloading": "{model} 下載中",
@@ -1049,7 +1078,7 @@ export default {
       "device": "存在本機，不上傳",
       "cloud": "存在本機，聽寫時隨請求發給識別模型"
     },
-    "localTip": "詞典儲存在 {file}，不上傳、不同步。聽寫時，所用模型收得下的那部分詞隨這次請求一併發出；離線方式下不離開本機",
+    "localTip": "詞典儲存在 {file}，不上傳、不同步。聽寫時，所用模型收得下的那部分詞隨這次請求一併發出；本地識別方式下不離開本機",
     "composer": {
       "placeholder": "輸入新詞",
       "close": "收起"
@@ -1064,7 +1093,7 @@ export default {
       "title": "支援的模型",
       "all": "全部模型",
       "roles": {
-        "native": "直出",
+        "native": "識別",
         "transcribe": "轉文字",
         "polish": "整理"
       },
@@ -1462,7 +1491,7 @@ export default {
     "settingsMigrateFailed": "設定檔案 {file} 裡的舊熱鍵換不過來（{reason}）。讓這個檔案能寫，再執行一次。"
   },
   "cli": {
-    "help": "Ohaa：按一下熱鍵說話，整理好的文字貼進當前輸入框。\n\n  ohaa                     啟動（已經在執行就只顯示狀態）。第一次會問你要一把 API key（預設用 Gemini）\n  ohaa start               同上\n  ohaa stop                停掉\n  ohaa restart             重啟\n  ohaa status [--json]     看狀態：在不在執行、key、系統權限、今天和累計說了多少\n  ohaa update              更新到最新版本（Mac 上裝著 Ohaa.app 的話連它一起）。設定、key、詞典、歷史和錄音不動\n\n  ohaa history [-n 條數] [--json]\n                                看說過的話和劃詞翻譯，按天分組，新的在前（預設最近 {limit} 條）\n  ohaa dict [--json]       看詞典：常說的人名、產品名和術語，識別時按這裡的寫法。只存在本機\n  ohaa dict add|remove <詞>…\n                                加詞、刪詞，幾個詞一次給（有空格的詞加引號）\n  ohaa dict import <檔案>   從一列的 CSV 或一行一個詞的文本匯入，已有的跳過\n  ohaa usage [--json]      看花了多少錢：今天、本月、累計的花費、token，模型多久回話，按型號分開\n  ohaa mode                看三種識別模式各用什麼：native（直出）錄音直接交給模型，local（混合）先轉文字、再交給模型整理，private（離線）只用本機模型轉文字、什麼都不上傳\n  ohaa mode <native|local|private> [--model …] [--transcriber …] [--polish … --url … --params …]\n                                切模式，當場生效。可以連帶那種模式自己的設定，比如第一次進 local 就用自定義服務\n  ohaa model               native 模式：看能用哪幾家的模型（{providers}）、各家的 key 有沒有、現在用的哪個\n  ohaa model <廠商>[/<模型>]\n                                native 模式裡換一家或換個模型，比如 ohaa model openai。沒有它的 key 會先問\n  ohaa transcriber [<模型>]\n                                local 模式轉文字那一步：看、換本機模型。要用的還沒下載時先問要不要下\n  ohaa transcriber download|cancel|delete <模型> [--yes]\n                                下載、停下、刪除本機轉文字的模型（哪種模式裡都能做；正在用的刪不了）\n  ohaa transcriber check [<模型>]\n                                檢查本機轉文字的模型：用系統朗讀念一句交給它轉，看能不能正常出字。不寫就查現在選的\n  ohaa polish [<廠商>[/<模型>] [--url <地址>] [--params <JSON>]]\n                                local 模式整理那一步：看、換整理的模型（{polishers}）。custom 是相容 OpenAI 介面的任意服務，\n                                --params 是發給它的額外請求引數，比如 '{\"reasoning_effort\": \"minimal\"}'\n  ohaa polish check [<廠商>[/<模型>] [--url <地址>] [--params <JSON>]]\n                                檢查整理那一步能不能用\n  ohaa model check [<廠商>[/<模型>]]\n                                檢查能不能用：拿那一家的 key 發一個最小的請求。不寫就查現在用的\n  ohaa key [<廠商>]         換一把 key，不寫廠商就是現在用的那家（輸入不會顯示出來；也可以從管道喂進來）\n  ohaa key --forget [<廠商>]\n                                刪掉存著的 key\n  ohaa config              看設定：熱鍵、模型、思考檔位、主題、語言，以及資料和日誌在哪\n  ohaa config set <名字> <值>\n                                直接改一項，不檢查能不能用（換模式、換模型用上面的命令，它們先檢查）\n  ohaa config unset <名字>  回到預設值\n  ohaa theme               看有哪幾套主題、現在用的哪套\n  ohaa theme <名字>         換一套（{themes}），當場生效不用重啟\n  ohaa settings            開啟設定（去系統設定授權時用）\n  ohaa logs [-n 行數] [-f]  看日誌，-f 一直跟著\n  ohaa move [<資料夾>] [--yes]\n                                搬家：把 Ohaa 的目錄（程式、本機模型、錄音、設定）整個搬進那個資料夾裡的 .ohaa，\n                                比如搬到另一塊磁碟。ohaa move ~ 搬回預設位置。不寫資料夾就看現在在哪\n  ohaa uninstall [--keep-data] [--yes]\n                                解除安裝：停掉後臺，把 Ohaa 的目錄整個刪掉。--keep-data 留下設定、key、詞典、歷史和錄音\n\n  ohaa help                這段說明\n  ohaa --version           版本號\n",
+    "help": "Ohaa：按一下熱鍵說話，整理好的文字貼進當前輸入框。\n\n  ohaa                     啟動（已經在執行就只顯示狀態）。第一次會問你要一把 API key（預設用 Gemini）\n  ohaa start               同上\n  ohaa stop                停掉\n  ohaa restart             重啟\n  ohaa status [--json]     看狀態：在不在執行、key、系統權限、今天和累計說了多少\n  ohaa update              更新到最新版本（Mac 上裝著 Ohaa.app 的話連它一起）。設定、key、詞典、歷史和錄音不動\n\n  ohaa history [-n 條數] [--json]\n                                看說過的話和劃詞翻譯，按天分組，新的在前（預設最近 {limit} 條）\n  ohaa dict [--json]       看詞典：常說的人名、產品名和術語，識別時按這裡的寫法。只存在本機\n  ohaa dict add|remove <詞>…\n                                加詞、刪詞，幾個詞一次給（有空格的詞加引號）\n  ohaa dict import <檔案>   從一列的 CSV 或一行一個詞的文本匯入，已有的跳過\n  ohaa usage [--json]      看花了多少錢：今天、本月、累計的花費、token，模型多久回話，按型號分開\n  ohaa mode                看三種識別模式各用什麼：native（雲端識別）錄音直接交給模型，local（混合識別）先轉文字、再交給模型整理，private（本地識別）只用本機模型轉文字、什麼都不上傳\n  ohaa mode <native|local|private> [--model …] [--transcriber …] [--polish … --url … --params …]\n                                切模式，當場生效。可以連帶那種模式自己的設定，比如第一次進 local 就用自定義服務\n  ohaa model               native 模式：看能用哪幾家的模型（{providers}）、各家的 key 有沒有、現在用的哪個\n  ohaa model <廠商>[/<模型>]\n                                native 模式裡換一家或換個模型，比如 ohaa model openai。沒有它的 key 會先問\n  ohaa transcriber [<模型>]\n                                local 模式轉文字那一步：看、換本機模型。要用的還沒下載時先問要不要下\n  ohaa transcriber download|cancel|delete <模型> [--yes]\n                                下載、停下、刪除本機轉文字的模型（哪種模式裡都能做；正在用的刪不了）\n  ohaa transcriber check [<模型>]\n                                檢查本機轉文字的模型：用系統朗讀念一句交給它轉，看能不能正常出字。不寫就查現在選的\n  ohaa polish [<廠商>[/<模型>] [--url <地址>] [--params <JSON>]]\n                                local 模式整理那一步：看、換整理的模型（{polishers}）。custom 是相容 OpenAI 介面的任意服務，\n                                --params 是發給它的額外請求引數，比如 '{\"reasoning_effort\": \"minimal\"}'\n  ohaa polish check [<廠商>[/<模型>] [--url <地址>] [--params <JSON>]]\n                                檢查整理那一步能不能用\n  ohaa model check [<廠商>[/<模型>]]\n                                檢查能不能用：拿那一家的 key 發一個最小的請求。不寫就查現在用的\n  ohaa key [<廠商>]         換一把 key，不寫廠商就是現在用的那家（輸入不會顯示出來；也可以從管道喂進來）\n  ohaa key --forget [<廠商>]\n                                刪掉存著的 key\n  ohaa config              看設定：熱鍵、模型、思考檔位、主題、語言，以及資料和日誌在哪\n  ohaa config set <名字> <值>\n                                直接改一項，不檢查能不能用（換模式、換模型用上面的命令，它們先檢查）\n  ohaa config unset <名字>  回到預設值\n  ohaa theme               看有哪幾套主題、現在用的哪套\n  ohaa theme <名字>         換一套（{themes}），當場生效不用重啟\n  ohaa settings            開啟設定（去系統設定授權時用）\n  ohaa logs [-n 行數] [-f]  看日誌，-f 一直跟著\n  ohaa move [<資料夾>] [--yes]\n                                搬家：把 Ohaa 的目錄（程式、本機模型、錄音、設定）整個搬進那個資料夾裡的 .ohaa，\n                                比如搬到另一塊磁碟。ohaa move ~ 搬回預設位置。不寫資料夾就看現在在哪\n  ohaa uninstall [--keep-data] [--yes]\n                                解除安裝：停掉後臺，把 Ohaa 的目錄整個刪掉。--keep-data 留下設定、key、詞典、歷史和錄音\n\n  ohaa help                這段說明\n  ohaa --version           版本號\n",
     "macOnly": "Ohaa 目前只支援 macOS 和 Windows：聽熱鍵和貼字靠的是這兩個系統各自的介面。",
     "nodeVersion": "Ohaa 需要 Node 22.13 或更新的版本（23 系列要 23.4 以上），現在是 {version}。",
     "unknownCommand": "沒有 {name} 這個命令。",
@@ -1522,7 +1551,7 @@ export default {
       "rejected": "這把 key 沒有通過：{problem}",
       "notInline": "key 不要寫在命令後面：那樣它會留在 shell 的歷史記錄裡。執行 ohaa key 再貼上，或者從管道喂：pbpaste | ohaa key。要給某一家填，後面寫它的名字：{providers}",
       "forgotten": "存著的 {provider} 的 key 已經刪掉。",
-      "whichVendor": "離線模式不用 key。要給某一家填，後面寫它的名字：{providers}",
+      "whichVendor": "本地識別方式不用 key。要給某一家填，後面寫它的名字：{providers}",
       "cancelled": "已取消，key 沒有改動。",
       "nothingRead": "沒有讀到 key，原來的沒有改動。",
       "badShapeUnchanged": "{problem}。原來的沒有改動。",
@@ -1653,10 +1682,10 @@ export default {
     },
     "choose": {
       "question": "先選怎麼把錄音變成文字（以後可以用 ohaa mode、ohaa model 換）：",
-      "native": "native（直出）模式：錄音直接交給模型",
-      "local": "local（混合）模式：本機先轉文字，只把文字交給模型整理（第一次要下載約 {size} 的本地模型）",
-      "private": "private（離線）模式：只用本機模型轉文字，不整理、什麼都不上傳（第一次要下載約 {size} 的本地模型）",
-      "privateOption": "離線        不用 key",
+      "native": "native（雲端識別）模式：錄音直接交給模型",
+      "local": "local（混合識別）模式：本機先轉文字，只把文字交給模型整理（第一次要下載約 {size} 的本地模型）",
+      "private": "private（本地識別）模式：只用本機模型轉文字，不整理、什麼都不上傳（第一次要下載約 {size} 的本地模型）",
+      "privateOption": "本地識別    不用 key",
       "custom": "  想用別的服務（相容 OpenAI 介面）：裝好後執行 ohaa mode local --polish custom/<模型名> --url <地址>"
     },
     "model": {
@@ -1725,7 +1754,7 @@ export default {
       "keyEnv": "這次執行用的是環境變數 {variable} 裡的，沒有儲存",
       "keyEnvUnverified": "這次執行用的是環境變數 {variable} 裡的，沒有儲存；啟動時沒連上 {provider}，還沒驗證這把能不能用",
       "keyExternal": "連的是單獨啟動的服務端，key 在那邊配",
-      "keyNone": "不用 key（離線模式）",
+      "keyNone": "不用 key（本地識別方式）",
       "keySaved": "已儲存，驗證通過",
       "keySavedUnverified": "已儲存；啟動時沒連上 {provider}，還沒驗證這把能不能用",
       "keyChecking": "正在驗證…",

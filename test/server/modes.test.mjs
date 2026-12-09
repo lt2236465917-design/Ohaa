@@ -140,7 +140,7 @@ test("每种方式做得了哪些任务看成品出在哪一步：任务在那�
   const task = { id: "dictate", native: DICTATION.native, polish: DICTATION.polish };
   await refiner.prepare({ task });
   const error = await refiner.refine(Buffer.from("x"), { task, mimeType: "audio/webm" }).catch((thrown) => thrown);
-  assert.equal(zh.text(error.problem), "离线方式不支持语音输入");
+  assert.equal(zh.text(error.problem), "本地识别方式不支持语音输入");
   assert.deepEqual(transcribed, []);
 });
 

@@ -131,7 +131,7 @@ test("选项：三种方式现在用的原样回来；每一项写清这一跳�
 
 test("选项：翻译的记录在离线方式里做不了，说清原因；记录、录音不在时直接报错", () => {
   const options = setup({ rows: [row({ kind: "translate", outputLanguage: "en" })] }).rerun.options("a1");
-  assert.match(zh.text(options.modes.private.problem), /离线.*不支持语音翻译/);
+  assert.match(zh.text(options.modes.private.problem), /本地识别.*不支持语音翻译/);
   assert.equal(options.modes.native.problem, null);
 
   const { rerun } = setup({ rows: [row(), row({ id: "a2", audioFile: null })] });
@@ -200,7 +200,7 @@ test("不能重跑的几种：说清原因，不调模型、不存记录", async
     [{ installed: [] }, { mode: "private", settings: {} }, /SenseVoice Small \(Q8_0\) 未下载/],
     [{ rows: [row({ audioFile: null })] }, { mode: "native" }, /找不到录音/],
     [{}, { id: "nope", mode: "native" }, /找不到该记录/],
-    [{ rows: [row({ kind: "translate", outputLanguage: "en" })] }, { mode: "private" }, /离线.*不支持语音翻译/],
+    [{ rows: [row({ kind: "translate", outputLanguage: "en" })] }, { mode: "private" }, /本地识别.*不支持语音翻译/],
     [{}, { mode: "native", settings: { transcriber: "qwen3-asr-0.6b-q8" } }, /native 方式换不了 transcriber/],
     [{}, { mode: "turbo" }, /native \/ local \/ private/],
     [{}, { mode: "private", settings: { privateTranscriber: "bailian/qwen3-asr-flash" } }, /./],
