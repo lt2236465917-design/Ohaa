@@ -547,6 +547,14 @@ async function shotsPages() {
       await shot(page, spec.name);
       if (spec.extra) await spec.extra(page);
       if (spec.name === "models") {
+        // 推荐方案弹窗：页头工具区倒数第二个按钮（最后一个是 API 密钥，不看文案中英通吃）
+        const tools = page.locator("header button");
+        await tools.nth((await tools.count()) - 2).click();
+        await page.getByRole("dialog").waitFor();
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "models-presets");
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(SETTLE_MS);
         // "划词"那一段：切过去，等划词的模型选择器出来（语音那段没有这几个字）再拍
         await page.locator("button.segment").nth(1).click();
         await page.waitForSelector("text=DeepSeek V4.1 Flash");
@@ -555,11 +563,16 @@ async function shotsPages() {
         await page.locator("button.segment").nth(0).click();
         await page.waitForSelector(".mode-card");
         await page.waitForTimeout(SETTLE_MS);
-        // "离线"方式：选定的本机模型还没下，详情卡上应该出"未下载"+下载按钮那一行
+        // "本地识别"方式：选定的本机模型还没下，详情卡上应该出"未下载"+下载按钮那一行
         await page.locator(".mode-card").nth(1).click();
         await page.waitForSelector("text=Qwen3-ASR");
         await page.waitForTimeout(SETTLE_MS);
         await shot(page, "models-private");
+        // "混合识别"方式：转文字 + 改顺两块模型卡都有"第 N 步"标题
+        await page.locator(".mode-card").nth(2).click();
+        await page.waitForSelector("text=DeepSeek");
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "models-hybrid");
         await page.locator(".mode-card").nth(0).click();
         await page.waitForSelector("text=Gemini 3.6 Flash");
         await page.waitForTimeout(SETTLE_MS);
