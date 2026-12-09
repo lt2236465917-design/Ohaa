@@ -175,10 +175,9 @@ label,
   background: var(--primary);
 }
 
-/* 滚动条：细、不占轨道、轨道透明，各滚动区一样 */
+/* 滚动条不显示：有的页面长、有的短，滚动条一出一没会让版面左右晃；触控板、滚轮、键盘照样能滚 */
 * {
-  scrollbar-width: thin;
-  scrollbar-color: var(--fill-strong) transparent;
+  scrollbar-width: none;
 }
 
 kbd.cap {
