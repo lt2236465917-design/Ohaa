@@ -5,6 +5,11 @@
    主按钮和口述卡是从 primary 走到 glow 的渐变。灰阶从正文色叠一层半透明调出来：
    hover 7%、selected 15%、container 5%、border 7%。 */
 
+/* 滚动条不显示：和主窗口一样，触控板、滚轮、键盘照样能滚 */
+* {
+  scrollbar-width: none;
+}
+
 :root {
   color-scheme: light dark;
   --fill-thin: color-mix(in oklab, var(--ink) 4%, var(--bg));
