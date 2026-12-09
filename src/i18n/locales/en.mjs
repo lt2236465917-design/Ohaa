@@ -599,12 +599,12 @@ export default {
     modes: { native: "Cloud", local: "Hybrid", private: "On-device" },
     modeDesc: {
       native: "A cloud model turns your recording into text. Fastest and most accurate.",
-      local: "Transcribed on this computer, then a cloud model polishes the wording.",
+      local: "Transcribe first, then a cloud model polishes the wording.",
       private: "Everything runs on this computer, even without internet.",
     },
     modeFacts: {
       native: "Needs internet · Pay per use · Audio sent to the provider",
-      local: "Needs internet · Pay per use · Only text leaves this computer",
+      local: "Needs internet · Pay per use · Audio upload depends on the transcription model",
       private: "Free · Download a model first · Nothing is uploaded",
     },
     // Headings of the model cards under the mode cards: Hybrid is two steps, transcribe then polish

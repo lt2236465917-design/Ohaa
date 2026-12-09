@@ -4,8 +4,9 @@ export function Toaster() {
   return (
     <SonnerToaster
       position="bottom-center"
-      // 只留一条：新的出来，旧的立刻让位，不叠在一起
-      visibleToasts={1}
+      // 最多两条：撤销这类带动作的一条 + 普通提示一条，同槽内新的顶替旧的，不叠在一起
+      visibleToasts={2}
+      expand
       // 对准内容区的中线，而不是整个窗口（左边还有一条导航栏）
       style={{ left: "calc(50% + var(--rail-width) / 2)", "--width": "28rem" }}
       closeButton={false}

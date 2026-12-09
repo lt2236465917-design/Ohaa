@@ -43,18 +43,25 @@ export function App() {
   const setupRef = useRef(null);
   setupRef.current = setup;
 
+  // 普通提示和带动作的提示（如撤销）各占一个槽，互不冲掉；同槽内新的顶掉旧的
+  const plainToast = useRef(null);
+  const actionToast = useRef(null);
+
   const say = useCallback((text, options = {}) => {
     if (!text) return undefined;
     const { tone = "default", action, id, duration } = options;
-    // 换了一件事就换一条提示：旧的收掉，不留着排队（带 id 的是同一件事的后续，原地更新）
-    if (!id) toast.dismiss();
+    // 同槽换了一条就收掉上一条，不留着排队（带 id 的是同一件事的后续，原地更新）
+    const slot = action ? actionToast : plainToast;
+    if (slot.current != null && slot.current !== id) toast.dismiss(slot.current);
     const fn =
       tone === "success" ? toast.success : tone === "error" ? toast.error : tone === "loading" ? toast.loading : toast;
-    return fn(text, {
+    const nextId = fn(text, {
       id,
       duration,
       action: action ? { label: action.label, onClick: action.onClick } : undefined,
     });
+    slot.current = nextId;
+    return nextId;
   }, []);
 
   const navigate = useCallback((next) => {
@@ -191,6 +198,7 @@ export function App() {
           route={route}
           onNavigate={navigate}
           onSettings={() => openSettings("last")}
+          settingsOpen={settingsOpen}
           flagged={updateFlagged(setup?.update)}
         >
           {dataError ? <p className="mb-4 text-sm text-destructive">{dataError}</p> : null}

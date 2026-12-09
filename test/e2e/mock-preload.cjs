@@ -9,7 +9,8 @@ const {
   mockUsageReport,
 } = require("./mock-data.cjs");
 
-const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
+const initialTheme = ipcRenderer.sendSync("theme:get");
+let themeKey = webFrame.insertCSS(initialTheme.css);
 const locale = ipcRenderer.sendSync("locale:get");
 
 const state = {
@@ -18,7 +19,7 @@ const state = {
     home: "/tmp/ohaa-mock",
     helper: "running",
     switchable: true,
-    theme: { value: "cinnabar", choices: ["cinnabar", "indigo", "ink"] },
+    theme: { value: initialTheme.id, choices: ["cinnabar", "indigo", "ink"] },
     language: { value: "zh-CN" },
     outputScript: { value: "simplified", choices: ["simplified", "traditional-hk", "traditional-tw"] },
     livePreview: true,
@@ -50,12 +51,16 @@ const state = {
   },
 };
 
+// OHAA_UI_BLOCKED_PRESET=1：模拟"当前方案在用、但缺云端 key"的状态，验证方案弹窗不会拿"使用中"盖住补救入口
+if (process.env.OHAA_UI_BLOCKED_PRESET === "1") {
+  state.setup.plaza.presets[0].needs = [{ kind: "key", platform: "gemini" }];
+}
+
 const noop = () => {};
 
 contextBridge.exposeInMainWorld("ohaa", {
   locale,
   platform: process.env.OHAA_UI_PLATFORM ?? process.platform,
-  themeKey,
   onLocaleChanged: noop,
   onHistoryChanged: noop,
   onSetupChanged: noop,
@@ -141,7 +146,11 @@ contextBridge.exposeInMainWorld("ohaa", {
   saveLookupCustom: async () => ({ ok: true }),
   forgetLookupCustomKey: async () => ({}),
   setTheme: async (theme) => {
-    state.setup.theme.value = theme;
+    const next = await ipcRenderer.invoke("preview:set-theme", theme);
+    const previous = themeKey;
+    themeKey = webFrame.insertCSS(next.css);
+    webFrame.removeInsertedCSS(previous);
+    state.setup.theme.value = next.id;
     return {};
   },
   setLanguage: async () => ({}),

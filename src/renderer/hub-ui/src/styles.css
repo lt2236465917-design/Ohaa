@@ -136,31 +136,35 @@ label,
   justify-content: center;
   width: var(--control-lg);
   height: var(--control-lg);
-  border-radius: var(--radius-block);
   color: var(--ink-2);
-  transition: color 0.16s var(--ease-out);
+}
+
+/* 悬停、选中的底：贴着图标的小圆角方块，比按钮本身小一圈 */
+.rail-button::before {
+  content: "";
+  position: absolute;
+  inset: calc((var(--control-lg) - var(--control-md)) / 2);
+  border-radius: var(--radius-control);
 }
 
 .rail-button:hover {
   color: var(--ink);
+}
+.rail-button:hover::before {
   background: var(--fill-hover);
 }
 
-.rail-button[aria-current="page"] {
+.rail-button[data-selected] {
   color: var(--primary);
+}
+.rail-button[data-selected]::before {
+  background: color-mix(in oklch, var(--primary) 14%, transparent);
 }
 
 .rail-button:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
-}
-
-.rail-button-active {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
   border-radius: var(--radius-block);
-  background: color-mix(in oklch, var(--primary) 14%, transparent);
 }
 
 /* 有更新时挂在齿轮右上角的小红点 */

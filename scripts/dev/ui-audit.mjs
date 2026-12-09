@@ -8,6 +8,7 @@ import { _electron as electron } from "playwright-core";
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
 const electronPath = require("electron");
+const { findTheme } = await import(join(ROOT, "src/themes/index.mjs"));
 const axeSource = readFileSync(join(ROOT, "node_modules/axe-core/axe.min.js"), "utf8");
 const hubEntry = join(ROOT, "src/renderer/hub-dist/index.html");
 
@@ -25,7 +26,7 @@ const { ELECTRON_RUN_AS_NODE: _drop, ...baseEnv } = process.env;
 const app = await electron.launch({
   executablePath: electronPath,
   args: [join(ROOT, "test/e2e/hub-harness.mjs")],
-  env: baseEnv,
+  env: { ...baseEnv, OHAA_UI_BLOCKED_PRESET: "1" },
 });
 
 try {
@@ -71,6 +72,22 @@ try {
   await page.locator("h1", { hasText: "引擎" }).waitFor();
   await auditView("models");
 
+  // 混合识别方式卡的新口径：转写可本机可云端，录音是否上传取决于所选转写模型
+  await page.getByText("需联网 · 按用量付费 · 录音是否上传取决于转文字模型").waitFor();
+
+  // 推荐方案回归：在用的方案缺 key 时（mock 用 OHAA_UI_BLOCKED_PRESET 造这个状态），
+  // 不能拿"使用中"盖住补救入口，要露出"配置密钥"，点了能进 API 密钥弹窗
+  await page.getByRole("button", { name: "推荐方案" }).click();
+  const presetsDialog = page.getByRole("dialog");
+  await presetsDialog.waitFor();
+  const geminiRow = presetsDialog.getByRole("listitem").filter({ hasText: "Gemini" });
+  await geminiRow.getByRole("button", { name: "配置密钥" }).click();
+  const keysDialog = page.getByRole("dialog");
+  await keysDialog.getByText(/申请一个 API 密钥/).waitFor();
+  await page.keyboard.press("Escape");
+  await keysDialog.waitFor({ state: "hidden" });
+  console.log("[ui] 推荐方案：在用但缺 key 的方案露出配置密钥入口通过");
+
   // 3. 历史页
   await page.getByRole("button", { name: "历史", exact: true }).click();
   await page.locator("h1", { hasText: "历史" }).waitFor();
@@ -85,10 +102,32 @@ try {
   await page.getByRole("button", { name: "删除 Antigravity" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "删除" }).click();
   await page.getByText("已删除“Antigravity”").waitFor();
-  await page.getByRole("button", { name: "撤销" }).click();
+
+  // 撤销提示和普通提示各占一个槽：5 秒内去历史复制一条，普通提示不能把撤销顶掉
+  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await page.locator("article").first().waitFor();
+  await page.locator("article").first().locator("button.block").first().click();
+  await page.getByText("已复制").first().waitFor();
+  const undoButton = page.getByRole("button", { name: "撤销" });
+  await undoButton.waitFor();
+  // 等新提示的入场/上移动效停下来再量位置
+  await page.waitForTimeout(450);
+  // 两条提示同时展开、互不重叠（visibleToasts=2 + expand）
+  const overlap = await page.evaluate(() => {
+    const rects = [...document.querySelectorAll("[data-sonner-toast]")]
+      .filter((el) => el.getBoundingClientRect().height > 0)
+      .map((el) => el.getBoundingClientRect());
+    if (rects.length !== 2) return `toast 数量=${rects.length}，应为 2`;
+    const [a, b] = rects;
+    const hit = a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+    return hit ? "两条 toast 重叠" : null;
+  });
+  assert.equal(overlap, null, `撤销与普通提示并存失败: ${overlap}`);
+  await undoButton.click();
   await page.getByText("已恢复“Antigravity”").waitFor();
+  await page.getByRole("button", { name: "词典", exact: true }).click();
   await page.getByText("Antigravity", { exact: true }).waitFor();
-  console.log("[ui] Sonner toast + 词典撤销闭环通过");
+  console.log("[ui] Sonner toast + 词典撤销闭环（复制并存不冲掉撤销）通过");
 
   // 词典添加弹窗回归：页头"添加"打开 -> axe -> 输入回车 -> toast -> Esc 关闭
   await page.locator("header").getByRole("button", { name: "添加" }).click();
@@ -114,12 +153,49 @@ try {
 
   // 6. 设置弹窗 5 分栏回归 + axe 审计
   await auditView("settings-general");
+
+  // 换主题回归：切换后整组 token 当场换上（--primary 变成那套主题在当前深浅色下的值），最后换回朱砂
+  const scheme = await page.evaluate(() =>
+    window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  );
+  for (const [id, name] of [
+    ["ink", "墨"],
+    ["indigo", "靛青"],
+    ["cinnabar", "朱砂"],
+  ]) {
+    await page.locator("#theme").click();
+    await page.getByRole("option", { name, exact: true }).click();
+    const expected = findTheme(id).window[scheme].primary;
+    await page.waitForFunction(
+      ({ expected: want, label }) =>
+        document.querySelector("#theme")?.textContent?.includes(label) &&
+        getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() === want,
+      { expected, label: name },
+    );
+  }
+  console.log(`[ui] 主题切换生效（--primary 跟随墨/靛青/朱砂，${scheme}）通过`);
   for (const label of ["快捷键", "翻译", "权限", "高级"]) {
     await page.getByRole("tab", { name: label }).click();
     await page.getByRole("heading", { name: label, exact: true }).waitFor();
   }
   console.log("[ui] 设置弹窗 5 分栏切换通过");
   await page.keyboard.press("Escape");
+
+  // 快速连续切换识别方式：普通提示同槽顶替，过渡结束后只剩最新一条
+  await page.getByRole("button", { name: "引擎", exact: true }).click();
+  await page.locator("button.mode-card").first().waitFor();
+  await page.locator("button.mode-card").nth(1).click();
+  await page.getByText(/已切换至/).waitFor();
+  await page.locator("button.mode-card").nth(0).click();
+  await page.getByText(/已切换至云端识别/).waitFor();
+  await page.waitForTimeout(400);
+  const toastCount = await page.evaluate(
+    () =>
+      [...document.querySelectorAll("[data-sonner-toast]")].filter((el) => el.getBoundingClientRect().height > 0)
+        .length,
+  );
+  assert.equal(toastCount, 1, `快速切换后应只剩 1 条提示，实际 ${toastCount}`);
+  console.log("[ui] 快速切换方式后只剩最新一条提示通过");
 
   assert.deepEqual(errors, [], `存在未捕获的 pageerror: ${errors.join("; ")}`);
   assert.deepEqual(consoleErrors, [], `存在 console.error: ${consoleErrors.join("; ")}`);

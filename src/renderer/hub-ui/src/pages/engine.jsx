@@ -836,11 +836,7 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                   {preset.problem ? <p className="text-xs text-destructive">{t.text(preset.problem)}</p> : null}
                 </div>
                 <div className="flex shrink-0 items-center">
-                  {preset.active ? (
-                    <Button size="sm" variant="secondary" className={PRESET_BUTTON} disabled>
-                      {t("plaza.inUse")}
-                    </Button>
-                  ) : key ? (
+                  {key ? (
                     <Button size="sm" variant="secondary" className={PRESET_BUTTON} onClick={() => onKey(key.platform)}>
                       {t("plaza.actions.configureKey")}
                     </Button>
@@ -859,8 +855,17 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                         size: `${Math.round((localItems(setup.plaza).find((item) => item.choice === download.model)?.bytes ?? 0) / 1e6)} MB`,
                       })}
                     </Button>
+                  ) : preset.active && !preset.problem ? (
+                    <Button size="sm" variant="secondary" className={PRESET_BUTTON} disabled>
+                      {t("plaza.inUse")}
+                    </Button>
                   ) : (
-                    <Button size="sm" className={PRESET_BUTTON} onClick={() => enable(preset)}>
+                    <Button
+                      size="sm"
+                      className={PRESET_BUTTON}
+                      disabled={Boolean(preset.problem)}
+                      onClick={() => enable(preset)}
+                    >
                       {t("presets.enable")}
                     </Button>
                   )}

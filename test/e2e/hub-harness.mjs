@@ -14,8 +14,18 @@ const PLATFORM = process.env.OHAA_UI_PLATFORM ?? process.platform;
 
 nativeTheme.themeSource = SCHEME;
 
+let theme = findTheme(THEME);
+
 ipcMain.on("theme:get", (event) => {
-  event.returnValue = themeCss(findTheme(THEME));
+  event.returnValue = { id: theme.id, css: themeCss(theme) };
+});
+
+// 只在假数据预览里有：设置弹窗换主题时 preload 调过来，当场把整组 token 换给页面（真 app 走 settings 文件 + theme:changed 广播）
+ipcMain.handle("preview:set-theme", (_event, id) => {
+  const next = findTheme(id);
+  if (!next) throw new Error("Unknown preview theme");
+  theme = next;
+  return { id: theme.id, css: themeCss(theme) };
 });
 
 ipcMain.on("locale:get", (event) => {
@@ -24,7 +34,6 @@ ipcMain.on("locale:get", (event) => {
 
 // 和 main.mjs 的 frame() 一样：标题栏藏起来、页面画到最顶。macOS 红绿灯放进左上角，
 // Windows 留系统的三个按钮叠在右上角（颜色取当前主题的正文色）
-const theme = findTheme(THEME);
 const windowColors = () => theme.window[nativeTheme.shouldUseDarkColors ? "dark" : "light"];
 const frame =
   PLATFORM === "win32"
