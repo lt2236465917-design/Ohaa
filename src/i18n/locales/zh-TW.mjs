@@ -1200,6 +1200,8 @@ export default {
     "translateMakeDefault": "設為預設",
     "translateRemove": "移除{language}",
     "translateAdd": "新增",
+    "translateAddRow": "新增語言",
+    "translateChoose": "選擇",
     "translateFailed": "語音翻譯的語言未能更改：{reason}",
     "lookupFailed": "劃詞翻譯的語言未能更改：{reason}",
     "recheck": "重新檢查",

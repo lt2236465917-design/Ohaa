@@ -30,6 +30,11 @@ const PANES = [
   ["advanced", "preferences.advanced", Settings2],
 ];
 
+// 同一个窗格里控件同宽：下拉宽到装下两语最长选项（en "Release after 30 min idle"、"Traditional (Hong Kong)"），
+// 按钮宽到装下 "Check for updates" / "Update to v0.21.0" / "System Settings"。
+const SELECT_W = "w-52";
+const BUTTON_W = "w-40";
+
 function recordBlocker(setup) {
   if (setup.helper !== "running") return "hotkeyRecord.helperStopped";
   if (setup.permissions.listen === false) return "hotkeyRecord.needsListen";
@@ -64,6 +69,14 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   }
 
   const update = describeUpdate(setup.update, t);
+  // 更新状态的文案不一定带当前版本号（正在检查、从源码运行），带上时才追加" · 当前版本 v…"
+  const currentVersion = setup.update?.current ?? setup.update?.version;
+  const versionText = currentVersion ? t("preferences.update.currentVersion", { version: currentVersion }) : "";
+  const updateDesc =
+    update.text && currentVersion && update.text.includes(`v${currentVersion}`)
+      ? update.text
+      : [update.text, versionText].filter(Boolean).join(" · ");
+  const updateDescClass = update.tone === "problem" ? "text-destructive" : undefined;
   const flagged = {
     permissions:
       setup.permissions.microphone !== "granted" ||
@@ -135,6 +148,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   </Row>
                   <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="output-script"
                       label={t("preferences.outputScript")}
                       value={setup.outputScript.value}
@@ -150,6 +164,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 <div className="settings-group">
                   <Row label={t("preferences.theme")} htmlFor="theme" note={notes.theme}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="theme"
                       label={t("preferences.theme")}
                       value={setup.theme.value}
@@ -161,6 +176,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   </Row>
                   <Row label={t("preferences.language")} htmlFor="language" note={notes.language}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="language"
                       label={t("preferences.language")}
                       value={setup.language.value}
@@ -196,9 +212,9 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
                 <h3 className="mt-4 text-sm font-medium">{t("actions.translate.name")}</h3>
                 <p className="mt-3 text-xs text-muted-foreground">{t("preferences.translateTo")}</p>
-                <ul>
+                <div className="settings-group mt-1">
                   {setup.translate.to.map((id, index) => (
-                    <li key={id} className="flex items-center justify-between border-b border-border/70 py-3">
+                    <div key={id} className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
                       <span className="text-sm">{t(`languages.${id}`)}</span>
                       {index === 0 ? (
                         <span className="text-xs text-muted-foreground">{t("preferences.translateDefault")}</span>
@@ -221,33 +237,41 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                           </Button>
                         </span>
                       )}
-                    </li>
+                    </div>
                   ))}
-                </ul>
-                {setup.translate.to.length < setup.translate.max ? (
-                  <Select
-                    key={setup.translate.to.join()}
-                    onValueChange={(id) => saveTranslate([...setup.translate.to, id])}
-                  >
-                    <SelectTrigger className="mt-3" aria-label={t("preferences.translateAdd")}>
-                      {t("preferences.translateAdd")}
-                    </SelectTrigger>
-                    <SelectContent>
-                      {setup.translate.choices
-                        .filter((id) => !setup.translate.to.includes(id))
-                        .map((id) => (
-                          <SelectItem key={id} value={id}>
-                            {t(`languages.${id}`)}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                ) : null}
+                  {setup.translate.to.length < setup.translate.max ? (
+                    <div className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
+                      <Label htmlFor="translate-add">{t("preferences.translateAddRow")}</Label>
+                      <Select
+                        key={setup.translate.to.join()}
+                        onValueChange={(id) => saveTranslate([...setup.translate.to, id])}
+                      >
+                        <SelectTrigger
+                          id="translate-add"
+                          className={SELECT_W}
+                          aria-label={t("preferences.translateAddRow")}
+                        >
+                          <span className="text-muted-foreground">{t("preferences.translateChoose")}</span>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {setup.translate.choices
+                            .filter((id) => !setup.translate.to.includes(id))
+                            .map((id) => (
+                              <SelectItem key={id} value={id}>
+                                {t(`languages.${id}`)}
+                              </SelectItem>
+                            ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  ) : null}
+                </div>
                 <Note note={notes.translate} />
                 <h3 className="mt-6 text-sm font-medium">{t("actions.lookup.name")}</h3>
                 <div className="settings-group mt-2">
                   <Row label={t("preferences.translateTo")} htmlFor="lookup-to" note={notes.lookup}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="lookup-to"
                       label={t("preferences.translateTo")}
                       value={setup.lookup.to}
@@ -265,6 +289,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 <div className="settings-group">
                   <Row label={t("preferences.modelSource")} htmlFor="model-source" note={notes.source}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="model-source"
                       label={t("preferences.modelSource")}
                       value={setup.local.source.value}
@@ -276,6 +301,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   </Row>
                   <Row label={t("preferences.acceleration")} htmlFor="acceleration" note={notes.acceleration}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="acceleration"
                       label={t("preferences.acceleration")}
                       value={setup.local.acceleration.value}
@@ -291,6 +317,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                   </Row>
                   <Row label={t("preferences.localModelMemory")} htmlFor="memory" note={notes.memory}>
                     <ChoiceSelect
+                      className={SELECT_W}
                       id="memory"
                       label={t("preferences.localModelMemory")}
                       value={setup.local.memory.value}
@@ -321,66 +348,63 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       />
                     </Row>
                   ) : null}
-                  <Row label={t("preferences.storage.title")} note={notes.storage}>
-                    <div className="flex items-center gap-3">
-                      <code className="max-w-56 truncate text-xs text-muted-foreground" title={setup.home}>
-                        {homeText(setup)}
-                      </code>
+                  <Row
+                    label={t("preferences.storage.title")}
+                    description={<code>{homeText(setup)}</code>}
+                    descriptionTitle={setup.home}
+                    note={notes.storage}
+                  >
+                    <Button
+                      className={BUTTON_W}
+                      variant="secondary"
+                      disabled={busy}
+                      onClick={async () => {
+                        setBusy(true);
+                        noteOf("storage", null);
+                        const result = await attempt(() => window.ohaa.changeStorage());
+                        if (!result.ok)
+                          noteOf(
+                            "storage",
+                            t("preferences.storage.failed", { reason: problemText(result.problem) }),
+                            "problem",
+                          );
+                        setBusy(false);
+                      }}
+                    >
+                      {t("preferences.storage.change")}
+                    </Button>
+                  </Row>
+                  <Row
+                    label={t("preferences.update.title")}
+                    description={updateDesc ? <span className={updateDescClass}>{updateDesc}</span> : null}
+                    note={notes.update}
+                  >
+                    {update.action ? (
                       <Button
-                        variant="secondary"
-                        disabled={busy}
+                        className={BUTTON_W}
+                        variant={update.primary ? "default" : "secondary"}
+                        disabled={update.busy}
                         onClick={async () => {
-                          setBusy(true);
-                          noteOf("storage", null);
-                          const result = await attempt(() => window.ohaa.changeStorage());
-                          if (!result.ok)
-                            noteOf(
-                              "storage",
-                              t("preferences.storage.failed", { reason: problemText(result.problem) }),
-                              "problem",
-                            );
-                          setBusy(false);
+                          const result = await attempt(() =>
+                            update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
+                          );
+                          if (!result.ok) {
+                            const key =
+                              update.action === "start"
+                                ? "preferences.update.startFailed"
+                                : "preferences.update.checkFailed";
+                            const param = update.action === "start" ? "reason" : "problem";
+                            noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
+                          }
+                          await refresh();
                         }}
                       >
-                        {t("preferences.storage.change")}
+                        {update.label}
                       </Button>
-                    </div>
-                  </Row>
-                  <Row label={t("preferences.update.title")} note={notes.update}>
-                    <div className="flex items-center gap-3">
-                      <p className={cn("text-sm", update.tone === "problem" && "text-destructive")}>{update.text}</p>
-                      {update.action ? (
-                        <Button
-                          variant={update.primary ? "default" : "secondary"}
-                          disabled={update.busy}
-                          onClick={async () => {
-                            const result = await attempt(() =>
-                              update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
-                            );
-                            if (!result.ok) {
-                              const key =
-                                update.action === "start"
-                                  ? "preferences.update.startFailed"
-                                  : "preferences.update.checkFailed";
-                              const param = update.action === "start" ? "reason" : "problem";
-                              noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
-                            }
-                            await refresh();
-                          }}
-                        >
-                          {update.label}
-                        </Button>
-                      ) : null}
-                      {/* 更新状态的文案不一定带当前版本号（正在检查、从源码运行），单独摆出来 */}
-                      <p className="ml-auto shrink-0 text-xs text-muted-foreground">
-                        {t("preferences.update.currentVersion", {
-                          version: setup.update.current ?? setup.update.version,
-                        })}
-                      </p>
-                    </div>
+                    ) : null}
                   </Row>
                   <Row label={t("preferences.source")}>
-                    <Button variant="secondary" onClick={() => window.ohaa.openHomepage()}>
+                    <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.openHomepage()}>
                       GitHub
                     </Button>
                   </Row>
@@ -389,15 +413,15 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
               <TabsContent value="permissions">
                 <h2 className="mb-4 text-lg font-semibold">{t("preferences.permissions")}</h2>
                 <div className="settings-group">
-                  <ul>
-                    {permissions.map((name) => {
-                      const [label, tone, action] = permissionText(name, setup.permissions[name], t);
-                      return (
-                        <li
-                          key={name}
-                          className="flex items-center justify-between gap-3 border-b border-border/70 py-3 last:border-b-0"
-                        >
-                          <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
+                  {permissions.map((name) => {
+                    const [label, tone, action] = permissionText(name, setup.permissions[name], t);
+                    return (
+                      <div
+                        key={name}
+                        className="flex items-center justify-between gap-4 border-b border-border/70 py-3"
+                      >
+                        <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
+                        <span className="flex items-center gap-3">
                           <span
                             className={cn(
                               "text-sm",
@@ -407,17 +431,23 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                           >
                             {label}
                           </span>
-                          <Button variant="secondary" onClick={() => window.ohaa.openPrivacySettings(name)}>
+                          <Button
+                            className={BUTTON_W}
+                            variant="secondary"
+                            onClick={() => window.ohaa.openPrivacySettings(name)}
+                          >
                             {action}
                           </Button>
-                        </li>
-                      );
-                    })}
-                  </ul>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
-                <Button className="mt-4" variant="secondary" onClick={() => window.ohaa.recheckPermissions()}>
-                  {t("preferences.recheck")}
-                </Button>
+                <div className="mt-4 flex justify-end">
+                  <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.recheckPermissions()}>
+                    {t("preferences.recheck")}
+                  </Button>
+                </div>
               </TabsContent>
             </motion.div>
           </div>
@@ -428,14 +458,17 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   );
 }
 
-function Row({ label, description, htmlFor, note, children }) {
+function Row({ label, description, descriptionTitle, htmlFor, note, children }) {
   return (
     <div className="border-b border-border/70 py-3">
       <div className="flex items-center justify-between gap-4">
         <div className="min-w-0">
           {htmlFor ? <Label htmlFor={htmlFor}>{label}</Label> : <p className="text-sm font-medium">{label}</p>}
           {description ? (
-            <p className="truncate text-[length:var(--text-micro)] text-muted-foreground" title={description}>
+            <p
+              className="truncate text-[length:var(--text-micro)] text-muted-foreground"
+              title={descriptionTitle ?? (typeof description === "string" ? description : undefined)}
+            >
               {description}
             </p>
           ) : null}

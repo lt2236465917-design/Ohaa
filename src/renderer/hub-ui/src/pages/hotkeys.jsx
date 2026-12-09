@@ -146,6 +146,30 @@ export function HotkeyEditor({ actions, blocker, onChanged, hotkeyEvent }) {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-sm font-medium">{t(`actions.${action.id}.name`)}</p>
               <div className="flex flex-wrap items-center gap-2">
+                {/* 键帽排最右对齐，操作按钮在键帽左边 */}
+                {isDefault || action.env ? null : (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    aria-label={t("hotkeyRecord.resetLabel", { action: t(`actions.${action.id}.name`) })}
+                    onClick={() => run(action.id, () => window.ohaa.resetHotkey(action.id))}
+                  >
+                    {t("hotkeyRecord.reset")}
+                  </Button>
+                )}
+                {!adding && action.when !== "capturing" && !action.env ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    data-hotkey-keep=""
+                    disabled={full}
+                    title={full ? t("hotkeyRecord.limit", { count: action.max }) : undefined}
+                    aria-label={t("hotkeyRecord.addLabel", { action: t(`actions.${action.id}.name`) })}
+                    onClick={() => start(action, null)}
+                  >
+                    {t("hotkeyRecord.add")}
+                  </Button>
+                ) : null}
                 {action.chords.map((codes, index) => (
                   <Chord
                     key={chordString(codes)}
@@ -170,29 +194,6 @@ export function HotkeyEditor({ actions, blocker, onChanged, hotkeyEvent }) {
                     onRemove={null}
                   />
                 ) : null}
-                {!adding && action.when !== "capturing" && !action.env ? (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    data-hotkey-keep=""
-                    disabled={full}
-                    title={full ? t("hotkeyRecord.limit", { count: action.max }) : undefined}
-                    aria-label={t("hotkeyRecord.addLabel", { action: t(`actions.${action.id}.name`) })}
-                    onClick={() => start(action, null)}
-                  >
-                    {t("hotkeyRecord.add")}
-                  </Button>
-                ) : null}
-                {isDefault || action.env ? null : (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    aria-label={t("hotkeyRecord.resetLabel", { action: t(`actions.${action.id}.name`) })}
-                    onClick={() => run(action.id, () => window.ohaa.resetHotkey(action.id))}
-                  >
-                    {t("hotkeyRecord.reset")}
-                  </Button>
-                )}
               </div>
             </div>
             {note ? (

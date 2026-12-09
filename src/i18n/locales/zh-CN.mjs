@@ -1006,6 +1006,8 @@ export default {
     translateMakeDefault: "设为默认",
     translateRemove: "移除{language}",
     translateAdd: "添加",
+    translateAddRow: "添加语言",
+    translateChoose: "选择",
     translateFailed: "语音翻译的语言未能更改：{reason}",
     lookupFailed: "划词翻译的语言未能更改：{reason}",
     recheck: "重新检查",

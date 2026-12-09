@@ -104,11 +104,11 @@ export function SelectItem({ className, children, ...props }) {
 }
 
 /** 设置里的下拉：选项是 [值, 文案]。当前值不在列表里时补一行，免得控件空着。 */
-export function ChoiceSelect({ id, value, onValueChange, options, label, disabled }) {
+export function ChoiceSelect({ id, value, onValueChange, options, label, disabled, className }) {
   const list = options.some(([optionValue]) => optionValue === value) ? options : [[value, value], ...options];
   return (
     <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-      <SelectTrigger id={id} aria-label={label}>
+      <SelectTrigger id={id} aria-label={label} className={className}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

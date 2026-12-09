@@ -1039,6 +1039,8 @@ export default {
     translateMakeDefault: "Make default",
     translateRemove: "Remove {language}",
     translateAdd: "Add",
+    translateAddRow: "Add language",
+    translateChoose: "Choose",
     translateFailed: "Translation languages not changed: {reason}",
     lookupFailed: "Selection translation language not changed: {reason}",
     recheck: "Check again",
