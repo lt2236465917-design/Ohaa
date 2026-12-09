@@ -1043,8 +1043,8 @@ export default {
   },
   "vocabulary": {
     "title": "詞典",
-    "add": "新詞",
-    "import": "匯入",
+    "add": "新增",
+    "import": "批次匯入",
     "local": {
       "device": "存在本機，不上傳",
       "cloud": "存在本機，聽寫時隨請求發給識別模型"

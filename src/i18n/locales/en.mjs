@@ -900,8 +900,8 @@ export default {
 
   vocabulary: {
     title: "Dictionary",
-    add: "New word",
-    import: "Import",
+    add: "Add",
+    import: "Bulk import",
     local: {
       device: "Stored on this device, never uploaded",
       cloud: "Stored on this device, sent to the model when you dictate",
