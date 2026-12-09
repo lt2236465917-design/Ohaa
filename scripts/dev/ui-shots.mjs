@@ -523,6 +523,15 @@ async function shotsPages() {
         await shot(page, "vocabulary-selected");
         await row.locator('input[type="checkbox"]').uncheck();
         await page.waitForTimeout(SETTLE_MS);
+        // 添加弹窗：页头"添加"按钮打开，输入一个词后拍下
+        await page.locator("header button").last().click();
+        const addDialog = page.getByRole("dialog");
+        await addDialog.waitFor();
+        await addDialog.locator("input").fill("Devin");
+        await page.waitForTimeout(SETTLE_MS);
+        await shot(page, "vocabulary-add");
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(SETTLE_MS);
       },
     },
   ];

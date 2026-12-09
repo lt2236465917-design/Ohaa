@@ -90,6 +90,17 @@ try {
   await page.getByText("Antigravity", { exact: true }).waitFor();
   console.log("[ui] Sonner toast + 词典撤销闭环通过");
 
+  // 词典添加弹窗回归：页头"添加"打开 -> axe -> 输入回车 -> toast -> Esc 关闭
+  await page.locator("header").getByRole("button", { name: "添加" }).click();
+  await page.getByRole("dialog").waitFor();
+  await auditView("vocabulary-add");
+  await page.getByRole("dialog").getByRole("textbox").fill("Playwright");
+  await page.keyboard.press("Enter");
+  await page.getByText("已添加“Playwright”").waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog").waitFor({ state: "hidden" });
+  console.log("[ui] 词典添加弹窗（打开 / 回车提交 / Esc 关闭）通过");
+
   // 5. cmdk 命令面板回归（⌘K / Ctrl+K 打开 -> 过滤设置 -> 回车打开设置）
   const shortcut = process.platform === "darwin" ? "Meta+k" : "Control+k";
   await page.keyboard.press(shortcut);
