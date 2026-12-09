@@ -9,8 +9,13 @@ import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
-export const DialogTitle = DialogPrimitive.Title;
-export const DialogDescription = DialogPrimitive.Description;
+export function DialogTitle({ className, ...props }) {
+  return <DialogPrimitive.Title className={cn("pr-8 text-base font-semibold", className)} {...props} />;
+}
+
+export function DialogDescription({ className, ...props }) {
+  return <DialogPrimitive.Description className={cn("mt-1 text-sm text-muted-foreground", className)} {...props} />;
+}
 
 export function DialogContent({ className, children, ...props }) {
   return (
