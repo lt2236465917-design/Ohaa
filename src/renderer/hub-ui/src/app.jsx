@@ -203,15 +203,7 @@ export function App() {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
           >
-            {route === "home" ? (
-              <Home
-                insights={insights}
-                usage={usage}
-                appInfo={appInfo}
-                setup={setup}
-                onOpenModes={() => openEngine({ section: "voice" })}
-              />
-            ) : null}
+            {route === "home" ? <Home insights={insights} usage={usage} appInfo={appInfo} /> : null}
             {route === "models" ? (
               <Engine setup={setup} say={say} refresh={refreshSetup} engineCue={engineCue} />
             ) : null}

@@ -376,27 +376,6 @@ kbd.cap {
   height: var(--cell);
 }
 
-.picker-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  height: var(--control-lg);
-  padding: 0 0.75rem 0 0.875rem;
-  font-size: var(--text-body);
-  font-weight: var(--weight-semibold);
-  color: var(--ink);
-  background: var(--fill-selected);
-  border: none;
-  border-radius: var(--radius-full);
-}
-
-.picker-trigger:hover {
-  background: var(--fill-strong);
-}
-.picker-trigger-label {
-  font-weight: var(--weight-regular);
-  color: var(--ink-2);
-}
 .dot {
   flex: none;
   width: 0.4375rem;

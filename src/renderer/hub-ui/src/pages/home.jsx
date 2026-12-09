@@ -1,5 +1,5 @@
 import NumberFlow from "@number-flow/react";
-import { ChevronLeft, ChevronRight, TrendingDown, TrendingUp } from "lucide-react";
+import { ChevronLeft, TrendingDown, TrendingUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
@@ -9,7 +9,6 @@ import { ACTIONS } from "../../../../hotkeys/actions.mjs";
 import { chordKeycaps } from "../../../../hotkeys/chord.mjs";
 import { formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
 import { activityGrid, TYPING_WPM } from "../../../../usage/insights.mjs";
-import { modeName } from "../../../hub/engine/plaza-view.mjs";
 import { curvePath, smoothed, spreadFor } from "../../../hub/trend.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 import { PROVIDER_ICON_PATHS } from "../../../shared/provider-icons.mjs";
@@ -499,16 +498,13 @@ function Spend({ usage }) {
   );
 }
 
-export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
+export function Home({ insights, usage, appInfo }) {
   const empty = !insights || insights.activeDays === 0;
   const saved = insights && !empty ? flowSpan(insights.savedSeconds) : null;
   const time = insights && !empty ? flowSpan(insights.seconds) : null;
   const days = (count) => t("units.days", { count });
   // 四块统计卡各自比"近 7 天"和"再往前 7 天"；还没用过就不比
   const pct = (recent, previous) => (!empty ? pctChange(recent, previous) : null);
-  const mode = setup?.plaza?.mode;
-  const way = mode ? setup.plaza.ways[mode] : null;
-  const ready = way ? !way.problem && way.needs.length === 0 : false;
   return (
     <section aria-labelledby="home-title">
       <PageHeader
@@ -523,22 +519,6 @@ export function Home({ insights, usage, appInfo, setup, onOpenModes }) {
               </span>
             ))}
           </div>
-        }
-        tools={
-          mode ? (
-            <button
-              type="button"
-              className="picker-trigger"
-              title={t("home.mode.open")}
-              aria-label={`${t("home.mode.label")} · ${modeName(mode)}`}
-              onClick={onOpenModes}
-            >
-              <span className="dot" data-tone={ready ? "ok" : "problem"} />
-              <span className="picker-trigger-label">{t("home.mode.label")}</span>
-              <span>{modeName(mode)}</span>
-              <ChevronRight className="size-3.5" aria-hidden="true" />
-            </button>
-          ) : null
         }
       />
       <div className="insights">
