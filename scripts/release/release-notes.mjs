@@ -59,7 +59,7 @@ export function releaseNotes({ version, summary, changes }) {
     `irm ${DOWNLOAD_URL}/${latestPath("install.ps1")} | iex`,
     "```",
     "",
-    "已安装的在「设置 › 通用」中更新，或执行 `ohaa update`。",
+    "已安装的可在设置里的「软件更新」安装，或执行 `ohaa update`。1.0.0 的入口在「通用」，这一版在「高级」。",
     "",
   ].join("\n");
 }

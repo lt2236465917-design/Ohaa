@@ -117,7 +117,7 @@ irm https://github.com/lt2236465917-design/Ohaa/releases/latest/download/install
 
 - The program, on-device models, settings, history and recordings are kept in one folder, by default `~/.ohaa` (`%USERPROFILE%\.ohaa` on Windows).
 - A different place, such as another disk, can be chosen on first install: the Mac app asks when it first opens, the Windows installer asks before installing, and the terminal installation asks in the terminal. Ohaa is kept in `.ohaa` inside the chosen folder.
-- To change it later, use Settings › General › Storage location, or run `ohaa move <folder>`; everything is moved together and Ohaa reopens when done.
+- To change it later, use Settings › Advanced › Storage location, or run `ohaa move <folder>`; everything is moved together and Ohaa reopens when done.
 - The disk must be formatted as APFS, Mac OS Extended or NTFS; exFAT and FAT32 USB sticks and external drives are not supported.
 
 <details>
@@ -179,11 +179,11 @@ Open the main window from the menu bar icon or the Dock. The four pages are on t
 
 | Pane | Contents |
 | --- | --- |
-| General | Theme, interface language, launch at login, storage location, software update, source code |
+| General | Theme, interface language, launch at login |
 | Shortcuts | Hotkeys for the three features and for cancel; key hints on the voice bar |
 | Translation | Voice translation targets (several can be listed; the first is the default) and the selection translation target |
-| On-device models | Download source, acceleration, memory release |
 | Permissions | Status of microphone, Input Monitoring and Accessibility (Mac only) |
+| Advanced | On-device model download source, acceleration, memory release, Dock icon, storage location, software update, source code |
 
 - To change a hotkey, click it and press a new key or two-key combination; it applies at once. Each feature takes up to 4 combinations, and the selection translation hotkey can be cleared.
 - Combinations that clash with system or common shortcuts can't be bound; the rules are under Reference › Settings below.
@@ -551,7 +551,7 @@ flowchart LR
 <details>
 <summary><b>🔄 Updating and uninstalling</b></summary>
 
-- **Update**: in the app, Settings › General › Software update checks for and installs new versions; `ohaa update` in a terminal does the same. Both use one update process: download and verify in the background first, then replace the terminal installation and Ohaa.app, and reopen whichever was running. Ohaa stops only while the files are being replaced. Updates download only what changed, usually a few MB.
+- **Update**: in the app, Settings › Advanced › Software update checks for and installs new versions; `ohaa update` in a terminal does the same. Both use one update process: download and verify in the background first, then replace the terminal installation and Ohaa.app, and reopen whichever was running. Ohaa stops only while the files are being replaced. Updates download and verify the full package for your platform.
 - **0.10.1 and earlier**: these versions cannot detect later releases; reinstall once. On a Mac, download the new dmg and install it over the existing copy, or run the terminal install command again; on Windows, run the installer or the install command again.
 - **Preserved on update**: settings, keys, history, recordings and the dictionary.
 - **Downgrading to 0.11.0 or earlier**: older versions only know the default place; run `ohaa move ~` first to move back to it.

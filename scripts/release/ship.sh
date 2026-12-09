@@ -4,7 +4,9 @@
 set -eu
 cd "$(dirname "$0")/../.."
 
-DOWNLOAD_URL="https://github.com/lt2236465917-design/Ohaa/releases"
+GH_REPO="lt2236465917-design/Ohaa"
+export GH_REPO
+DOWNLOAD_URL="https://github.com/${GH_REPO}/releases"
 fail() { echo "ship：$1" >&2; exit 1; }
 [ "$#" -eq 0 ] || fail "不认识的参数：$*"
 
@@ -12,10 +14,10 @@ version="$(node -p "require('./package.json').version")"
 tag="v${version}"
 [ -z "$(git status --porcelain)" ] || fail "工作区有没提交的改动，发出去的会和标签对不上"
 git tag --points-at HEAD | grep -qx "${tag}" || fail "HEAD 上没有标签 ${tag}"
+scripts/checks/check-gh-account.sh || fail "核对 gh 账号没通过"
 remote="$(git ls-remote origin "refs/tags/${tag}^{}" | cut -f 1)"
 [ -n "${remote}" ] || remote="$(git ls-remote origin "refs/tags/${tag}" | cut -f 1)"
 [ "${remote}" = "$(git rev-parse HEAD)" ] || fail "标签 ${tag} 还没推到 GitHub，或者指的不是这个提交"
-scripts/checks/check-gh-account.sh || fail "核对 gh 账号没通过"
 
 state="$(scripts/release/github-release.sh state "${tag}")" || exit 1
 [ "${state}" != false ] || fail "${tag} 已经公开，版本不能重新发布"
@@ -45,6 +47,7 @@ fi
 scripts/release/github-release.sh wait "${tag}"
 state="$(scripts/release/github-release.sh state "${tag}")" || exit 1
 [ "${state}" = true ] || fail "${tag} 不再是草稿，不能覆盖资产"
+scripts/checks/check-gh-account.sh || fail "核对 gh 账号没通过，Release 没动"
 node -e '
   const { spawnSync } = require("node:child_process");
   const plan = JSON.parse(require("node:fs").readFileSync(process.argv[2], "utf8"));

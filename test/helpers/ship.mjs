@@ -72,6 +72,7 @@ export function fixture(t, options = {}) {
   script(
     "bin/gh",
     `echo "$*" >> "$MOCK_GH_LOG"
+    printf '%s\\n' "$GH_REPO" >> "$MOCK_GH_REPO_LOG"
     case "$*" in
       *'--json isDraft'*) echo "\${MOCK_DRAFT:-true}" ;;
       *'--json assets'*) echo '{"assets":[]}' ;;
@@ -105,6 +106,7 @@ export function fixture(t, options = {}) {
     exit 1`,
   );
   const ghLog = join(dir, "gh.log");
+  const ghRepoLog = join(dir, "gh-repo.log");
   const npmLog = join(dir, "npm.log");
   const env = {
     ...process.env,
@@ -112,6 +114,7 @@ export function fixture(t, options = {}) {
     PATH: `${join(dir, "bin")}:${process.env.PATH}`,
     REAL_NODE: process.execPath,
     MOCK_GH_LOG: ghLog,
+    MOCK_GH_REPO_LOG: ghRepoLog,
     MOCK_NPM_LOG: npmLog,
     MOCK_STATE: join(dir, "state"),
     MOCK_CHANNEL: join(dir, "dist/release/latest/download/channel.json"),
@@ -121,5 +124,5 @@ export function fixture(t, options = {}) {
   };
   const run = () => spawnSync("sh", [join(dir, "scripts/release/ship.sh")], { cwd: dir, env, encoding: "utf8" });
   const log = (file) => (existsSync(file) ? readFileSync(file, "utf8") : "");
-  return { run, gh: () => log(ghLog), npm: () => log(npmLog) };
+  return { run, gh: () => log(ghLog), ghRepos: () => log(ghRepoLog).trim().split("\n"), npm: () => log(npmLog) };
 }

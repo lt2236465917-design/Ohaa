@@ -2,6 +2,7 @@
 # CI 推标签后建草稿；ship 上传并核对资产，最后公开。
 set -eu
 cd "$(dirname "$0")/../.."
+export GH_REPO="${GH_REPO:-${GITHUB_REPOSITORY:-lt2236465917-design/Ohaa}}"
 
 usage="用法：scripts/release/github-release.sh draft|state|wait|publish v1.0.0"
 mode="${1:?${usage}}"
