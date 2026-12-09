@@ -909,6 +909,11 @@ export default {
     localTip:
       "The dictionary is saved in {file} and is never uploaded or synced. When you dictate, the words your model can take are sent along with that request; in Offline mode they never leave this device",
     composer: { placeholder: "Type a new word", close: "Close" },
+    addDialog: {
+      title: "Add a term",
+      description: "Add names or product terms dictation often gets wrong. They'll be typed exactly as written here.",
+      placeholder: "For example: Qwen",
+    },
     supportTrigger: "Supported models",
     support: {
       title: "Supported models",
@@ -933,7 +938,10 @@ export default {
     },
     search: "Search",
     count: { one: "{count} word", other: "{count} words" },
-    empty: { title: "No words yet", text: "Names and terms, spelled as listed" },
+    empty: {
+      title: "No words yet",
+      text: "Add names or product terms dictation often gets wrong. They'll be typed exactly as written here.",
+    },
     noResults: "No matching words",
     loadError: "Couldn't read the dictionary: {reason}",
     editHint: "Enter to save · Esc to cancel",

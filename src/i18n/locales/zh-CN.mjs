@@ -891,6 +891,11 @@ export default {
     localTip:
       "词典保存在 {file}，不上传、不同步。听写时，所用模型收得下的那部分词随这次请求一并发出；离线方式下不离开本机",
     composer: { placeholder: "输入新词", close: "收起" },
+    addDialog: {
+      title: "添加词汇",
+      description: "常被听错的人名、产品名，加进来后听写就能写对",
+      placeholder: "例如：通义千问",
+    },
     supportTrigger: "支持的模型",
     support: {
       title: "支持的模型",
@@ -916,7 +921,7 @@ export default {
     search: "搜索",
     count: "{count} 个词",
     // 空的时候：一句说明词典是干什么的（和官网的说法一样）、一个"新词"按钮；导入在标题行
-    empty: { title: "还没有词汇", text: "人名与术语，按词典写法输出" },
+    empty: { title: "还没有词汇", text: "常被听错的人名、产品名，加进来后听写就能写对" },
     noResults: "没有匹配的词",
     loadError: "读不出词典：{reason}",
     editHint: "回车保存 · Esc 放弃",

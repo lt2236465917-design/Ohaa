@@ -1,6 +1,5 @@
 import { Pencil, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { PromptInput, PromptInputActions, PromptInputTextarea } from "@/components/prompt-kit/prompt-input";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/form";
 import {
@@ -28,12 +27,13 @@ export function Vocabulary({ active, tick, say }) {
   const [selected, setSelected] = useState(() => new Set());
   const [editing, setEditing] = useState(null);
   const [draft, setDraft] = useState("");
-  const [composer, setComposer] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [problem, setProblem] = useState("");
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(null);
   const [supportOpen, setSupportOpen] = useState(false);
   const editingRef = useRef(null);
+  const addInputRef = useRef(null);
   editingRef.current = editing;
 
   async function reload() {
@@ -106,6 +106,14 @@ export function Vocabulary({ active, tick, say }) {
     setProblem("");
     say(t("vocabulary.toast.added", { term: result.result ?? value.trim() }));
     await reload();
+    // 弹窗不关、输入框继续要焦点：连着加好几个词
+    addInputRef.current?.focus();
+  }
+
+  function closeAdd() {
+    setAddOpen(false);
+    setDraft("");
+    setProblem("");
   }
 
   async function saveEdit(term, value) {
@@ -225,7 +233,7 @@ export function Vocabulary({ active, tick, say }) {
               <Button
                 disabled={Boolean(blocked) || full}
                 title={blocked ?? (full ? t("vocabulary.full", { max: data.limits.maxTerms }) : "")}
-                onClick={() => setComposer(true)}
+                onClick={() => setAddOpen(true)}
               >
                 {t("vocabulary.add")}
               </Button>
@@ -235,33 +243,11 @@ export function Vocabulary({ active, tick, say }) {
       />
       {error ? <p className="mb-4 text-sm text-destructive">{error}</p> : null}
       {data?.problem ? <p className="mb-4 text-sm text-destructive">{t.text(data.problem)}</p> : null}
-      {composer ? (
-        <div className="mb-4">
-          <PromptInput value={draft} onValueChange={setDraft} onSubmit={add}>
-            <PromptInputTextarea
-              placeholder={t("vocabulary.composer.placeholder")}
-              aria-label={t("vocabulary.composer.placeholder")}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") setComposer(false);
-              }}
-            />
-            <PromptInputActions className="justify-end">
-              <Button size="sm" variant="ghost" onClick={() => setComposer(false)}>
-                {t("vocabulary.composer.close")}
-              </Button>
-              <Button size="sm" onClick={add}>
-                {t("vocabulary.add")}
-              </Button>
-            </PromptInputActions>
-          </PromptInput>
-          {problem ? <p className="mt-2 text-sm text-destructive">{problem}</p> : null}
-        </div>
-      ) : null}
-      {first && !composer ? (
+      {first ? (
         <Empty>
           <EmptyTitle>{t("vocabulary.empty.title")}</EmptyTitle>
           <EmptyDescription>{t("vocabulary.empty.text")}</EmptyDescription>
-          <Button className="mt-3" disabled={Boolean(blocked)} onClick={() => setComposer(true)}>
+          <Button className="mt-3" disabled={Boolean(blocked)} onClick={() => setAddOpen(true)}>
             {t("vocabulary.add")}
           </Button>
         </Empty>
@@ -374,6 +360,50 @@ export function Vocabulary({ active, tick, say }) {
           )}
         </>
       ) : null}
+      <Dialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          if (!open) closeAdd();
+        }}
+      >
+        <DialogContent className="max-w-md" aria-labelledby="vocab-add-title">
+          <DialogTitle id="vocab-add-title">{t("vocabulary.addDialog.title")}</DialogTitle>
+          <DialogDescription>{t("vocabulary.addDialog.description")}</DialogDescription>
+          <div className="mt-4">
+            <Input
+              ref={(element) => {
+                addInputRef.current = element;
+                if (!element || element.dataset.ready === "1") return;
+                element.dataset.ready = "1";
+                element.focus();
+              }}
+              value={draft}
+              placeholder={t("vocabulary.addDialog.placeholder")}
+              aria-label={t("vocabulary.composer.placeholder")}
+              onChange={(event) => {
+                setDraft(event.target.value);
+                if (problem) setProblem("");
+              }}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing) return;
+                if (event.key === "Enter") add();
+              }}
+            />
+            {problem ? (
+              <p className="mt-2 truncate text-sm text-destructive" title={problem}>
+                {problem}
+              </p>
+            ) : null}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button variant="ghost" onClick={closeAdd}>
+              {t("vocabulary.dialogs.cancel")}
+            </Button>
+            <Button onClick={add}>{t("vocabulary.add")}</Button>
+          </div>
+          <DialogClose label={t("common.close")} />
+        </DialogContent>
+      </Dialog>
       <SupportDialog open={supportOpen} data={data} onClose={() => setSupportOpen(false)} />
       <VocabDialog dialog={dialog} onClose={() => setDialog(null)} onRemove={remove} onImport={confirmImport} />
     </section>

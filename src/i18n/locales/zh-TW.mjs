@@ -1054,6 +1054,11 @@ export default {
       "placeholder": "輸入新詞",
       "close": "收起"
     },
+    "addDialog": {
+      "title": "新增詞彙",
+      "description": "常被聽錯的人名、產品名，加進來後聽寫就能寫對",
+      "placeholder": "例如：通義千問"
+    },
     "supportTrigger": "支援的模型",
     "support": {
       "title": "支援的模型",
@@ -1089,7 +1094,7 @@ export default {
     "count": "{count} 個詞",
     "empty": {
       "title": "還沒有詞彙",
-      "text": "人名與術語，按詞典寫法輸出"
+      "text": "常被聽錯的人名、產品名，加進來後聽寫就能寫對"
     },
     "noResults": "沒有匹配的詞",
     "loadError": "讀不出詞典：{reason}",
