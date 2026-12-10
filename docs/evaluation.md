@@ -216,3 +216,48 @@ npm run eval -- incident-retire case-ID --reason '移出固定回归集'
 本机 `npm run dist` 与 `npm run dist:beta` 完成打包后自动运行固定回归。程序校验实际包文件摘要，用包内识别代码和冻结配置复测 ASR。私有集默认位于 `.ohaa-eval/regression`，可用 `--private-dir` 或打包环境的 `OHAA_EVAL_PRIVATE_DIR` 指定。受控交付或采集证据可用 `--evidence` 导入，打包流程读取 `OHAA_EVAL_DELIVERY_EVIDENCE`。证据必须绑定实际构建摘要、案例、音频摘要和冻结配置，其中 `cases[case-ID]` 包含 `build`、`audioHash`、`config`、`stage` 及该样本 `row`。缺集、构建不符、录音损坏或覆盖不到断言阶段的验收返回 1。断言复发返回 2，全部通过返回 0。明确删除个人案例用 `incident-delete case-ID --confirm-delete case-ID`，其他共享该录音的案例仍可复测。
 
 公共合成验收可直接运行 `node --test test/eval/*.test.mjs`。其中 `test/fixtures/eval/` 提供术语、交付和报错回归的虚构数据。测试覆盖故障初现、冻结通过、下一构建复发和历史证据缺失。
+
+### 看屏听写的开关盲测
+
+先用 `sample` 或 `init` 冻结录音，在同一私有目录建 `plan.json`。`dataset` 填该目录 `dataset.json` 的摘要。`reference` 是听过录音后确认的原意。`windowText` 填专门为实验准备的窗口文字。同一录音可以出现在三个场景中。
+
+```json
+{
+  "dataset": "填入冻结摘要",
+  "rows": [
+    {"id":"001","scenario":"正确专名","reference":"打开 Claude。","windowText":"Claude 桌面版"},
+    {"id":"001","scenario":"无关文字","reference":"打开 Claude。","windowText":"周五午餐安排"},
+    {"id":"001","scenario":"近音误导","reference":"打开 Claude。","windowText":"Cloud 桌面版"}
+  ]
+}
+```
+
+```sh
+dir=.ohaa-eval/screen-v1
+npm run eval -- screen-pair "$dir/plan.json" --dir "$dir"
+open "$dir/screen-study/blind.html"
+npm run eval -- screen-score --dir "$dir" --judgments ~/Downloads/screen-judgments.json
+```
+
+需要本机 Chrome 和已安装的转写模型。每对两次使用相同音频、模型、词典、字形与策略，通过产品听写和交付代码，把结果粘贴进独立的无头浏览器输入框并回读。开关顺序和展示位置分别随机。该实验验证给定文字对结果的影响，macOS 辅助功能能否取得这些文字需单独实机验收。默认仅在本机转写。要评估混合模式，可明确传入 `--polish-vendor` 和 `--polish-model` 并在环境变量 `OHAA_EVAL_POLISH_KEY` 提供对应凭证。该模式会把转写文字和开启组的预设窗口文字发给所选润色服务。
+
+评审只打开 `blind.html`，两列分别判断准确或有错，导出评分后再揭盲。报告按三类场景和总计列出新增正确、原本正确变错、两次都对、两次都有错。每对均评完才进入这四项，覆盖量见 `reviewed / total`。重复实验用新的 `--report-dir`，生成和计分时指定同一路径。
+
+### 日常听写是否能直接用
+
+对用 `sample` 冻结的样本执行以下命令。界面只载入随机组，同时命中问题组的录音计一次。
+
+```sh
+dir=.ohaa-eval/daily-v1
+npm run eval -- daily-review --dir "$dir"
+open "$dir/daily-review.html"
+npm run eval -- daily-score --dir "$dir" --judgments ~/Downloads/daily-judgments.json
+```
+
+结合原录音和实际使用经历，原样就能用选「可直接用」，手动修正后使用选「需要改字」，放弃成品重新口述选「需要重说」。无法判断的留空。可直接使用率以已评条数为分母，同时报告抽中总数、待评编号和覆盖率。停说到贴出仅填实测毫秒数，报告给出有测量的条数、中位数和 P95。缺测时为 null。
+
+有原始听写的分阶段观测时，可以通过 `import` 导入 final 运行，在 `daily-review` 和 `daily-score` 后加同一个运行名。有证据的行需保留采样来源的 `audioId` 和文字来源。报告按编号关联转写、润色、交付及粘贴结果，历史成品独立保留。只有确认贴出时才采用记录的交付耗时。
+
+### 正式发版前固定错例回归
+
+`npm run ship` 完成发布资产校验后，从待上传的本机架构 macOS 更新包解出 Ohaa.app，核对版本和包内容指纹，再运行与本地候选包相同的固定错例回归。新打包和复用缓存包都要通过，任一错例复发、证据缺失、空集或执行失败都会在上传之前中止。私有案例库和报告默认在 `.ohaa-eval/regression/`，交付类错例可通过 `OHAA_EVAL_DELIVERY_EVIDENCE` 提供绑定该候选包指纹的受控证据。其他架构和 Windows 的功能验收另行运行。

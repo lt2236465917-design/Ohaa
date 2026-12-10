@@ -10,3 +10,11 @@ test("上传失败时不公开", shellOnly, (t) => {
   assert.match(f.gh(), /release upload/);
   assert.doesNotMatch(f.gh(), /release edit/);
 });
+
+for (const incomplete of ["0", "1"]) {
+  test(`固定回归失败阻止上传（重新打包=${incomplete}）`, shellOnly, (t) => {
+    const f = fixture(t, { MOCK_INCOMPLETE: incomplete, MOCK_REGRESSION_EXIT: "2" });
+    assert.notEqual(f.run().status, 0);
+    assert.doesNotMatch(f.gh(), /release (upload|edit)/);
+  });
+}

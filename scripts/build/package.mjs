@@ -10,7 +10,7 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { buildHelper } from "../../src/cli/native-helper.mjs";
-import { identifyBuild } from "../eval/candidate-build.mjs";
+import { checkCandidate } from "../eval/candidate-gate.mjs";
 import { packageMacApp } from "./mac-app.mjs";
 import { signingConfig } from "./signing.mjs";
 
@@ -36,18 +36,4 @@ const how = signing === null ? "本机签名" : `${signing.identity}${signing.no
 console.log(`\n打好了（${how}）：${appPath}`);
 
 // 本机候选包验收。用包内代码复测私有案例，退出码随回归结果传回 npm。
-const candidate = await identifyBuild(appPath);
-execFileSync(
-  process.execPath,
-  [
-    join(packageDir, "scripts/eval/cli.mjs"),
-    "regress",
-    "--app",
-    appPath,
-    "--expected-build",
-    candidate.id,
-    ...(process.env.OHAA_EVAL_PRIVATE_DIR ? ["--private-dir", process.env.OHAA_EVAL_PRIVATE_DIR] : []),
-    ...(process.env.OHAA_EVAL_DELIVERY_EVIDENCE ? ["--evidence", process.env.OHAA_EVAL_DELIVERY_EVIDENCE] : []),
-  ],
-  { cwd: packageDir, stdio: "inherit" },
-);
+await checkCandidate(appPath);

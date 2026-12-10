@@ -48,6 +48,8 @@ const {
     "trained-from": { type: "string" },
     "recorded-times": { type: "string" },
     synthetic: { type: "boolean" },
+    "polish-vendor": { type: "string" },
+    "polish-model": { type: "string" },
     "private-dir": { type: "string" },
     app: { type: "string" },
     "expected-build": { type: "string" },
@@ -230,10 +232,7 @@ function freezeDataset(chosen, vocabulary, excluded = null, sampling = null) {
   );
 }
 
-async function replay(data) {
-  if (opts.retry && opts["retry-echo-only"]) throw Error("请选择一种复听策略");
-  const file = runPath(name);
-  if (fs.existsSync(path(file))) throw Error("运行名已使用，请换一个名字");
+async function checkedModel() {
   const model = findModel(opts.model);
   if (!model) throw Error("未知本机模型");
   const modelDir = join(home, "models", model.id);
@@ -242,6 +241,14 @@ async function replay(data) {
     for await (const part of fs.createReadStream(join(modelDir, f.path))) h.update(part);
     if (h.digest("hex") !== f.sha256) throw Error("本地模型校验失败");
   }
+  return { model, modelDir };
+}
+
+async function replay(data) {
+  if (opts.retry && opts["retry-echo-only"]) throw Error("请选择一种复听策略");
+  const file = runPath(name);
+  if (fs.existsSync(path(file))) throw Error("运行名已使用，请换一个名字");
+  const { model, modelDir } = await checkedModel();
   const vocabulary = opts["no-vocab"] ? [] : data.vocabulary;
   const aliases = opts.aliases
     ? read(opts.aliases).map((entry) => {
@@ -318,13 +325,23 @@ async function main() {
     const { incidentActions, incidentCli } = await import("./incident-cli.mjs");
     if (incidentActions.includes(action)) return incidentCli({ action, name, other, opts, home, path, runPath });
   }
+  if (["screen-pair", "screen-score", "daily-review", "daily-score"].includes(action)) {
+    const data = read(path("dataset.json"));
+    if (key(data.cases) !== data.dataset) throw Error("冻结样本清单已变动");
+    if (action.startsWith("daily")) {
+      const { daily } = await import("./daily.mjs");
+      return daily({ action, data, path, runPath, name, opts, read, save, key });
+    }
+    const { screen } = await import("./screen-study.mjs");
+    return screen({ action, data, path, name, opts, read, key, hash, checkedModel });
+  }
   if (action === "sample") return sample();
   if (action === "init") await init();
   else if (
     !["run", "review", "workbench", "report", "compare", "import", "capture", "aliases-study"].includes(action)
   ) {
     console.log(
-      "npm run eval -- init [--holdout-from 已用样本目录] | review / workbench [旧运行 新运行] [--blind] [--reference 对照运行] [--first 编号列表] | run 名称 [--no-vocab] [--retry 或 --retry-echo-only] [--dynamic-vocab] [--aliases 文件] | capture 名称 | report 名称 | compare 基线 候选 [--labels 文件] [--gate] | import 名称 文件",
+      "npm run eval -- init [--holdout-from 已用样本目录] | review / workbench [旧运行 新运行] [--blind] [--reference 对照运行] [--first 编号列表] | run 名称 [--no-vocab] [--retry 或 --retry-echo-only] [--dynamic-vocab] [--aliases 文件] | screen-pair / screen-score | daily-review / daily-score | capture 名称 | report 名称 | compare 基线 候选 [--labels 文件] [--gate] | import 名称 文件",
     );
     if (action) process.exitCode = 1;
     return;

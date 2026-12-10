@@ -44,6 +44,8 @@ else
     fail "打出来的发布不完整，没有上传"
 fi
 
+node scripts/release/regress-archive.mjs "${plan}" "${version}" || fail "候选包未通过固定错例回归，没有上传"
+
 scripts/release/github-release.sh wait "${tag}"
 state="$(scripts/release/github-release.sh state "${tag}")" || exit 1
 [ "${state}" = true ] || fail "${tag} 不再是草稿，不能覆盖资产"

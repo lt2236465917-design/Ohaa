@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width">
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:"
+    >
+    <title>听写评测</title>
+    <style>
+    body {
+      font:
+        16px / 1.55 system-ui,
+        sans-serif;
+      max-width: 48rem;
+      margin: 2rem auto;
+      padding: 0 1rem;
+      color: #292421;
+    }
+    section {
+      border-top: 1px solid #cdc7c2;
+      padding: 1rem 0;
+    }
+    label,
+    p {
+      display: block;
+      margin: 0.5rem 0;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    select,
+    input,
+    button {
+      font: inherit;
+      margin: 0.3rem;
+      padding: 0.25rem;
+    }
+    audio {
+      display: block;
+      max-width: 100%;
+    }
+    </style>
+  </head>
+  <body>
+    <h1>听写评测</h1>
+    <p id="help"></p>
+    <main></main>
+    <button type="button" id="save">导出评分</button>
+    <script type="application/json" id="data">
+    "OHAA_LOCAL_REVIEW"
+    </script>
+    <script>
+    const { sheet, audio } = JSON.parse(document.querySelector("#data").textContent);
+    const daily = Boolean(sheet.binding);
+    document.querySelector("h1").textContent = daily ? "日常听写评测" : "看屏听写盲评";
+    document.querySelector("#help").textContent = daily
+      ? "回听原录音，结合当时实际使用结果打分。记不清就留空。"
+      : "对照录音和参考答案，分别判断 A、B 的最终文字是否准确。";
+    function add(parent, tag, text) {
+      const el = document.createElement(tag);
+      parent.append(el);
+      if (text !== undefined) el.textContent = text;
+      return el;
+    }
+    for (const [i, row] of sheet.rows.entries()) {
+      const card = add(document.querySelector("main"), "section");
+      add(card, "h2", daily ? `样本 ${row.id}` : `第 ${row.pair} 对`);
+      const play = add(card, "audio");
+      play.controls = true;
+      play.preload = "none";
+      play.src = audio[i];
+      const choose = (title, key, values) => {
+        const label = add(card, "label", title);
+        const select = add(label, "select");
+        for (const [name, value] of [["待评", null], ...values]) {
+          const o = add(select, "option", name);
+          o.value = JSON.stringify(value);
+          o.selected = row[key] === value;
+        }
+        select.onchange = () => {
+          row[key] = JSON.parse(select.value);
+        };
+      };
+      if (daily) {
+        add(card, "p", `历史成品　${row.history || "（空）"}`);
+        for (const [phase, value] of Object.entries(row.stages)) add(card, "p", `${phase}　${value.text || "（空）"}`);
+        choose(
+          "实际使用结果",
+          "outcome",
+          ["可直接用", "需要改字", "需要重说"].map((x) => [x, x]),
+        );
+        const label = add(card, "label", "停说到贴出（毫秒，有实测时填写）");
+        const ms = add(label, "input");
+        ms.type = "number";
+        ms.min = 0;
+        ms.step = "any";
+        ms.value = row.stopToPasteMs ?? "";
+        ms.disabled = row.stopToPasteMs !== null || ["copied", "failed", "cancelled"].includes(row.delivery);
+        ms.oninput = () => {
+          row.stopToPasteMs = ms.value === "" ? null : ms.valueAsNumber;
+        };
+      } else {
+        add(card, "p", `参考答案　${row.reference}`);
+        for (const side of ["A", "B"]) {
+          add(card, "p", `${side}　${row[side] || "（空）"}`);
+          choose(`${side} 是否准确`, `correct${side}`, [
+            ["准确", true],
+            ["有错", false],
+          ]);
+        }
+      }
+    }
+    document.querySelector("#save").onclick = () => {
+      const link = document.createElement("a");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(sheet, null, 2)], { type: "application/json" }));
+      link.href = url;
+      link.download = daily ? "daily-judgments.json" : "screen-judgments.json";
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    </script>
+  </body>
+</html>

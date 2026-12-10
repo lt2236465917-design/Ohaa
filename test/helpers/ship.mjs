@@ -84,6 +84,7 @@ export function fixture(t, options = {}) {
     "bin/node",
     `case "$1" in
       --input-type=module) exit 0 ;;
+      scripts/release/regress-archive.mjs) exit "\${MOCK_REGRESSION_EXIT:-0}" ;;
       scripts/release/release-layout.mjs)
         case "$2" in
           plan)
