@@ -2,6 +2,8 @@
 
 [README](../README.md) 讲的是怎么装、怎么用，这里是从源码跑、目录结构、打包发布，和每一版实际验证到了哪一步。和原版的对应关系、模型怎么选、提示词怎么调的，在[实现笔记](implementation-notes.md)里。
 
+听写评测见[本地评测与版本对比](evaluation.md)。
+
 ## 从源码跑
 
 从源码跑需要 Node 22.13 以上（用 23 的话要 23.4 以上）和 Xcode 命令行工具（`xcode-select --install`）：
