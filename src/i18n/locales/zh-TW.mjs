@@ -380,6 +380,7 @@ export default {
       "localModelMemory": "本機轉文字的模型常駐記憶體，還是空閒多久後釋放：resident 一直裝著；1m、5m、10m、30m 空閒這麼久後釋放，下次開口時再裝（隔久了第一句慢一兩秒）",
       "barHint": "懸浮條上方那行操作提示（再按一下 … 完成 · esc 取消）顯示不顯示：on 顯示，off 不顯示",
       "outputScript": "聽寫出來的中文字用簡體還是繁體；英文、數字、粵語用字不動",
+      "windowContext": "說到螢幕上的人名或產品名時，Ohaa 會參考窗口裡的寫法。使用雲端模型時，參考文字會發給模型。",
       "livePreview": "開口說話時在懸浮條上顯示暫定的文字，每隔幾秒更新一次：只有本機識別才有，最終結果照舊交出去",
       "dockIcon": "Mac 的程式塢裡顯示不顯示 Ohaa：on 顯示，off 只待在選單欄",
       "translate": {
@@ -600,6 +601,11 @@ export default {
   },
   "delivery": {
     "silent": "沒有聽到聲音",
+    "unrecognized": "未識別出文字",
+    "polisherNoContent": "整理判斷無可輸入內容",
+    "polisherEmpty": "整理未返回文字",
+    "cleanedEmpty": "清理後沒有可輸入文字",
+    "suspect": "識別結果可疑，建議重試",
     "noAccessibility": "沒有輔助功能權限：文字已複製，按 ⌘V 貼上",
     "pasteFailed": "沒能自動貼上：文字已複製，按 ⌘V 貼上",
     "elevated": "那個視窗是以管理員身份執行的，貼不進去：文字已複製，按 Ctrl+V 貼上"
@@ -617,6 +623,8 @@ export default {
     "helperStopped": "按鍵監聽停了，{hotkey}失效：重啟 Ohaa 試試",
     "secureInput": "有應用開著安全輸入，部分組合鍵暫時用不了",
     "learn": "要把「{term}」加入詞典？",
+    "recover": "點 ✓ 複製識別原文。{reason}",
+    "copyFailed": "無法複製識別原文",
     "elevatedForeground": "前臺是以管理員身份執行的視窗，在它上面快捷鍵用不了"
   },
   "tray": {
@@ -1071,6 +1079,17 @@ export default {
     "optionsFailed": "無法重跑：{reason}"
   },
   "vocabulary": {
+    "aliases": {
+      "title": "個人英文糾錯",
+      "enable": "啟用本機拼寫糾錯",
+      "description": "粘貼後可確認修改，已儲存的糾錯只留在本機",
+      "empty": "暫無已儲存的糾錯",
+      "invalid": "請在糾錯前後各使用一個短英文名稱",
+      "confirm": "儲存「{from}」→「{to}」這條糾錯？",
+      "saveFailed": "糾錯沒有儲存",
+      "disableOne": "停用",
+      "enableOne": "啟用"
+    },
     "title": "詞典",
     "add": "新增",
     "import": "批次匯入",
@@ -1216,6 +1235,9 @@ export default {
     "barHint": "按鍵提示",
     "barHintDesc": "在懸浮條上方提示怎樣完成",
     "outputScript": "輸出字形",
+    "windowContext": "看屏聽寫",
+    "windowContextDesc": "聽寫時，更容易寫對螢幕上出現的人名、產品名和專業術語。",
+    "windowContextFailed": "看屏聽寫設定未能更改：{reason}",
     "livePreview": "即時預覽",
     "livePreviewDesc": "說話時在懸浮條上顯示識別中的文字",
     "livePreviewFailed": "預覽設定未能更換：{reason}",
@@ -1269,6 +1291,7 @@ export default {
       "failed": "更新未完成：{problem}",
       "checkFailed": "檢查失敗：{problem}",
       "retry": "重試",
+      "beta": "內測版本 · 手動更新",
       "fromSource": "從原始碼執行 · 請用 git pull 更新",
       "startFailed": "未能開始更新：{reason}"
     }

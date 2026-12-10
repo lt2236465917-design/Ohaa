@@ -60,6 +60,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     "lookup.customParams": { value: "", source: "default" },
     barHint: { value: "on", source: "default" },
     outputScript: { value: "simplified", source: "default" },
+    windowContext: { value: "off", source: "default" },
     livePreview: { value: "on", source: "default" },
     dockIcon: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },

@@ -406,6 +406,72 @@ export function Vocabulary({ active, tick, say }) {
       </Dialog>
       <SupportDialog open={supportOpen} data={data} onClose={() => setSupportOpen(false)} />
       <VocabDialog dialog={dialog} onClose={() => setDialog(null)} onRemove={remove} onImport={confirmImport} />
+      {data?.corrections && !blocked ? <Corrections {...data.corrections} reload={reload} say={say} /> : null}
+    </section>
+  );
+}
+
+function Corrections({ aliases, enabled, reload, say }) {
+  const [busy, setBusy] = useState(false);
+  async function change(run) {
+    setBusy(true);
+    try {
+      const result = await attempt(run);
+      if (!result.ok) say(problemText(result.problem), { tone: "error" });
+      await reload();
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section className="mt-6 border-t border-border pt-4" aria-labelledby="vocabulary-aliases-title">
+      <h2 id="vocabulary-aliases-title" className="font-medium">
+        {t("vocabulary.aliases.title")}
+      </h2>
+      <p className="mt-1 text-sm text-muted-foreground">{t("vocabulary.aliases.description")}</p>
+      <label className="my-3 flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={enabled}
+          disabled={busy}
+          onChange={(event) => {
+            const next = event.currentTarget.checked;
+            change(() => window.ohaa.enableAliases(next));
+          }}
+        />
+        {t("vocabulary.aliases.enable")}
+      </label>
+      {aliases.length === 0 ? <p className="text-sm text-muted-foreground">{t("vocabulary.aliases.empty")}</p> : null}
+      <ul>
+        {aliases.map((alias) => (
+          <li
+            className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm"
+            key={`${alias.from}:${alias.to}`}
+          >
+            <span>
+              {alias.from} → {alias.to}
+            </span>
+            <span className="flex gap-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                onClick={() => change(() => window.ohaa.changeAlias(alias.from, alias.to, !alias.enabled))}
+              >
+                {t(`vocabulary.aliases.${alias.enabled ? "disableOne" : "enableOne"}`)}
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={busy}
+                onClick={() => change(() => window.ohaa.changeAlias(alias.from, alias.to, null))}
+              >
+                {t("vocabulary.delete")}
+              </Button>
+            </span>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }

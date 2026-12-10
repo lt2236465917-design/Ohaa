@@ -294,6 +294,7 @@ export const SETTINGS = {
     label: (value) => msg(`outputScripts.${value}`),
   },
   // 录音时在悬浮条上显示暂定的听写文字（服务端每来一块跑一次本机转写）。只有本机识别能预览，云端没有
+  windowContext: { ...shownSetting("OHAA_WINDOW_CONTEXT"), default: "off" },
   livePreview: shownSetting("OHAA_LIVE_PREVIEW"),
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用

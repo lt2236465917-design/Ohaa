@@ -71,6 +71,7 @@ export function createPolisher({
             signal: withTimeout(signal),
           }),
         );
+        signal?.throwIfAborted();
         if (reply.problem) throw new LocalizedError(reply.problem);
         return task.polish.finish(reply.text ?? "", transcript);
       } catch (error) {

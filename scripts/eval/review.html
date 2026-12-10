@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; connect-src 'self'; media-src 'self' file:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+  <title>Ohaa · 人工验收工作台</title>
+  <style>
+    :root {
+      color-scheme: light;
+      font: 15px/1.6 system-ui, sans-serif;
+      color: #19352f;
+      background: #f4f3ed;
+      --paper: #fffefa;
+      --line: #dddcd2;
+      --muted: #546861;
+      --accent: #155f50;
+      --tint: #e5efe9;
+    }
+    * { box-sizing: border-box; }
+    body { max-width: 1220px; margin: 0 auto; padding: 34px clamp(16px, 4vw, 48px); }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(25px, 4vw, 36px); line-height: 1.2; letter-spacing: -.035em; }
+    h2 { font-size: 23px; }
+    h3 { font-size: 16px; }
+    button, select, input, textarea { font: inherit; color: inherit; }
+    button, select, input[type=text], textarea {
+      border: 1px solid #bdc8bf; border-radius: 9px; background: var(--paper);
+    }
+    button, select { padding: 7px 12px; min-height: 38px; }
+    button, select, summary { cursor: pointer; }
+    button:disabled { opacity: .45; cursor: default; }
+    :focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+    .primary { color: white; background: var(--accent); border-color: var(--accent); font-weight: 650; }
+    .primary:not(:disabled):hover { background: #104e42; }
+    .top, .sample-head, .actions, .toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .top, .sample-head { justify-content: space-between; }
+    .top { border-bottom: 1px solid var(--line); padding-bottom: 20px; }
+    .toolbar { gap: 8px; }
+    .caption, .meta, .help, .status, .save { color: var(--muted); font-size: .875rem; }
+    .caption { margin-top: 6px; }
+    .bench { display: grid; grid-template-columns: minmax(230px, 280px) minmax(0, 1fr); gap: 18px; margin-top: 22px; }
+    .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 16px; min-width: 0; }
+    .queue { align-self: start; position: sticky; top: 16px; overflow: hidden; }
+    .queue-header { padding: 15px 14px 12px; border-bottom: 1px solid var(--line); }
+    .queue select { width: 100%; margin-top: 9px; }
+    progress { display: block; width: 100%; height: 8px; margin: 6px 0; accent-color: var(--accent); }
+    .samples { list-style: none; padding: 6px; margin: 0; overflow: auto; max-height: 530px; }
+    .samples button {
+      width: 100%; display: grid; grid-template-columns: auto 1fr auto; text-align: left; gap: 10px;
+      align-items: center; border-color: transparent; background: transparent; padding: 7px 9px;
+    }
+    .samples button:hover { background: #f0f2eb; }
+    .samples button[aria-current=true] { background: var(--tint); border-color: #a9c3b3; }
+    .sample-id { font-feature-settings: "tnum"; font-weight: 720; }
+    .badge { color: var(--muted); white-space: nowrap; font-size: .78rem; }
+    .review { padding: clamp(16px, 3vw, 30px); }
+    .sample-head { margin-bottom: 18px; align-items: start; }
+    .sample-head .meta { margin-top: 3px; }
+    .group { display: flex; align-items: center; gap: 8px; }
+    audio { display: block; width: 100%; margin-top: 6px; }
+    .audio-actions { margin-top: 8px; }
+    #audio-error { color: #845017; margin-top: 6px; }
+    .editor { margin-top: 19px; }
+    .field { display: block; font-weight: 650; margin: 12px 0 5px; }
+    textarea, input[type=text] { display: block; width: 100%; padding: 9px 11px; }
+    textarea { resize: vertical; min-height: 104px; }
+    textarea:disabled, input[type=text]:disabled { background: #eeeee7; }
+    input[type=checkbox] { accent-color: var(--accent); }
+    .silent { display: inline-flex; align-items: center; gap: 7px; margin: 8px 0 0; }
+    .help { margin-top: 5px; }
+    details { margin-top: 16px; padding: 10px 0; border-top: 1px solid var(--line); }
+    summary { color: var(--accent); font-weight: 650; }
+    .versions {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+      gap: 10px; margin-top: 10px;
+    }
+    .version { min-width: 0; padding: 10px 12px; background: #f1f2ec; border-radius: 9px; }
+    .transcript { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 6px; }
+    .actions { margin-top: 14px; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 14px; }
+    .save[data-error], #hint { color: #845017; }
+    .toolbar[hidden] { display: none; }
+    #hint:empty { display: none; }
+    #hint { margin-top: 9px; }
+    @media (max-width: 760px) {
+      body { padding-top: 20px; }
+      .bench { grid-template-columns: 1fr; }
+      .queue { position: static; }
+      .samples { max-height: 185px; }
+    }
+  </style>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Ohaa 人工验收工作台</h1>
+      <p class="caption" id="instructions">先听原始录音，再填写答案。需要比对时展开识别结果。</p>
+    </div>
+    <div class="toolbar">
+      <input hidden type="file" accept=".json,application/json" id="restore">
+      <button type="button" id="restoreBtn">导入答案或进度</button>
+      <button class="primary" type="button" id="exportBtn">导出已确认答案</button>
+    </div>
+  </header>
+  <main class="bench">
+    <nav class="panel queue" aria-label="录音队列">
+      <div class="queue-header">
+        <h3>录音队列</h3>
+        <div class="status" id="status"></div>
+        <progress id="progress" aria-label="当前队列确认进度"></progress>
+        <select id="scope" aria-label="选择校对范围"></select>
+      </div>
+      <ol id="samples" class="samples" aria-label="录音样本"></ol>
+    </nav>
+    <section class="panel review" aria-labelledby="sample-title">
+      <header class="sample-head">
+        <div><h2 id="sample-title" tabindex="-1">录音</h2><p class="meta" id="sample-meta"></p></div>
+        <label class="group">分组 <select id="group"></select></label>
+      </header>
+      <h3 id="audio-title">原始录音</h3>
+      <div id="browser-audio">
+        <!-- biome-ignore lint/a11y/useMediaCaption: 此处原始录音用于盲听验收 -->
+        <audio controls id="player" preload="metadata" aria-labelledby="audio-title"></audio>
+        <div class="toolbar audio-actions">
+          <button type="button" id="replay">从头播放</button>
+          <a class="meta" id="original" href="./audio/" target="_blank" rel="noopener" hidden>查看原始 WebM</a>
+        </div>
+      </div>
+      <div class="toolbar audio-actions" id="system-audio" hidden>
+        <button class="primary" type="button" id="play-recording">播放录音</button>
+        <button type="button" id="stop-recording" disabled>停止</button>
+        <span class="meta" id="playback-status" role="status"></span>
+      </div>
+      <p id="audio-error" role="status" hidden>原始录音暂时无法播放，请检查评测目录中的 audio 文件夹。</p>
+      <div class="editor">
+        <label class="field" for="answer">标准答案</label>
+        <textarea id="answer" rows="4" autocomplete="off" placeholder="按听到的内容填写，保留有意义的重复、否定和英文词"></textarea>
+        <label class="silent"><input type="checkbox" id="silent">确认没有需要输入的内容</label>
+        <label class="field" for="terms">重点英文术语 <span class="meta">（可选）</span></label>
+        <input type="text" id="terms" autocomplete="off" aria-describedby="terms-help" placeholder="例如 Claude Code, Codex">
+        <p class="help" id="terms-help">旧规则使用的术语，按逗号分隔。</p>
+        <label class="field" for="coverage">严格术语标注</label>
+        <select id="coverage">
+          <option value="">待核</option><option value="partial">只标重点词</option>
+          <option value="complete">此句术语已标全</option><option value="unclear">听不清</option>
+        </select>
+        <p class="help">在标准答案中选中一个完整术语，再添加。重复出现时逐处选择。</p>
+        <div class="toolbar">
+          <select id="term-role" aria-label="术语类型"><option value="target">目标术语</option><option value="protect">保护词</option></select>
+          <button type="button" id="add-occurrence">添加所选术语</button>
+        </div>
+        <div id="occurrences"></div>
+        <details id="intended">
+          <summary>填写希望输入的成品</summary>
+          <label class="field" for="intended-text">期望成品</label>
+          <textarea id="intended-text" rows="3" autocomplete="off"></textarea>
+          <label class="silent"><input type="checkbox" id="intended-silent">成品应为空</label>
+          <div class="toolbar">
+            <select id="intended-coverage" aria-label="成品术语标注"><option value="">待核</option><option value="partial">只标重点词</option><option value="complete">此句术语已标全</option><option value="unclear">无法判断</option></select>
+            <select id="intended-role" aria-label="成品术语类型"><option value="target">目标术语</option><option value="protect">保护词</option></select>
+            <button type="button" id="add-intended">添加成品中所选术语</button>
+          </div>
+          <div id="intended-occurrences"></div>
+        </details>
+        <label class="field" for="reason">修改原因</label>
+        <input type="text" id="reason" autocomplete="off" placeholder="更新已冻结答案时填写">
+      </div>
+      <p id="freeze-hint" class="help">先确认这条答案，再查看版本和对齐。</p>
+      <details id="results">
+        <summary id="results-title">展开各版本识别结果</summary>
+        <div id="versions" class="versions"></div>
+        <button type="button" id="export-judgments">导出裁决 JSON</button>
+      </details>
+      <details id="feedback">
+        <summary>标记识别错误</summary>
+        <label class="field" for="feedback-said">我当时说的是</label>
+        <textarea id="feedback-said" rows="2"></textarea>
+        <label class="field" for="feedback-wrong">当时的错词或输出（可选）</label>
+        <input type="text" id="feedback-wrong">
+        <label class="field" for="feedback-symptom">现象（可选）</label>
+        <input type="text" id="feedback-symptom">
+        <label class="field" for="feedback-problem">问题编号（留空时使用“识别错误”）</label>
+        <input type="text" id="feedback-problem" aria-describedby="feedback-help">
+        <p id="feedback-help" class="help">补充同一问题时沿用编号。同一条录音有多个问题时分别编号。</p>
+        <button type="button" id="export-feedback">导出这条反馈</button>
+        <p id="feedback-status" role="status"></p>
+      </details>
+      <div class="actions">
+        <div class="toolbar">
+          <button type="button" id="prev">上一条</button>
+          <button type="button" id="skip">跳过</button>
+        </div>
+        <div class="toolbar">
+          <button type="button" id="remove">撤销确认</button>
+          <button type="button" id="freeze">确认并留在本条</button>
+          <button type="button" class="primary" id="confirmBtn">确认并继续</button>
+        </div>
+      </div>
+      <p class="save" id="save" role="status">草稿自动保存在当前浏览器</p>
+      <p id="hint" role="status"></p>
+    </section>
+  </main>
+  <script type="application/json" id="review-data">"__DATA__"</script>
+  <script type="module">__SCRIPT__</script>
+</body>
+</html>

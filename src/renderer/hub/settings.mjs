@@ -43,6 +43,7 @@ export function describeUpdate(update, t) {
   const check = t("preferences.update.check");
   const view = { tone: "", icon: null, action: "check", label: check, primary: false, busy: false };
   const { progress, current, latest } = update;
+  if (update.beta) return { ...view, text: t("preferences.update.beta"), action: null };
   if (update.fromSource) return { ...view, text: t("preferences.update.fromSource"), action: null };
   if (progress?.state === "running") {
     const text =

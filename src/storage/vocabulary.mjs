@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { dirname } from "node:path";
 import { LocalizedError, msg } from "../i18n/index.mjs";
+import { normalizeAlias } from "../vocabulary/aliases.mjs";
 import {
   decodeImport,
   MAX_IMPORT_BYTES,
@@ -60,22 +61,111 @@ const fileReason = (error) =>
     ? msg(`vocabulary.fileErrors.${error.code}`)
     : (error?.code ?? String(error?.message ?? error));
 
+function writeVocabularyFile(file, data) {
+  const temporary = `${file}.${process.pid}.tmp`;
+  try {
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
+    writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
+    replaceFile(temporary, file);
+  } catch (error) {
+    rmSync(temporary, { force: true });
+    throw new LocalizedError(msg("vocabulary.unwritable", { file, reason: fileReason(error) }), { cause: error });
+  }
+}
+
+/** 独立于普通词典，旧版修改普通词时不会抹掉纠错设置。 */
+export function openCorrections(file, { vocabulary, defaultEnabled = false }) {
+  let cached = null;
+  const noAliases = Object.freeze([]);
+  function settingsOf(stored) {
+    const aliases = [];
+    if (Array.isArray(stored?.aliases)) {
+      for (const entry of stored.aliases.slice(0, MAX_TERMS)) {
+        const alias = normalizeAlias(entry?.from, entry?.to);
+        if (alias) aliases.push(Object.freeze({ ...alias, enabled: entry.enabled !== false }));
+      }
+    }
+    return Object.freeze({
+      aliases: aliases.length ? Object.freeze(aliases) : noAliases,
+      enabled: typeof stored?.enabled === "boolean" ? stored.enabled : defaultEnabled,
+    });
+  }
+
+  const defaults = settingsOf(null);
+  function read() {
+    const stat = statSync(file, { throwIfNoEntry: false });
+    if (!stat) return defaults;
+    const version = `${stat.ino}:${stat.mtimeMs}:${stat.size}`;
+    if (cached?.version === version) return cached.settings;
+    let stored;
+    try {
+      stored = JSON.parse(readFileSync(file, "utf8"));
+    } catch {
+      throw new LocalizedError(msg("vocabulary.malformed", { file }));
+    }
+    if (!Array.isArray(stored?.aliases) || typeof stored.enabled !== "boolean") {
+      throw new LocalizedError(msg("vocabulary.malformed", { file }));
+    }
+    cached = { version, settings: settingsOf(stored) };
+    return cached.settings;
+  }
+
+  function migrate() {
+    const legacy = vocabulary.legacyCorrections();
+    if (!legacy) return;
+    if (!existsSync(file)) writeVocabularyFile(file, settingsOf(legacy));
+    read();
+    vocabulary.removeLegacyCorrections();
+  }
+
+  return {
+    migrate,
+    settings: read,
+    enable(enabled) {
+      migrate();
+      const state = read();
+      if ((enabled === true) !== state.enabled) writeVocabularyFile(file, { ...state, enabled: enabled === true });
+    },
+    save(from, to) {
+      const alias = normalizeAlias(from, to);
+      if (!alias) throw new LocalizedError(msg("vocabulary.aliases.invalid"));
+      migrate();
+      const state = read();
+      if (state.aliases.some((entry) => entry.from === alias.from && entry.to === alias.to)) return;
+      if (state.aliases.length >= MAX_TERMS) throw new LocalizedError(msg("vocabulary.full", { max: MAX_TERMS }));
+      writeVocabularyFile(file, { ...state, aliases: [...state.aliases, { ...alias, enabled: true }] });
+    },
+    change(from, to, enabled) {
+      migrate();
+      const state = read();
+      const match = (entry) => entry.from === from && entry.to === to;
+      if (!state.aliases.some(match)) return;
+      const aliases =
+        enabled === null
+          ? state.aliases.filter((entry) => !match(entry))
+          : state.aliases.map((entry) => (match(entry) ? { ...entry, enabled: enabled === true } : entry));
+      writeVocabularyFile(file, { ...state, aliases });
+    },
+  };
+}
+
 /**
  * @param {string} file 词典文件（storage/paths.mjs 的 vocabularyFile）
  */
 export function openVocabulary(file) {
   /** 上次读到的：文件没变（修改时间和大小都一样）就不再读。自己写过之后记下写进去的 */
   let cached = null;
+  const empty = { terms: Object.freeze([]), legacy: null };
 
   /** @param {{ fresh?: boolean }} [options] fresh：不看缓存，改词典之前用，免得基于旧的内容写回去 */
   function read({ fresh = false } = {}) {
     if (!existsSync(file)) {
       cached = null;
-      return [];
+      return empty;
     }
-    const { mtimeMs, size } = statSync(file);
-    const version = `${mtimeMs}:${size}`;
-    if (!fresh && cached?.version === version) return cached.terms;
+    const { ino, mtimeMs, size } = statSync(file);
+    const version = `${ino}:${mtimeMs}:${size}`;
+    if (!fresh && cached?.version === version) return cached;
     let text;
     try {
       text = readFileSync(file, "utf8");
@@ -100,22 +190,20 @@ export function openVocabulary(file) {
       seen.add(termKey(term));
       terms.push(term);
     }
-    cached = { version, terms: Object.freeze(terms) };
-    return cached.terms;
+    const legacy =
+      Object.hasOwn(stored, "aliases") || Object.hasOwn(stored, "aliasEnabled")
+        ? { aliases: stored.aliases, enabled: stored.aliasEnabled === true }
+        : null;
+    cached = { version, terms: Object.freeze(terms), legacy };
+    return cached;
   }
 
-  function write(terms) {
-    const temporary = `${file}.${process.pid}.tmp`;
-    try {
-      mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-      writeFileSync(temporary, `${JSON.stringify({ terms }, null, 2)}\n`, { mode: 0o600 });
-      replaceFile(temporary, file);
-    } catch (error) {
-      rmSync(temporary, { force: true });
-      throw new LocalizedError(msg("vocabulary.unwritable", { file, reason: fileReason(error) }), { cause: error });
-    }
-    const { mtimeMs, size } = statSync(file);
-    cached = { version: `${mtimeMs}:${size}`, terms: Object.freeze([...terms]) };
+  function write(terms, legacy = cached?.legacy ?? null) {
+    writeVocabularyFile(file, {
+      terms,
+      ...(legacy && { aliases: legacy.aliases, aliasEnabled: legacy.enabled }),
+    });
+    cached = null;
   }
 
   /** 规整并检查一个要加进来的词：有问题照实说 */
@@ -132,7 +220,12 @@ export function openVocabulary(file) {
 
   return {
     /** 词典里的词，按先后。文件坏了抛 LocalizedError，不当成空词典 */
-    terms: () => read(),
+    terms: () => read().terms,
+    legacyCorrections: () => read().legacy,
+    removeLegacyCorrections() {
+      const { legacy, terms } = read({ fresh: true });
+      if (legacy) write(terms, null);
+    },
 
     /**
      * 加一个词。手写和导入放在最前面（先送进模型的是这些）；
@@ -142,7 +235,7 @@ export function openVocabulary(file) {
      * @returns {string} 规整后的写法
      */
     add(raw, position = "start") {
-      const terms = read({ fresh: true });
+      const { terms } = read({ fresh: true });
       const term = checked(raw);
       const existing = indexOf(terms, term);
       if (existing !== -1) throw new LocalizedError(msg("vocabulary.duplicate", { term: terms[existing] }));
@@ -153,7 +246,7 @@ export function openVocabulary(file) {
 
     /** 改一个词，位置不变。只改大小写也算改。@returns 规整后的写法 */
     update(previous, raw) {
-      const terms = read({ fresh: true });
+      const { terms } = read({ fresh: true });
       const at = indexOf(terms, previous);
       if (at === -1) throw new LocalizedError(msg("vocabulary.notFound", { term: previous }));
       const term = checked(raw);
@@ -168,7 +261,7 @@ export function openVocabulary(file) {
      * @returns {{ removed: number, missing: string[] }} 删了几个；哪些本来就不在词典里（原样）
      */
     remove(list) {
-      const terms = read({ fresh: true });
+      const { terms } = read({ fresh: true });
       const present = new Set(terms.map(termKey));
       const missing = list.filter((term) => !present.has(termKey(normalizeTerm(term))));
       const gone = new Set(list.map((term) => termKey(normalizeTerm(term))));
@@ -182,7 +275,7 @@ export function openVocabulary(file) {
      * @param {string} text 导入的文件内容（一列的 CSV，或一行一个词）
      */
     preview(text) {
-      const terms = read();
+      const { terms } = read();
       const parsed = parseTermList(text);
       const fresh = parsed.terms.filter((term) => indexOf(terms, term) === -1);
       return {
@@ -200,7 +293,7 @@ export function openVocabulary(file) {
      * @returns {number} 加了几个
      */
     importTerms(list) {
-      const terms = read({ fresh: true });
+      const { terms } = read({ fresh: true });
       const seen = new Set(terms.map(termKey));
       const fresh = [];
       for (const raw of list) {

@@ -95,9 +95,12 @@ func paste(id: Int, text: String) {
         }
         let saved = snapshotPasteboard(pasteboard)
         writeTransientText(pasteboard, text)
+        let transientChange = pasteboard.changeCount
         postCommandV()
         DispatchQueue.main.asyncAfter(deadline: .now() + restoreDelay) {
-            restorePasteboard(pasteboard, from: saved)
+            if pasteboard.changeCount == transientChange {
+                restorePasteboard(pasteboard, from: saved)
+            }
             emit(["event": "pasted", "id": id, "ok": true])
             finished()
         }

@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { actionOf } from "../hotkeys/actions.mjs";
 import { msg } from "../i18n/index.mjs";
@@ -9,6 +9,13 @@ import { findLanguage } from "../languages.mjs";
 
 /** audio_id 会拼进文件名，只接受页面用 crypto.randomUUID() 生成的那种格式 */
 const AUDIO_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const EMPTY_NOTICES = new Map([
+  ["transcript_empty", "unrecognized"],
+  ["polisher_no_content", "polisherNoContent"],
+  ["polisher_empty", "polisherEmpty"],
+  ["cleaned_empty", "cleanedEmpty"],
+  ["transcript_suspect", "suspect"],
+]);
 
 function checkRecording({ audioId, durationSeconds, audio }) {
   if (typeof audioId !== "string" || !AUDIO_ID.test(audioId)) throw new TypeError("audioId 不是 UUID");
@@ -49,15 +56,26 @@ export function createDelivery({ recordingsDir, history, paste, writeClipboard, 
     const bytes = ArrayBuffer.isView(audio)
       ? new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)
       : new Uint8Array(audio);
-    writeFileSync(join(recordingsDir, audioFile), bytes);
-    history.add({
-      id: payload.audioId,
-      ...feature,
-      duration: payload.durationSeconds,
-      audioFile,
-      createdAt: now().toISOString(),
-      ...fields,
-    });
+    const path = join(recordingsDir, audioFile);
+    const fd = openSync(path, "wx", 0o600);
+    try {
+      try {
+        writeFileSync(fd, bytes);
+      } finally {
+        closeSync(fd);
+      }
+      history.add({
+        id: payload.audioId,
+        ...feature,
+        duration: payload.durationSeconds,
+        audioFile,
+        createdAt: now().toISOString(),
+        ...fields,
+      });
+    } catch (error) {
+      rmSync(path, { force: true });
+      throw error;
+    }
   };
 
   return {
@@ -69,7 +87,7 @@ export function createDelivery({ recordingsDir, history, paste, writeClipboard, 
     async completed(payload) {
       if (typeof payload.text !== "string") throw new TypeError("text 不是字符串");
       record(payload, { status: "completed", refinedText: payload.text, error: null });
-      if (payload.text === "") return { notice: msg("delivery.silent") };
+      if (payload.text === "") return { notice: msg(`delivery.${EMPTY_NOTICES.get(payload.reason) ?? "silent"}`) };
       try {
         const result = await paste(payload.text);
         if (result.ok) return { notice: null };

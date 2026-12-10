@@ -40,7 +40,7 @@ import { createLocalModels, freeBytesAt } from "../models/library.mjs";
 import { presetsFor } from "../models/presets.mjs";
 import { createMove, settleMove } from "../move/index.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
-import { describeRoute, keyVendorOf, MODES, taskProblem } from "../server/modes.mjs";
+import { describeRoute, keyVendorOf, MODES, taskProblem, usesLocalModel } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { OUTPUT_SCRIPTS } from "../server/tasks/dictate/index.mjs";
 import { findTask } from "../server/tasks/index.mjs";
@@ -60,7 +60,7 @@ import {
   saveSetting,
   unsetSetting,
 } from "../storage/settings.mjs";
-import { openVocabulary, readImportFile } from "../storage/vocabulary.mjs";
+import { openCorrections, openVocabulary, readImportFile } from "../storage/vocabulary.mjs";
 import { toHex } from "../themes/color.mjs";
 import { themeCss } from "../themes/contract.mjs";
 import { findTheme, THEMES } from "../themes/index.mjs";
@@ -68,6 +68,7 @@ import { createUpdates } from "../update/index.mjs";
 import { estimateTime } from "../usage/estimate.mjs";
 import { dayKey, insights } from "../usage/insights.mjs";
 import { usageReport } from "../usage/report.mjs";
+import { MAX_INSERTED, pasteAnchor } from "../vocabulary/learn.mjs";
 import { MAX_TERM_LENGTH, MAX_TERMS } from "../vocabulary/terms.mjs";
 import { appMenuTemplate } from "./app-menu.mjs";
 import { createDelivery } from "./delivery.mjs";
@@ -86,6 +87,7 @@ import { describePlaza, loadPriceBook } from "./model-plaza.mjs";
 import { createModeSwitch } from "./modes.mjs";
 import { MOVE_TO, startMoveWindow } from "./move-window.mjs";
 import { floatAboveAll, floatingWindowOptions, showAboveAll } from "./on-top.mjs";
+import { betaVersionOf } from "./release-channel.mjs";
 import { createRerun, recordingOf } from "./rerun.mjs";
 import { startService } from "./service.mjs";
 import { createSessionGate } from "./session-gate.mjs";
@@ -296,6 +298,8 @@ if (WINDOWS) app.setAppUserModelId("com.lt2236465917-design.ohaa");
 // 所有东西都放在 paths.mjs 定的那一个目录里，命令行和这里用同一处。Electron 默认会按应用名在
 // ~/Library/Application Support 下另开一个目录放 Chromium 的缓存和状态，把它也收进来，和我们的数据分开放
 if (PRELUDE === null) app.setPath("userData", PATHS.cacheDir);
+const BETA_VERSION = app.isPackaged ? betaVersionOf(app.getAppPath()) : null;
+const APP_VERSION = BETA_VERSION ?? app.getVersion();
 
 /**
  * Windows 上装好的那一份：程序在家目录 versions 下某一个版本里。没有单独的"应用"：命令行起的、开始菜单起的都是它，
@@ -437,7 +441,7 @@ async function main() {
   // 这样只要通道连得上，文件里记的就一定是通道那头的进程
   writeFileSync(PATHS.pidFile, `${process.pid}\n`);
   // 0.1 版的数据在别处。平时是 ohaa 命令在启动之前搬好的；直接双击应用启动时由这里搬
-  await migrateLegacyData({ paths: PATHS, log });
+  if (!process.env.OHAA_E2E_OUT) await migrateLegacyData({ paths: PATHS, log });
   // 0.7.0 及以前 App 另存的那份 key 搬进 App 和命令行共用的文件
   adoptAppKeys({ paths: PATHS, log });
 
@@ -467,17 +471,31 @@ async function main() {
   });
   /** 用户的词典：只存在本机。内置服务每次听写读一次（命令行改了文件也读得到），词典页增删改都经这里 */
   const vocabulary = openVocabulary(PATHS.vocabularyFile);
+  const corrections = openCorrections(PATHS.correctionsFile, { vocabulary, defaultEnabled: BETA_VERSION !== null });
+  try {
+    corrections.migrate();
+  } catch (error) {
+    log.warn("corrections_migration_failed", { error: error?.problem?.key ?? error?.code ?? error?.name });
+  }
+  function aliasSettings() {
+    try {
+      return corrections.settings();
+    } catch {
+      return { aliases: [], enabled: false };
+    }
+  }
   // 版本检查和更新（app/updates.mjs，内核在 src/update）：设置 › 通用里那一行、菜单栏的提醒
   const appUpdates = createAppUpdates({
     updates: createUpdates({
       paths: PATHS,
       env: process.env,
       packageDir: app.getAppPath(),
-      version: app.getVersion(),
+      version: APP_VERSION,
       instance: createInstance({ paths: PATHS }),
       stdio: "ignore",
     }),
-    version: app.getVersion(),
+    version: APP_VERSION,
+    beta: BETA_VERSION !== null,
     launch: launchUpdate,
     onChange: () => setupChanged(),
     log,
@@ -501,6 +519,11 @@ async function main() {
         // 录音时的预览只有本机识别能做；关着时服务端连排都不排。换了调 service.setLivePreview
         livePreview: SETTINGS.livePreview.value === "on",
         vocabulary: vocabulary.terms,
+        asrPolicy: BETA_VERSION ? { retry: "echo-only", dynamic: false } : undefined,
+        aliases: () => {
+          const { aliases, enabled } = aliasSettings();
+          return enabled ? aliases : [];
+        },
       });
   const serverUrl = EXTERNAL_SERVER_URL ?? service.url;
   const e2e = process.env.OHAA_E2E_OUT ? await import("./e2e.mjs") : null;
@@ -548,7 +571,7 @@ async function main() {
   if (MIGRATED) log.info("settings_migrated", MIGRATED);
   logHotkeys("hotkeys_resolved");
   log.info("started", {
-    version: app.getVersion(),
+    version: APP_VERSION,
     hotkeys: chordStrings(hotkeys.chords),
     route: describeRoute(ROUTE),
     thinking: ROUTE.mode === "native" ? thinkingFor(PROVIDER) : null,
@@ -696,7 +719,9 @@ async function main() {
   /** 语音翻译译成哪几种（设置里的 translate.to），第一种是默认。同样每次现读 */
   const currentTranslateTo = () =>
     JSON.parse(resolveSettings({ file: PATHS.settingsFile, env: process.env })["translate.to"].value);
-  /** 听写成品的中文字形（设置里的 outputScript）。每次现读：设置里换了，下一次开口就按新的 */
+  const currentWindowContext = () =>
+    process.platform === "darwin" &&
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).windowContext.value === "on";
   const currentOutputScript = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).outputScript.value;
   /** 录音时要不要在悬浮条上显示暂定文字（设置里的 livePreview）。每次现读：设置里换了，下一次录音就按新的 */
   const currentLivePreview = () =>
@@ -819,7 +844,11 @@ async function main() {
     sentHotkeys = [];
     helperHotkeyProblems = [];
     setBarControls(false);
-    helper = startHelper(helperPaths(app.getAppPath()).binary, {
+    const binary =
+      process.platform === "darwin" && app.isPackaged
+        ? join(dirname(process.resourcesPath), "Helpers", "key-helper")
+        : helperPaths(app.getAppPath()).binary;
+    helper = startHelper(binary, {
       args: prompt ? [] : ["--no-prompt"],
       onEvent: (event) => {
         if (generation === helperGeneration) onHelperEvent(event);
@@ -1136,28 +1165,137 @@ async function main() {
     });
   }
 
-  handle("config:get", () => ({ serverUrl, hotkeys: hotkeys.chords, barControls, barHint: currentBarHint() }));
+  handle("config:get", () => ({
+    serverUrl,
+    hotkeys: hotkeys.chords,
+    barControls,
+    barHint: currentBarHint(),
+    captureDiagnostics: process.env.OHAA_CAPTURE_DIAGNOSTICS === "1",
+  }));
   // 悬浮条每次开口时现读的设置：设置页、命令行、手改文件改了，下一次说话就按新的
-  handle("bar:session-config", () => ({ translateTo: currentTranslateTo(), outputScript: currentOutputScript() }));
+  let aliasOffer = null;
+  let vocabularySession = 0;
+  let activeAudioId = null;
+  let deliveringAudioId = null;
+  let originalRecovery = null;
+  function clearOriginalRecovery() {
+    if (originalRecovery) clearTimeout(originalRecovery.timer);
+    originalRecovery = null;
+  }
+  handle("bar:session-config", (event, audioId) => {
+    if (event.sender !== bar.webContents) throw new Error("Invalid session sender");
+    clearOriginalRecovery();
+    vocabularyWatch.stop();
+    aliasOffer = null;
+    vocabularySession++;
+    activeAudioId = audioId;
+    deliveringAudioId = null;
+    return { translateTo: currentTranslateTo(), outputScript: currentOutputScript() };
+  });
+  handle("bar:window-context", async (event, audioId) => {
+    if (
+      event.sender !== bar.webContents ||
+      !audioId ||
+      activeAudioId !== audioId ||
+      secureInput ||
+      !currentWindowContext()
+    )
+      return "";
+    const text = await helper?.windowContext();
+    return activeAudioId === audioId && !secureInput && currentWindowContext() ? (text ?? "") : "";
+  });
+  ipcMain.on("dictation:cancel", (event, audioId) => {
+    if (event.sender !== bar.webContents) return;
+    if (activeAudioId === audioId || deliveringAudioId === audioId) {
+      vocabularySession++;
+      activeAudioId = null;
+      deliveringAudioId = null;
+    }
+    if (originalRecovery?.audioId === audioId) clearOriginalRecovery();
+  });
+  ipcMain.on("dictation:timings", (event, timing) => {
+    if (event.sender !== bar.webContents || process.env.OHAA_CAPTURE_DIAGNOSTICS !== "1") return;
+    const fields = ["micReady", "firstSignal", "firstChunk", "stopRequested", "lastChunk", "deliveryComplete"];
+    const milliseconds = Object.fromEntries(
+      fields.filter((key) => Number.isFinite(timing?.[key])).map((key) => [key, Math.round(timing[key])]),
+    );
+    log.info("capture_timings", milliseconds);
+  });
   const vocabularyWatch = createVocabularyWatch({
     readField: () => helper.field(),
     secure: () => secureInput,
     known: (term) => alreadyKnown(vocabulary.terms(), term),
     offer: (term) => tellBar("vocab:offer", term),
+    offerAlias: (alias) => {
+      const { enabled, aliases } = aliasSettings();
+      if (!enabled || aliases.some(({ from, to }) => from === alias.from && to === alias.to)) return;
+      aliasOffer = { ...alias, expires: Date.now() + 8_000 };
+      tellBar("vocab:offer", alias);
+    },
     log,
   });
-  handle("dictation:deliver", async (_event, payload) => {
-    const result = await delivery.completed(payload);
+  handle("dictation:deliver", async (event, payload) => {
+    if (event.sender !== bar.webContents || activeAudioId !== payload.audioId) return { notice: null };
+    const generation = vocabularySession;
+    let anchor = null;
+    if (
+      !secureInput &&
+      service &&
+      usesLocalModel(service.route) &&
+      payload.kind === "dictate" &&
+      typeof payload.text === "string" &&
+      payload.text.length > 0 &&
+      payload.text.length <= MAX_INSERTED &&
+      /[A-Za-z]/.test(payload.text) &&
+      aliasSettings().enabled
+    ) {
+      try {
+        anchor = pasteAnchor(await helper.field({ timeoutMs: 150 }));
+      } catch {
+        // 获取选区失败时仍然交付听写结果。
+      }
+    }
+    if (activeAudioId !== payload.audioId || generation !== vocabularySession) return { notice: null };
+    deliveringAudioId = payload.audioId;
+    activeAudioId = null;
+    const result = await delivery.completed(payload).finally(() => {
+      if (deliveringAudioId === payload.audioId) deliveringAudioId = null;
+    });
     // 只记长度：成品是用户说的话，不进日志。贴上了才看用户有没有改一个词
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
-    if (result.notice === null && payload.text !== "") vocabularyWatch.pasted(payload.text);
+    if (generation === vocabularySession && activeAudioId === null && result.notice === null && payload.text !== "") {
+      vocabularyWatch.pasted(payload.text, anchor);
+    }
     historyChanged();
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
-    return result;
+    const canRecover =
+      barControls &&
+      generation === vocabularySession &&
+      payload.kind === "dictate" &&
+      payload.text === "" &&
+      typeof payload.recovery === "string" &&
+      payload.recovery.trim() !== "";
+    if (canRecover) {
+      originalRecovery = {
+        audioId: payload.audioId,
+        text: payload.recovery,
+        timer: setTimeout(clearOriginalRecovery, 8_000),
+      };
+    }
+    return { ...result, canRecover };
   });
-  handle("dictation:failed", (_event, payload) => {
+  handle("dictation:copy-recovery", (event, audioId) => {
+    if (event.sender !== bar.webContents || !originalRecovery || originalRecovery.audioId !== audioId) return false;
+    const { text } = originalRecovery;
+    clearOriginalRecovery();
+    clipboard.writeText(text);
+    return true;
+  });
+  handle("dictation:failed", (event, payload) => {
+    if (event.sender !== bar.webContents || activeAudioId !== payload.audioId) return;
+    activeAudioId = null;
     delivery.failed(payload);
-    log.warn("dictation_failed", { audio_id: payload.audioId, error: payload.error });
+    log.warn("dictation_failed", { audio_id: payload.audioId });
     historyChanged();
     e2e?.onFinished({ failed: payload.error });
   });
@@ -1192,7 +1330,7 @@ async function main() {
   handle("usage:report", () => usageReport(history, { now: new Date() }));
   // 首页的口述统计只数说话的功能（录音会话的动作：语音输入、语音翻译），花费另算、都记
   handle("insights:get", () => insights(history.dictations({ kinds: SPOKEN_ACTIONS }), { now: new Date() }));
-  handle("app:info", () => ({ version: app.getVersion(), hotkeys: hotkeys.chords }));
+  handle("app:info", () => ({ version: APP_VERSION, hotkeys: hotkeys.chords }));
   handle("app:open-homepage", () => shell.openExternal(HOMEPAGE));
   // 设置 › 通用的"软件更新"：检查、开始更新。进行到哪了跟着 setup:get 一起给（update）
   handle("update:check", () => appUpdates.check());
@@ -1257,6 +1395,7 @@ async function main() {
     const route = service?.route ?? ROUTE;
     return {
       terms,
+      corrections: aliasSettings(),
       problem,
       file: PATHS.vocabularyFile,
       limits: { maxTerms: MAX_TERMS, maxTermLength: MAX_TERM_LENGTH },
@@ -1287,6 +1426,37 @@ async function main() {
     logged("add", (_event, term, position) =>
       vocabulary.add(textArg(term, "要添加的词"), position === "end" ? "end" : "start"),
     ),
+  );
+  handle(
+    "vocabulary:confirm-alias",
+    logged("confirm-alias", (event, from, to) => {
+      if (
+        event.sender !== bar.webContents ||
+        secureInput ||
+        !aliasSettings().enabled ||
+        !aliasOffer ||
+        aliasOffer.from !== from ||
+        aliasOffer.to !== to ||
+        aliasOffer.expires <= Date.now()
+      )
+        return;
+      aliasOffer = null;
+      corrections.save(from, to);
+    }),
+  );
+  handle(
+    "vocabulary:enable-aliases",
+    logged("enable-aliases", (_event, enabled) => {
+      corrections.enable(enabled);
+      if (!enabled) {
+        aliasOffer = null;
+        vocabularyWatch.stop();
+      }
+    }),
+  );
+  handle(
+    "vocabulary:change-alias",
+    logged("change-alias", (_event, from, to, enabled) => corrections.change(from, to, enabled)),
   );
   handle(
     "vocabulary:update",
@@ -1334,6 +1504,7 @@ async function main() {
       barHint: currentBarHint(),
       // 录音时在悬浮条上预览暂定文字：只有本机识别有，云端没有
       livePreview: currentLivePreview(),
+      windowContext: currentWindowContext(),
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
@@ -1351,7 +1522,7 @@ async function main() {
       home: PATHS.home,
       // 给人看数据目录时把家目录写成 ~：只有 Mac 这么写，Windows 上没有 ~ 的说法，不给
       userHome: process.platform === "darwin" ? homedir() : null,
-      version: app.getVersion(),
+      version: APP_VERSION,
       update: appUpdates.describe(),
       // 正在用 key 的那一家；数据隐私模式不用 key，是 null
       provider: provider() ? describeVendor(provider()) : null,
@@ -1643,7 +1814,12 @@ async function main() {
     const variable = overridingEnv("dockIcon", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
-  // 设置 › 通用：听写成品的中文字形。悬浮条每次开口现读，下一次说话就按新的
+  handle("setup:set-window-context", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "windowContext", wanted === true ? "on" : "off");
+    setupChanged();
+    const variable = overridingEnv("windowContext", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
   handle("setup:set-output-script", (_event, wanted) => {
     saveSetting(PATHS.settingsFile, "outputScript", wanted);
     log.info("output_script_changed", { outputScript: currentOutputScript() });
@@ -1920,7 +2096,7 @@ async function main() {
         { type: "separator" },
         { label: t("tray.settings"), accelerator: "CmdOrCtrl+,", click: () => showHub({ pane: "last" }) },
         { type: "separator" },
-        { label: t("tray.version", { version: app.getVersion() }), enabled: false },
+        { label: t("tray.version", { version: APP_VERSION }), enabled: false },
         // 有新版本：点了打开设置的高级页，更新按钮在那里
         ...(update.available && update.progress?.state !== "running"
           ? [
@@ -1991,7 +2167,7 @@ async function main() {
     const native = route?.mode === "native";
     return {
       pid: process.pid,
-      version: app.getVersion(),
+      version: APP_VERSION,
       startedAt,
       // 启动时要等 key 验证完、麦克风的授权框有了回应，才算准备好
       starting: !startupChecked,

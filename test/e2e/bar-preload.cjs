@@ -12,6 +12,7 @@ const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
 /** 页面注册的回调按频道存着，__emit 按频道发 */
 const listeners = new Map();
+let captured = [];
 const on = (channel) => (callback) => {
   const list = listeners.get(channel) ?? [];
   list.push(callback);
@@ -37,7 +38,10 @@ contextBridge.exposeInMainWorld("ohaa", {
   reportFailure: async () => ({}),
   addTerm: async (term) => term,
   setBarVisible: () => {},
-  captureBarInput: () => {},
+  captureBarInput: (regions) => {
+    captured = regions ?? [];
+  },
+  __captured: () => captured,
   onInput: on("input"),
   onNotice: on("notice"),
   onVocabOffer: on("vocab"),

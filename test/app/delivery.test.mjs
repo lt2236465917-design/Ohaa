@@ -18,13 +18,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function setup(paste = async () => ({ ok: true, reason: null })) {
+function setup(paste = async () => ({ ok: true, reason: null }), add = (rows, row) => rows.push(row)) {
   const rows = [];
   const pasted = [];
   const clipboard = [];
   const delivery = createDelivery({
     recordingsDir: join(dir, "Recordings"),
-    history: { add: (row) => rows.push(row) },
+    history: { add: (row) => add(rows, row) },
     paste: (text) => {
       pasted.push(text);
       return paste(text);
@@ -65,6 +65,24 @@ test("成品：存录音、记历史、贴出去", async () => {
     },
   ]);
   assert.deepEqual(pasted, ["我们后天开会。"]);
+});
+
+test("同一个录音只交付一次并保留第一份附件；写入历史失败会清理新附件", async () => {
+  const { delivery, rows, pasted } = setup();
+  await delivery.completed(payload());
+  await assert.rejects(delivery.completed(payload({ text: "重复结果", audio: Uint8Array.of(99).buffer })), {
+    code: "EEXIST",
+  });
+  assert.equal(rows.length, 1);
+  assert.deepEqual(pasted, [payload().text]);
+  const file = join(dir, "Recordings", `${AUDIO_ID}.webm`);
+  assert.deepEqual(readFileSync(file), Buffer.from(audio()));
+  const failed = setup(undefined, () => {
+    throw new Error("保存失败");
+  }).delivery;
+  const audioId = "09ef8c6f-f96a-455b-a881-37840c102047";
+  await assert.rejects(failed.completed(payload({ audioId })), /保存失败/);
+  assert.equal(existsSync(join(dir, "Recordings", `${audioId}.webm`)), false);
 });
 
 test("没有听到声音：记历史但不去贴", async () => {

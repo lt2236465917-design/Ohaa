@@ -18,7 +18,13 @@ const MAX_DURATION_MS = 540_000;
 
 // 页面的 lang 跟着界面语言：提示是 aria-live 的，读屏软件按它挑用哪种语言念
 localize();
-const { serverUrl, hotkeys: initialHotkeys, barControls, barHint: initialBarHint } = await window.ohaa.config();
+const {
+  serverUrl,
+  hotkeys: initialHotkeys,
+  barControls,
+  barHint: initialBarHint,
+  captureDiagnostics,
+} = await window.ohaa.config();
 /** 现在每个动作的热键（组合列表）。提示里写开始这一次的那个组合，按界面语言写 */
 let hotkeys = initialHotkeys;
 let state = initialState;
@@ -34,6 +40,13 @@ function hintKeys() {
   return { keys: keycapsOf(chords[index] ?? chords[0]) };
 }
 const voice = new VoiceSocket(serverUrl);
+let recovery = null;
+let recoveryTimer = null;
+
+function dismissRecovery() {
+  recovery = null;
+  clearTimeout(recoveryTimer);
+}
 const ui = createBarUi({
   document,
   host: { setVisible: window.ohaa.setBarVisible, capture: window.ohaa.captureBarInput },
@@ -150,37 +163,75 @@ function showPreview(current, text) {
   ui.setPreview(text);
 }
 
+function captureMark(current, event) {
+  if (current.timing) current.timing[event] = performance.now() - current.pressedAt;
+}
+
+function reportCapture(current) {
+  if (current.timing) window.ohaa.captureTimings(current.timing);
+}
+
 function start() {
+  dismissRecovery();
   const current = {
     audioId: crypto.randomUUID(),
     recording: null,
     cancelled: false,
+    abort: new AbortController(),
     feature: null,
     state: null,
     ready: null,
     begun: null,
+    pressedAt: performance.now(),
+    timing: captureDiagnostics ? {} : null,
   };
   session = current;
   ui.setPreview(null);
   // 设置每次开口时现读：设置里换了目标语言，下一次就按新的
-  current.ready = window.ohaa.sessionConfig().then((config) => {
+  current.ready = window.ohaa.sessionConfig(current.audioId).then((config) => {
+    current.abort.signal.throwIfAborted();
     current.config = config;
     adopt(current, state.action, config);
   });
+  const context =
+    state.action === "dictate" && window.ohaa.platform === "darwin"
+      ? current.ready.then(() => window.ohaa.readWindowContext(current.audioId)).catch(() => "")
+      : Promise.resolve("");
   current.begun = current.ready.then(() =>
     voice.begin(current.audioId, {
       mode: current.feature.mode,
       configMode: current.feature.configMode,
       parameters: current.feature.parameters(current.state),
       onPartial: (text) => showPreview(current, text),
+      signal: current.abort.signal,
     }),
   );
+  current.contextReady = Promise.all([context, current.begun])
+    .then(([excerpt]) => {
+      if (!excerpt || session !== current || current.cancelled || current.feature.id !== "dictate") return;
+      voice.configure({
+        configMode: current.feature.configMode,
+        parameters: { ...current.feature.parameters(current.state), window_context: excerpt },
+      });
+    })
+    .catch(() => {}); // 上下文是可选项，连接失败仍走录音本身的错误处理。
   (async () => {
     await current.begun;
     const recording = await startRecording({
-      onChunk: (chunk) => voice.sendChunk(chunk),
-      onLevel: ui.level,
-      onError: (error) => dispatch({ type: "FAILED", message: describe(error) }),
+      onChunk: (chunk) => {
+        if (session === current) {
+          if (current.timing?.firstChunk === undefined) captureMark(current, "firstChunk");
+          captureMark(current, "lastChunk");
+          voice.sendChunk(chunk);
+        }
+      },
+      onLevel: (level) => {
+        if (level > 0 && current.timing?.firstSignal === undefined) captureMark(current, "firstSignal");
+        ui.level(level);
+      },
+      onError: (error) => {
+        if (session === current) dispatch({ type: "FAILED", message: describe(error) });
+      },
     });
     // 等麦克风的这一小段时间里用户可能已经取消了
     if (current.cancelled) {
@@ -188,6 +239,7 @@ function start() {
       return;
     }
     current.recording = recording;
+    captureMark(current, "micReady");
     maxDurationTimer = setTimeout(() => dispatch({ type: "MAX_DURATION" }), MAX_DURATION_MS);
     dispatch({ type: "MIC_READY" });
   })().catch((error) => {
@@ -240,38 +292,61 @@ function cancel() {
   clearTimeout(maxDurationTimer);
   if (!session) return;
   session.cancelled = true;
+  session.abort.abort();
+  window.ohaa.cancelDictation?.(session.audioId);
   session.recording?.cancel();
+  reportCapture(session);
   session = null;
-  voice.abandon();
+  voice.close();
   ui.setFeature({ chip: null, finishing: null });
 }
 
 async function stop() {
   clearTimeout(maxDurationTimer);
   const current = session;
-  session = null;
   let recorded = null;
   try {
+    captureMark(current, "stopRequested");
     recorded = await current.recording.stop();
+    if (session !== current) return;
     if (!recorded.hadSignal) {
-      voice.abandon();
+      voice.close();
       throw new LocalizedError(msg("bar.noSignal"));
     }
+    if (current.feature.id === "dictate") await current.contextReady;
+    if (session !== current || current.cancelled) return;
     const result = await voice.finish({ durationSeconds: recorded.durationSeconds });
-    const { notice } = await window.ohaa.deliver({
+    const audio = await recorded.blob.arrayBuffer();
+    if (session !== current) return;
+    const { notice, canRecover } = await window.ohaa.deliver({
       audioId: current.audioId,
       kind: current.feature.id,
       text: result.text,
+      ...(result.reason ? { reason: result.reason } : {}),
+      ...(result.recovery ? { recovery: result.recovery } : {}),
       ...current.feature.delivered(current.state, result),
       durationSeconds: recorded.durationSeconds,
-      audio: await recorded.blob.arrayBuffer(),
+      audio,
     });
+    if (session !== current) return;
+    captureMark(current, "deliveryComplete");
     dispatch({ type: "RESULT", message: notice });
+    if (controls && canRecover) {
+      recovery = { audioId: current.audioId };
+      ui.show(View.LEARN, t("bar.recover", { reason: t.text(notice) }));
+      recoveryTimer = setTimeout(() => {
+        dismissRecovery();
+        ui.show(View.HIDDEN);
+      }, 8_000);
+    }
   } catch (error) {
+    if (session !== current) return;
     console.error("这次听写失败", error);
     const message = describe(error);
     // 录音还在的话交给主进程存下来，失败了话也不会白说。历史里记的是这一刻界面上的那句话
     if (recorded) {
+      const audio = await recorded.blob.arrayBuffer();
+      if (session !== current) return;
       await window.ohaa
         .reportFailure({
           audioId: current.audioId,
@@ -279,14 +354,18 @@ async function stop() {
           ...current.feature.delivered(current.state, { text: "", source: null }),
           error: t.text(message),
           durationSeconds: recorded.durationSeconds,
-          audio: await recorded.blob.arrayBuffer(),
+          audio,
         })
         .catch((saveError) => console.error("失败记录没有存上", saveError));
     }
-    dispatch({ type: "FAILED", message });
+    if (session === current) dispatch({ type: "FAILED", message });
+  } finally {
+    if (session === current) {
+      reportCapture(current);
+      session = null;
+      ui.setFeature({ chip: null, finishing: null });
+    }
   }
-  // 这一次完了：胶囊收掉，下一次开口时不先画出这一次的语言（新的一次那时还没开始，session 是空的）
-  if (session === null) ui.setFeature({ chip: null, finishing: null });
 }
 
 // ---------- 来自主进程的事件 ----------
@@ -294,6 +373,25 @@ async function stop() {
 window.ohaa.onInput((input) => {
   // 胶囊上的点击（展开、选一项）由画面自己处理
   if (input.event === "click" && ui.click(input.id)) return;
+  if (recovery) {
+    const pending = eventTypeOf(input);
+    if (pending === "USER_CONFIRM" || pending === "USER_CANCEL") {
+      const { audioId } = recovery;
+      dismissRecovery();
+      ui.show(View.HIDDEN);
+      if (pending === "USER_CONFIRM") {
+        const failed = () => {
+          if (!session && state.phase === Phase.IDLE) ui.show(View.ERROR, t("bar.copyFailed"));
+        };
+        window.ohaa.copyRecovery(audioId).then((copied) => {
+          if (!copied) failed();
+        }, failed);
+      } else {
+        window.ohaa.cancelDictation?.(audioId);
+      }
+      return;
+    }
+  }
   if (offered) {
     if (input.event === "click" && input.id === "confirm") {
       acceptLearn();
@@ -333,6 +431,7 @@ window.ohaa.onNotice((message) => {
   // 权限之类的提醒只在空闲时显示，不打断正在进行的听写
   if (state.phase !== Phase.IDLE && state.phase !== Phase.ERROR) return;
   dismissLearn();
+  dismissRecovery();
   state = { ...state, message };
   ui.show(viewOf(state, state.phase), t.text(message));
 });
@@ -354,16 +453,18 @@ function acceptLearn() {
   dismissLearn();
   ui.show(View.HIDDEN);
   if (!term) return;
-  window.ohaa.addTerm(term, "end").catch((error) => console.warn("词典候选没加上", error));
+  const save =
+    typeof term === "string" ? window.ohaa.addTerm(term, "end") : window.ohaa.confirmAlias(term.from, term.to);
+  save.catch(() => ui.show(View.ERROR, t("vocabulary.aliases.saveFailed")));
 }
 
 window.ohaa.onVocabOffer((term) => {
   // 正在听的时候不插一嘴；没有辅助功能就点不了这两个按钮，也不问
-  if (!controls || (state.phase !== Phase.IDLE && state.phase !== Phase.ERROR)) return;
-  if (typeof term !== "string" || term === "") return;
+  if (!controls || recovery || (state.phase !== Phase.IDLE && state.phase !== Phase.ERROR)) return;
+  if (!(typeof term === "string" ? term : term?.from && term?.to)) return;
   dismissLearn();
   offered = term;
-  ui.show(View.LEARN, t("bar.learn", { term }));
+  ui.show(View.LEARN, typeof term === "string" ? t("bar.learn", { term }) : t("vocabulary.aliases.confirm", term));
   learnTimer = setTimeout(() => {
     if (offered !== term) return;
     dismissLearn();
@@ -375,8 +476,9 @@ let controls = barControls;
 window.ohaa.onBarControls((enabled) => {
   controls = enabled;
   ui.setControls(enabled);
-  if (!enabled && offered) {
+  if (!enabled && (offered || recovery)) {
     dismissLearn();
+    dismissRecovery();
     ui.show(View.HIDDEN);
   }
 });

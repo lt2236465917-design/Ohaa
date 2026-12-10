@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createTranslator, msg } from "../../../src/i18n/index.mjs";
+import { createTranslator } from "../../../src/i18n/index.mjs";
 import {
   controlsIn,
   HINT_LESSONS,
@@ -49,7 +49,7 @@ test("上方的那行提示：告诉人现在在干什么、按哪个键；键�
   const options = { keys: ["右⌥"] };
   assert.deepEqual(hintFor(View.STARTING, options, zh), ["打开麦克风…"]);
   assert.deepEqual(hintFor(View.RECORDING, options, zh), ["再按一下 ", { keys: ["右⌥"] }, " 完成"]);
-  assert.deepEqual(hintFor(View.FINISHING, options, zh), ["整理中"]);
+  assert.deepEqual(hintFor(View.FINISHING, options, zh), []);
   for (const view of [View.DONE, View.NOTICE, View.ERROR, View.HIDDEN])
     assert.deepEqual(hintFor(view, options, zh), []);
 });
@@ -87,15 +87,13 @@ test("哪个样子下哪个按钮点得动：打开麦克风时只能取消，�
   assert.deepEqual(controlsIn(View.STARTING), ["cancel"]);
   assert.deepEqual(controlsIn(View.RECORDING), ["cancel", "confirm"]);
   assert.deepEqual(controlsIn(View.LEARN), ["cancel", "confirm"]);
-  for (const view of [View.FINISHING, View.DONE, View.NOTICE, View.ERROR, View.HIDDEN]) {
+  assert.deepEqual(controlsIn(View.FINISHING), ["cancel"]);
+  for (const view of [View.DONE, View.NOTICE, View.ERROR, View.HIDDEN]) {
     assert.deepEqual(controlsIn(view), [], view);
   }
 });
 
-test("等成品时写功能自己的那句（语音翻译写翻译中）；功能的胶囊只在说话、等成品时画", () => {
-  const options = { keys: ["右⌥", "空格"], finishing: msg("bar.translating") };
-  assert.deepEqual(hintFor(View.FINISHING, options, zh), ["翻译中"]);
-  assert.deepEqual(hintFor(View.FINISHING, options, en), ["Translating"]);
+test("功能的胶囊只在说话、等成品时画", () => {
   assert.deepEqual(
     [View.STARTING, View.RECORDING, View.FINISHING, View.DONE, View.NOTICE, View.ERROR, View.HIDDEN].map(showsChip),
     [true, true, true, false, false, false, false],

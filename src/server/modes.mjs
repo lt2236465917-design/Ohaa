@@ -1,4 +1,5 @@
 import { LocalizedError, msg } from "../i18n/index.mjs";
+import { ECHO_ONLY_RETRY } from "./asr/candidates.mjs";
 import { createCloudTranscriber } from "./asr/cloud/transcriber.mjs";
 import { cloudTranscriberOf, findCloudTranscriber } from "./asr/cloud/vendors.mjs";
 import { findChatVendor, formatChatChoice } from "./chat/vendors.mjs";
@@ -36,6 +37,11 @@ import { createModelRefiner } from "./refine/refiner.mjs";
 /** 设置里没写时润色交给谁 */
 export const DEFAULT_POLISH = "deepseek";
 
+const retryMode = () => {
+  const value = process.env.OHAA_ASR_RETRY;
+  return value === ECHO_ONLY_RETRY ? ECHO_ONLY_RETRY : value === "1";
+};
+
 export const MODES = Object.freeze([
   Object.freeze({
     id: "native",
@@ -62,7 +68,7 @@ export const MODES = Object.freeze([
       return cloud && cloud.vendor !== polish.id ? [findCloudTranscriber(cloud.vendor), polish] : [polish];
     },
     describe: (route) => `${route.transcriber} → ${formatChatChoice(route.polish)}`,
-    async create({ route, keys, transcriber, log, onCall, decode, fetch }) {
+    async create({ route, keys, transcriber, log, onCall, decode, fetch, aliases, asrPolicy }) {
       const cloud = cloudTranscriberOf(route.transcriber);
       if (!cloud && !transcriber) throw new Error(`本地转写链路要先装好转写器（${route.transcriber}）`);
       const firstHop = cloud
@@ -83,6 +89,9 @@ export const MODES = Object.freeze([
         log,
         // 云端转写自己记账，本机转写这一笔由 local.mjs 记
         model: cloud ? null : route.transcriber,
+        retry: !cloud && (asrPolicy?.retry ?? retryMode()),
+        dynamic: !cloud && (asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1"),
+        aliases: cloud ? undefined : aliases,
         onCall,
         ...(decode ? { decode } : {}),
       });
@@ -102,7 +111,7 @@ export const MODES = Object.freeze([
     // 不要任何一家的 key
     keyVendors: () => [],
     describe: (route) => route.transcriber,
-    async create({ route, transcriber, log, onCall, decode }) {
+    async create({ route, transcriber, log, onCall, decode, aliases, asrPolicy }) {
       // 设置那一层已经只认本机模型（storage/settings.mjs），这里再守一道：数据隐私模式绝不往外发录音
       if (cloudTranscriberOf(route.transcriber)) {
         throw new Error(`数据隐私模式只用本机模型，不能交给云端（${route.transcriber}）`);
@@ -113,6 +122,9 @@ export const MODES = Object.freeze([
         polisher: null,
         log,
         model: route.transcriber,
+        retry: asrPolicy?.retry ?? retryMode(),
+        dynamic: asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1",
+        aliases,
         onCall,
         ...(decode ? { decode } : {}),
       });

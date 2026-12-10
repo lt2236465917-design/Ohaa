@@ -1,13 +1,32 @@
 import { Converter } from "opencc-js/cn2t";
 import { textFromModelOutput } from "./output.mjs";
 import { polishInput, polishPromptWith } from "./polish-prompt.mjs";
-import { nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
+import { NO_SPEECH_MARK, nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
+import { windowHints } from "./window-context.mjs";
 
 // 语音输入：他说什么，就写成他想打出来的那段字（删口头禅、改口，分段分点）。
 // 三种识别方式都能做，各步用的提示词和收尾都在这个目录里，别的任务不引用这里的东西。
 
 /** 成品只有一段字，没有另外要存的原文 */
 const done = (text) => ({ text, source: null });
+
+// 整理丢掉短词时，仅自动交付形状明确的数字、技术名词和常见命令。
+const CLEAR_SHORT_INPUT =
+  /^(?:[+-]?\d+(?:[.,:]\d+)*(?:%|％)?|[A-Z][A-Z0-9]+|[A-Za-z]+[A-Z][A-Za-z0-9]+|[A-Z][a-z]{2,}|(?:git|npm|pnpm|node|cd|ls|pwd|exit|yes|no|ok|hello)(?: [\w./-]+){0,2}|\d{1,8}[年月日号分秒])$/u;
+const FILLER = /^(?:Uh+|Um+|Hm+|Ah+|Er+|Eh+|Oh+|Na+|Ha+|None|Null)$/i;
+const SHORT_PUNCTUATION = /[。！？!?]$/u;
+
+function finishPolish(output, transcript = "") {
+  const text = textFromModelOutput(output, transcript);
+  if (text) return done(text);
+  const raw = transcript.trim();
+  if (!raw) return { ...done(""), reason: "transcript_empty" };
+  const short = raw.replace(SHORT_PUNCTUATION, "");
+  if (short.length <= 32 && !FILLER.test(short) && CLEAR_SHORT_INPUT.test(short)) return done(short);
+  const reason =
+    output?.trim() === NO_SPEECH_MARK ? "polisher_no_content" : output?.trim() ? "cleaned_empty" : "polisher_empty";
+  return { ...done(""), reason, recovery: raw };
+}
 
 /** 直出：录音交给听音频的模型 */
 const NATIVE = Object.freeze({
@@ -20,7 +39,7 @@ const NATIVE = Object.freeze({
 const POLISH = Object.freeze({
   system: (terms) => polishPromptWith(terms),
   input: polishInput,
-  finish: (output) => done(textFromModelOutput(output)),
+  finish: finishPolish,
 });
 
 /** 离线：转出来的文字去掉首尾空白直接交出，不经任何模型 */
@@ -48,7 +67,17 @@ function converterOf(script) {
 
 /** 这一步照原样收尾，再把成品转成要的字形 */
 const converted = (step, convert) =>
-  Object.freeze({ ...step, finish: (...args) => done(convert(step.finish(...args).text)) });
+  Object.freeze({
+    ...step,
+    finish(...args) {
+      const result = step.finish(...args);
+      return {
+        ...result,
+        text: convert(result.text),
+        ...(result.recovery ? { recovery: convert(result.recovery) } : {}),
+      };
+    },
+  });
 
 export const dictate = Object.freeze({
   id: "dictate",
@@ -59,16 +88,25 @@ export const dictate = Object.freeze({
   parameters: Object.freeze([]),
   steps: Object.freeze(["native", "polish", "transcribe"]),
   /** 不认识的字形抛错：服务端报成协议错误，不悄悄按简体做 */
-  bind({ output_script: script = "simplified" } = {}) {
+  bind({ output_script: script = "simplified", window_context: context } = {}) {
     if (!Object.hasOwn(SCRIPTS, script)) {
       throw new Error(`output_script 要是 ${OUTPUT_SCRIPTS.join(" / ")} 之一，现在是 ${JSON.stringify(script)}`);
     }
-    if (script === "simplified") return DICTATION;
+    const hints = windowHints(context);
+    const task = hints
+      ? {
+          ...DICTATION,
+          contextTerms: hints.terms,
+          native: { ...NATIVE, reminder: hints.reference + TASK_REMINDER },
+          polish: { ...POLISH, input: (transcript) => hints.reference + polishInput(transcript) },
+        }
+      : DICTATION;
+    if (script === "simplified") return task;
     const convert = converterOf(script);
     return Object.freeze({
-      id: "dictate",
-      native: converted(NATIVE, convert),
-      polish: converted(POLISH, convert),
+      ...task,
+      native: converted(task.native, convert),
+      polish: converted(task.polish, convert),
       transcribe: converted(TRANSCRIBE, convert),
     });
   },

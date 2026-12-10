@@ -22,6 +22,9 @@ private let copyWait: TimeInterval = 0.4
 private let lateCopyWait: TimeInterval = 1.5
 /// 问辅助功能的那条线：一次问一个
 private let axQueue = DispatchQueue(label: "ohaa.selection")
+// 只在 axQueue 上读写。标识随焦点输入框变化，不回传进程、窗口标题等信息。
+private var lastField: AXUIElement?
+private var fieldId = UUID().uuidString
 private let cKeyCode: CGKeyCode = 8
 
 // MARK: - 纯逻辑（tests/main.swift 测）
@@ -61,7 +64,7 @@ func selectionEvent(id: Int, text: String, rect: CGRect?, via: String, reason: S
 
 // MARK: - 辅助功能
 
-private func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
+func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
     return value
@@ -239,11 +242,24 @@ func field(id: Int) {
             return
         }
         let truncated = text.utf16.count > maxFieldUnits
-        emit(fieldEvent(
+        if lastField.map({ !CFEqual($0, focused) }) ?? true {
+            lastField = focused
+            fieldId = UUID().uuidString
+        }
+        var event = fieldEvent(
             id: id,
             text: clipSelection(text, limit: maxFieldUnits),
             reason: truncated ? "truncated" : nil,
             truncated: truncated
-        ))
+        )
+        event["fieldId"] = fieldId
+        if !truncated, let raw = attribute(focused, kAXSelectedTextRangeAttribute),
+           CFGetTypeID(raw as CFTypeRef) == AXValueGetTypeID() {
+            var range = CFRange()
+            if AXValueGetValue(unsafeBitCast(raw as CFTypeRef, to: AXValue.self), .cfRange, &range) {
+                event["selection"] = ["start": range.location, "length": range.length]
+            }
+        }
+        emit(event)
     }
 }

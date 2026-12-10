@@ -107,3 +107,19 @@ test("关掉时不记成崩溃", async () => {
   await new Promise((resolve) => setTimeout(resolve, 300));
   assert.equal(log.events.filter((e) => e.event === "transcriber_exited").length, 0);
 });
+
+test("放弃队列中的复听时不会让旧任务启动，下一条仍使用已装好的进程", async (t) => {
+  const log = recordingLog();
+  const transcriber = await spawn({ log });
+  t.after(() => transcriber.dispose());
+  const first = transcriber.transcribe(new Float32Array(10));
+  const abort = new AbortController();
+  // 这份音频一旦送到子进程就会令它退出，验证作废的复听确实没送过去。
+  const pending = transcriber.transcribe(new Float32Array(1), { signal: abort.signal });
+  abort.abort();
+  const next = transcriber.transcribe(new Float32Array(8));
+  await first;
+  await assert.rejects(pending, { name: "AbortError" });
+  assert.deepEqual(await next, { text: "fake-model:8" });
+  assert.equal(log.events.filter((event) => event.event === "transcriber_loaded").length, 1);
+});

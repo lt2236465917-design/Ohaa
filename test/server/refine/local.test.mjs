@@ -233,3 +233,23 @@ test("预览也按这一次的字形收尾：要繁体时条上不会先出现�
   // 没给任务（或者要的是简体）就照转写原样交出
   assert.deepEqual(await refiner.preview(Buffer.from("webm"), { mimeType: "audio/webm" }), { text: "设置" });
 });
+
+test("桌面热词只随本次听写进入本机预览与正式转写，并保留用户词典", async () => {
+  const seen = [];
+  const refiner = createLocalRefiner({
+    transcriber: {
+      transcribe: async (_samples, { vocabulary }) => {
+        seen.push([...vocabulary]);
+        return { text: "Atlas" };
+      },
+    },
+    log: { info() {}, error() {} },
+    decode: async () => new Float32Array(16_000),
+  });
+  const task = { id: "dictate", contextTerms: ["Atlas", "旧词"], transcribe: { finish: (text) => ({ text }) } };
+  const options = { task, vocabulary: ["旧词"], mimeType: "audio/webm" };
+  await refiner.preview(Buffer.alloc(1), options);
+  await refiner.refine(Buffer.alloc(1), options);
+  await refiner.refine(Buffer.alloc(1), { ...options, task: { ...task, contextTerms: undefined } });
+  assert.deepEqual(seen, [["旧词", "Atlas"], ["旧词", "Atlas"], ["旧词"]]);
+});

@@ -7,7 +7,7 @@ export const View = Object.freeze({
   HIDDEN: "hidden",
   STARTING: "starting", // 打开麦克风：声波伏着，一明一暗
   RECORDING: "recording", // 正在听：声波跟着声音动
-  FINISHING: "finishing", // 整理中：一道匀速滚过的波
+  FINISHING: "finishing", // 停止录音后显示处理状态
   DONE: "done", // 文字贴出去了：打个勾
   NOTICE: "notice", // 一句提示
   ERROR: "error", // 出错：图标加原因
@@ -48,21 +48,18 @@ export function viewOf(state, previousPhase) {
 /**
  * 条上方的那行提示。
  * @param {string} view
- * @param {{ keys: string[], shown?: boolean, finishing?: object | null }} options
- *   keys：开始这一次的那个组合的键帽，一个键一个；shown：设置里开着操作提示，关了哪个样子都不写；
- *   finishing：等成品时写的那句（功能自己的，语音翻译是"翻译中"），不给是"整理中"
+ * @param {{ keys: string[], shown?: boolean }} options
+ *   keys：开始这一次的那个组合的键帽，一个键一个；shown：设置里开着操作提示，关了哪个样子都不写
  * @param {Function} t 界面语言的翻译函数（src/i18n）。键在句子里的位置由各语言自己定
  * @returns {Array<string | { keys: string[] }>} 一段一段的：文字，或者一组要标成键帽的键（docs/hotkey-research.md 5.7）
  */
-export function hintFor(view, { keys, shown = true, finishing = null }, t) {
+export function hintFor(view, { keys, shown = true }, t) {
   if (!shown) return [];
   switch (view) {
     case View.STARTING:
       return [t("bar.opening")];
     case View.RECORDING:
       return t.parts("bar.recording", { key: { keys } });
-    case View.FINISHING:
-      return [finishing ? t.text(finishing) : t("bar.finishing")];
     default:
       return [];
   }
@@ -79,7 +76,7 @@ export const showsPreview = (view) => view === View.RECORDING;
 
 /** 这个样子下，条上哪几个按钮点得动 */
 export function controlsIn(view) {
-  if (view === View.STARTING) return ["cancel"];
+  if (view === View.STARTING || view === View.FINISHING) return ["cancel"];
   if (view === View.RECORDING || view === View.LEARN) return ["cancel", "confirm"];
   return [];
 }

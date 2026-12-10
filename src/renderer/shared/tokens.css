@@ -79,7 +79,7 @@
      inset、row 条本身的内边距和最小高度；两个按钮点不动时内边距加宽到 inset-wide
      top-gap 提示行里胶囊和提示之间 · menu 语言选单：离胶囊的缝（缝里也算选单）、最窄的宽、每项的内边距
      chip-gap 胶囊里字和 ⌄ 的距离（⌄ 往上提同一份）· keys-gap 提示里一个组合的几个键帽之间
-     preview 暂定文字那一轮固定的宽和内边距 · mid 声波区 · wave、think 两组竖条的间距，stroke 竖条的宽（也是伏着时圆点的直径）
+     preview 暂定文字那一轮固定的宽和内边距 · mid 声波区 · wave 声波竖条的间距，stroke 竖条的宽（也是伏着时圆点的直径）
      message 提示/出错那一行 · icon 圆按钮里的图标和出错的图标 · tick 语言选单选中项的勾 */
   --bar-bottom: 28px;
   --bar-radius: 20px;
@@ -97,7 +97,6 @@
   --bar-mid-width: 76px;
   --bar-mid-height: 22px;
   --bar-wave-gap: 2px;
-  --bar-think-gap: 3px;
   --bar-stroke: 3px;
   --bar-message-max: 340px;
   --bar-message-pad: 0 10px;

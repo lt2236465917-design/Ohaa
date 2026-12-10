@@ -12,6 +12,7 @@ const CHUNK_SECONDS = 3;
 export class VoiceSocket {
   #url;
   #socket = null;
+  #connecting = null;
   /** 当前这次录音：{ audioId, nextIndex, sending, failure, settle } */
   #current = null;
 
@@ -22,29 +23,44 @@ export class VoiceSocket {
   /** 用的时候才连，连着就复用。原版也是这样：空闲被断开后，下次按键再连 */
   async #connected() {
     if (this.#socket?.readyState === WebSocket.OPEN) return this.#socket;
+    if (this.#connecting) return this.#connecting.ready;
     const socket = new WebSocket(this.#url);
     socket.binaryType = "arraybuffer";
-    await new Promise((resolve, reject) => {
+    const connecting = { socket, ready: null };
+    this.#connecting = connecting;
+    connecting.ready = new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         socket.close();
         reject(new LocalizedError(msg("voice.connectTimeout")));
       }, CONNECT_TIMEOUT_MS);
       socket.addEventListener("open", () => {
         clearTimeout(timer);
-        resolve();
+        if (this.#connecting !== connecting) {
+          socket.close();
+          reject(new DOMException("Recording cancelled", "AbortError"));
+          return;
+        }
+        this.#socket = socket;
+        resolve(socket);
       });
-      socket.addEventListener("error", () => {
+      const failed = () => {
         clearTimeout(timer);
         reject(new LocalizedError(msg("voice.unreachable", { url: this.#url })));
-      });
+      };
+      socket.addEventListener("error", failed, { once: true });
+      socket.addEventListener("close", failed, { once: true });
+    }).finally(() => {
+      if (this.#connecting === connecting) this.#connecting = null;
     });
-    socket.addEventListener("message", (event) => this.#onMessage(event.data));
+    socket.addEventListener("message", (event) => {
+      if (this.#socket === socket) this.#onMessage(event.data);
+    });
     socket.addEventListener("close", () => {
-      if (this.#socket === socket) this.#socket = null;
+      if (this.#socket !== socket) return;
+      this.#socket = null;
       this.#fail(new LocalizedError(msg("voice.disconnected")));
     });
-    this.#socket = socket;
-    return socket;
+    return connecting.ready;
   }
 
   /**
@@ -54,8 +70,9 @@ export class VoiceSocket {
    * @param {{ mode?: string, configMode?: string, parameters?: object | null, onPartial?: ((text: string) => void) | null }} [options]
    *   不写是语音输入；onPartial 是录音时的暂定文字（本机识别才有），每次来一整条，取代上一条
    */
-  async begin(audioId, { mode = "voice_transcript", configMode, parameters = null, onPartial = null } = {}) {
+  async begin(audioId, { mode = "voice_transcript", configMode, parameters = null, onPartial = null, signal } = {}) {
     const socket = await this.#connected();
+    signal?.throwIfAborted();
     this.#current = { audioId, nextIndex: 1, sending: Promise.resolve(), failure: null, settle: null, onPartial };
     socket.send(
       JSON.stringify({
@@ -100,7 +117,9 @@ export class VoiceSocket {
       this.#socket.send(bytes);
     });
     // 发送失败记在这次录音上，finish 时一并报出来，不让它变成没人接的拒绝
-    current.sending = current.sending.catch((error) => this.#fail(error));
+    current.sending = current.sending.catch((error) => {
+      if (this.#current === current) this.#fail(error);
+    });
   }
 
   /**
@@ -113,25 +132,28 @@ export class VoiceSocket {
     if (!current) throw new Error("还没有开始录音就结束了");
     await current.sending;
     if (current.failure) {
-      this.#current = null;
+      if (this.#current === current) this.#current = null;
       throw current.failure;
     }
+    if (this.#current !== current) throw new DOMException("Recording cancelled", "AbortError");
     const result = new Promise((resolve, reject) => {
       current.settle = { resolve, reject };
     });
-    this.#socket.send(
-      JSON.stringify({
-        type: "end_audio",
-        audio_id: current.audioId,
-        total_duration: durationSeconds,
-        mode: "voice_transcript",
-      }),
-    );
-    const timer = setTimeout(
-      () => this.#fail(new LocalizedError(msg("voice.timeout", { seconds: timeoutMs / 1000 }))),
-      timeoutMs,
-    );
+    let timer;
     try {
+      this.#socket.send(
+        JSON.stringify({
+          type: "end_audio",
+          audio_id: current.audioId,
+          total_duration: durationSeconds,
+          mode: "voice_transcript",
+        }),
+      );
+      timer = setTimeout(() => {
+        if (this.#current !== current) return;
+        this.#fail(new LocalizedError(msg("voice.timeout", { seconds: timeoutMs / 1000 })));
+        this.close();
+      }, timeoutMs);
       return await result;
     } finally {
       clearTimeout(timer);
@@ -141,11 +163,15 @@ export class VoiceSocket {
 
   /** 丢弃当前这次录音。服务端在下一个 start_audio 或断开时清掉它那边的状态 */
   abandon() {
+    this.#fail(new DOMException("Recording cancelled", "AbortError"));
     this.#current = null;
   }
 
   close() {
+    this.#fail(new DOMException("Recording cancelled", "AbortError"));
     this.#current = null;
+    this.#connecting?.socket.close();
+    this.#connecting = null;
     this.#socket?.close();
     this.#socket = null;
   }
@@ -168,7 +194,12 @@ export class VoiceSocket {
         if (typeof value.text === "string" && value.text.length > 0) current.onPartial?.(value.text);
         break;
       case "audio_processing_completed":
-        current.settle?.resolve({ text: value.refined_text, source: value.source_text ?? null });
+        current.settle?.resolve({
+          text: value.refined_text,
+          source: value.source_text ?? null,
+          ...(typeof value.result_reason === "string" ? { reason: value.result_reason } : {}),
+          ...(typeof value.recovery_text === "string" ? { recovery: value.recovery_text } : {}),
+        });
         break;
       case "audio_processing_error":
       case "error":

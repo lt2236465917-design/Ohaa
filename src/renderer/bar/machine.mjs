@@ -115,8 +115,7 @@ export function transition(state, event) {
       return { state: idle(msg("bar.noHold")), actions: [Action.CANCEL] };
 
     case "USER_CANCEL":
-      // 用户不要这一次了。等成品时已经取消不了：录音已经交出去了
-      if (phase !== Phase.STARTING && phase !== Phase.RECORDING) return unchanged(state);
+      if (phase !== Phase.STARTING && phase !== Phase.RECORDING && phase !== Phase.FINISHING) return unchanged(state);
       return { state: idle(), actions: [Action.CANCEL, Action.CLEAR_HOLD_TIMER] };
 
     case "USER_CONFIRM":

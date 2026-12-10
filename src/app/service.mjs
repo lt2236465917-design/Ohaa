@@ -44,6 +44,8 @@ export async function startService({
   acceleration: initialAcceleration = "auto",
   localModelMemory = "resident",
   vocabulary = () => [],
+  aliases = () => [],
+  asrPolicy,
   livePreview: initialLivePreview = true,
   createRefiner = createModeRefiner,
   startLocal = startTranscriber,
@@ -193,7 +195,16 @@ export async function startService({
   };
 
   const build = (nextRoute, apiKey, keys, localFirstHop = transcriber) =>
-    createRefiner({ route: nextRoute, apiKey, keys, transcriber: localFirstHop, log, onCall: onModelCall });
+    createRefiner({
+      route: nextRoute,
+      apiKey,
+      keys,
+      transcriber: localFirstHop,
+      log,
+      onCall: onModelCall,
+      aliases,
+      asrPolicy,
+    });
 
   followRoute();
 

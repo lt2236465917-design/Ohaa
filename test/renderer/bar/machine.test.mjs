@@ -125,10 +125,11 @@ test("录音中取消（点 ✕ 或按 esc）：丢掉这次录音回到空闲�
   assert.deepEqual(transition(starting.state, { type: "KEY_UP" }), { state: starting.state, actions: [] });
 });
 
-test("取消只在说话的时候管用：等成品时取消不了，空闲和出错之后按了也没事", () => {
+test("等成品时也可取消，迟到的成品不会改变空闲状态", () => {
   const finishing = run("KEY_DOWN", "MIC_READY", "KEY_UP", "KEY_DOWN", "USER_CANCEL");
-  assert.equal(finishing.state.phase, Phase.FINISHING);
-  assert.deepEqual(finishing.steps.at(-1), []);
+  assert.deepEqual(finishing.state, initialState);
+  assert.deepEqual(finishing.steps.at(-1), [Action.CANCEL, Action.CLEAR_HOLD_TIMER]);
+  assert.deepEqual(transition(finishing.state, { type: "RESULT" }).state, initialState);
   assert.deepEqual(run("USER_CANCEL").state, initialState);
   const failed = run("KEY_DOWN", { type: "FAILED", message: "麦克风打不开" }, "USER_CANCEL");
   assert.equal(failed.state.phase, Phase.ERROR);

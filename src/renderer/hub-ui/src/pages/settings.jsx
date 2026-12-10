@@ -146,6 +146,28 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       }
                     />
                   </Row>
+                  {window.ohaa.platform === "darwin" && (
+                    <Row
+                      label={t("preferences.windowContext")}
+                      description={t("preferences.windowContextDesc")}
+                      descriptionTitle={t("settings.describe.windowContext")}
+                      wrapDescription
+                      htmlFor="window-context"
+                      note={notes.context}
+                    >
+                      <Switch
+                        id="window-context"
+                        checked={Boolean(setup.windowContext)}
+                        onCheckedChange={(value) =>
+                          change(
+                            "context",
+                            () => window.ohaa.setWindowContext(value),
+                            "preferences.windowContextFailed",
+                          )
+                        }
+                      />
+                    </Row>
+                  )}
                   <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
                     <ChoiceSelect
                       className={SELECT_W}
@@ -458,7 +480,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   );
 }
 
-function Row({ label, description, descriptionTitle, htmlFor, note, children }) {
+function Row({ label, description, descriptionTitle, wrapDescription = false, htmlFor, note, children }) {
   return (
     <div className="border-b border-border/70 py-3">
       <div className="flex items-center justify-between gap-4">
@@ -466,7 +488,7 @@ function Row({ label, description, descriptionTitle, htmlFor, note, children }) 
           {htmlFor ? <Label htmlFor={htmlFor}>{label}</Label> : <p className="text-sm font-medium">{label}</p>}
           {description ? (
             <p
-              className="truncate text-[length:var(--text-micro)] text-muted-foreground"
+              className={cn("text-[length:var(--text-micro)] text-muted-foreground", !wrapDescription && "truncate")}
               title={descriptionTitle ?? (typeof description === "string" ? description : undefined)}
             >
               {description}

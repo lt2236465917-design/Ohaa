@@ -31,8 +31,12 @@ contextBridge.exposeInMainWorld("ohaa", {
   setBarVisible: (visible) => ipcRenderer.send("bar:set-visible", visible),
   captureBarInput: (regions) => ipcRenderer.send("bar:capture", regions),
   // 每次开口时现读的设置（语音翻译译成哪几种）
-  sessionConfig: () => ipcRenderer.invoke("bar:session-config"),
+  sessionConfig: (audioId) => ipcRenderer.invoke("bar:session-config", audioId),
+  readWindowContext: (audioId) => ipcRenderer.invoke("bar:window-context", audioId),
+  cancelDictation: (audioId) => ipcRenderer.send("dictation:cancel", audioId),
+  captureTimings: (timing) => ipcRenderer.send("dictation:timings", timing),
   deliver: (payload) => ipcRenderer.invoke("dictation:deliver", payload),
+  copyRecovery: (audioId) => ipcRenderer.invoke("dictation:copy-recovery", audioId),
   reportFailure: (payload) => ipcRenderer.invoke("dictation:failed", payload),
 
   // 划词卡片（src/app/lookup/card-window.mjs）：主进程交来这一次的样子、截到的点击；页面报卡片多高、要截哪几块，
@@ -74,6 +78,9 @@ contextBridge.exposeInMainWorld("ohaa", {
 
   // 主窗口：词典（只存在本机）。改完由页面自己重读
   getVocabulary: () => ipcRenderer.invoke("vocabulary:get"),
+  confirmAlias: (from, to) => ipcRenderer.invoke("vocabulary:confirm-alias", from, to),
+  enableAliases: (enabled) => ipcRenderer.invoke("vocabulary:enable-aliases", enabled),
+  changeAlias: (from, to, enabled) => ipcRenderer.invoke("vocabulary:change-alias", from, to, enabled),
   addTerm: (term, position) => ipcRenderer.invoke("vocabulary:add", term, position),
   updateTerm: (previous, term) => ipcRenderer.invoke("vocabulary:update", previous, term),
   removeTerms: (terms) => ipcRenderer.invoke("vocabulary:remove", terms),
@@ -120,6 +127,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   resetHotkey: (action) => ipcRenderer.invoke("setup:reset-hotkey", action),
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),
   // 听写成品的中文字形：simplified、traditional-hk、traditional-tw
+  setWindowContext: (value) => ipcRenderer.invoke("setup:set-window-context", value),
   setOutputScript: (value) => ipcRenderer.invoke("setup:set-output-script", value),
   // 语音翻译译成哪几种（语言 id 的列表，第一种是默认）
   setTranslateTo: (languages) => ipcRenderer.invoke("setup:set-translate-to", languages),

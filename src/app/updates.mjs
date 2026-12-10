@@ -39,10 +39,22 @@ export function createAppUpdates({
   onChange,
   log,
   logFile,
+  beta = false,
   now = () => new Date(),
   every = setInterval,
   stopEvery = clearInterval,
 }) {
+  if (beta) {
+    const describe = () => ({ current: version, beta: true, available: false });
+    return {
+      describe,
+      check: async () => describe(),
+      afterLaunch: () => false,
+      start: () => {
+        throw new LocalizedError(msg("preferences.update.beta"));
+      },
+    };
+  }
   /** 最近一次检查的结果 */
   let check = null;
   let checking = false;

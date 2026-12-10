@@ -260,18 +260,16 @@ try {
     await sleep(100);
     return take();
   }
-  got = await probe({ id: 1, mods: [0x37], key: 0x31 });
-  check(
-    "probe 左 ⌘空格：被系统快捷键占了",
-    same(got, [{ event: "probed", id: 1, conflict: true, source: "symbolic" }]),
-    JSON.stringify(got),
-  );
-  got = await probe({ id: 2, mods: [0x3e], key: 0x31 });
-  check(
-    "probe 右 Control+空格：左右合并，也被占了",
-    same(got, [{ event: "probed", id: 2, conflict: true, source: "symbolic" }]),
-    JSON.stringify(got),
-  );
+  const activeSpaceModifiers = JSON.parse(await run(posterBinary, ["system-shortcuts"]));
+  for (const { id, mod, mask, label } of [
+    { id: 1, mod: 0x37, mask: 0x100, label: "左 ⌘空格" },
+    { id: 2, mod: 0x3e, mask: 0x1000, label: "右 Control+空格" },
+  ]) {
+    got = await probe({ id, mods: [mod], key: 0x31 });
+    const conflict = activeSpaceModifiers.includes(mask);
+    const expected = { event: "probed", id, conflict, ...(conflict && { source: "symbolic" }) };
+    check(`probe ${label}：与当前生效的系统表一致`, same(got, [expected]), JSON.stringify(got));
+  }
   got = await probe({ id: 3, mods: [0x3d], key: 0x69 });
   check("probe 右 Option+F13：没被占", same(got, [{ event: "probed", id: 3, conflict: false }]), JSON.stringify(got));
   got = await probe({ id: 4, mods: [0x3d] });

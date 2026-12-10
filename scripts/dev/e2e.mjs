@@ -47,6 +47,7 @@ const electron = createRequire(import.meta.url)("electron");
 const workDir = mkdtempSync(join(tmpdir(), "sm-e2e-"));
 const outPath = join(workDir, "result.json");
 const home = join(workDir, "home");
+const capture = process.env.OHAA_E2E_CAPTURE_DIR;
 const vocabulary = process.env.OHAA_E2E_VOCABULARY?.split(",")
   .map((term) => term.trim())
   .filter(Boolean);
@@ -115,7 +116,7 @@ child.on("exit", (code) => {
     }
     for (const [index, row] of rows.entries()) {
       const round = rounds > 1 ? `第 ${index + 1} 遍：` : "";
-      if (result.rounds[index]) console.log(`${round}松开后 ${result.rounds[index].ms} 毫秒出字`);
+      if (result.rounds[index]) console.log(`${round}按下停止键后 ${result.rounds[index].ms} 毫秒完成交付`);
       // 语音翻译（直接按的、升级来的）：历史里记着是翻译、原文和目标语言
       const action = process.env.OHAA_E2E_ACTION ?? "dictate";
       const kind = action === "upgrade" ? "translate" : action;
@@ -130,6 +131,10 @@ child.on("exit", (code) => {
         problems.push(`${round}录音文件没有存下来`);
       } else {
         console.log(`${round}录音 ${row.duration.toFixed(1)} 秒，文件 ${statSync(recording).size} 字节`);
+        if (capture) {
+          mkdirSync(capture, { recursive: true, mode: 0o700 });
+          cpSync(recording, join(capture, `round-${index + 1}.webm`), { force: false, errorOnExist: true });
+        }
       }
       // 记账：这一次听写调模型的账对得上这条历史。数据隐私模式只有本机转写那一笔：没有 token、不花钱
       const { usage } = row;

@@ -7,12 +7,12 @@
 import { controlsIn, hintFor, LINGER_MS, picksChip, showsChip, showsPreview, View } from "./bar-view.mjs";
 import { createWave, REST, WAVE_BARS } from "./wave.mjs";
 
-/** 整理中那道波有几根竖条 */
-const THINK_BARS = 11;
 /** 条淡出去要多久。和 bar.css 里 data-shown="false" 的过渡一样长 */
 const FADE_OUT_MS = 200;
 /** 按钮点得到的范围比看到的圆大一圈，正好撑满条的高度 */
 const HIT_SLOP = 6;
+// 原生窗口会穿透鼠标。灰色按钮单独吸收点击，迟到的事件也不会被下一次确认操作接走。
+const DISABLED_CONFIRM = "disabled-confirm";
 /** 系统开了"减弱动态效果"时，声波隔这么久才画一次 */
 const REDUCED_MOTION_MS = 200;
 
@@ -51,8 +51,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     return bars;
   };
   const waveBars = makeBars("wave", WAVE_BARS);
-  // 每根竖条错开一点起步，连起来才是一道滚过去的波
-  for (const [index, bar] of makeBars("think", THINK_BARS).entries()) bar.style.setProperty("--i", index);
+  const processing = document.getElementById("processing");
 
   /** 现在画着的样子。条收起来之后是 hidden */
   let view = View.HIDDEN;
@@ -109,7 +108,8 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   }
 
   function drawHint() {
-    const parts = hintFor(view, { ...keys, shown: hintShown, finishing }, t);
+    processing.textContent = view === View.FINISHING ? (finishing ? t.text(finishing) : t("bar.finishing")) : "";
+    const parts = hintFor(view, { ...keys, shown: hintShown }, t);
     hint.replaceChildren(
       ...parts.map((part) => {
         if (typeof part === "string") return part;
@@ -217,6 +217,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     // 胶囊点一下也展开（悬停没转过来时还有这条路）；展开着时每个选项都截
     if (choosable()) ids.push("chip", ...(chipOpen ? chip.options.map(({ id }) => `chip:${id}`) : []));
     const regions = ids.length > 0 ? ids.map(regionOf) : null;
+    if (controls && view === View.FINISHING) regions.push({ ...regionOf("confirm"), id: DISABLED_CONFIRM });
     const next = regions && JSON.stringify(regions);
     if (next === captured) return;
     captured = next;
@@ -278,6 +279,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
       }
       view = next;
       body.dataset.view = next;
+      buttons.confirm.ariaDisabled = String(!controlsIn(next).includes("confirm"));
       message.textContent = text ?? "";
       drawHint();
       drawChip();
@@ -311,6 +313,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
      * @returns {boolean} 处理了是 true；条上两个按钮的点击不归这里，是 false
      */
     click(id) {
+      if (id === DISABLED_CONFIRM) return true;
       if (id === "chip") {
         setChipOpen(!chipOpen);
         return true;

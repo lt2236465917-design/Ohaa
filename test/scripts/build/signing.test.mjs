@@ -57,7 +57,7 @@ test("Chromium 的几个 helper 照签名库的默认给，其余只给 JIT 和�
   for (const file of [
     "/x/Ohaa.app",
     "/x/Ohaa.app/Contents/Frameworks/Ohaa Helper.app",
-    "/x/Ohaa.app/Contents/Resources/app/build/key-helper",
+    "/x/Ohaa.app/Contents/Helpers/key-helper",
   ]) {
     assert.deepEqual(optionsForFile(file), { entitlements: ENTITLEMENTS });
   }

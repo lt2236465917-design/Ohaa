@@ -5,7 +5,16 @@
 // 钉上票据，这样的应用拿到别的 Mac 上也能直接打开，重新打包后权限和 key 也不用重给。都没配就是不带身份的本机签名。
 
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packager } from "@electron/packager";
@@ -17,11 +26,11 @@ import { APP_ENTRIES, MAC_APP_IGNORE, stageApp } from "./stage-app.mjs";
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
 
 /**
- * @param {{ packageDir: string, arch: "arm64" | "x64", out: string, signing: { identity: string, notaryProfile: string | null } | null }} options
+ * @param {{ packageDir: string, arch: "arm64" | "x64", out: string, signing: { identity: string, notaryProfile: string | null } | null, betaVersion?: string | null }} options
  *   packageDir：仓库根目录；out：打到哪个目录下（里面是 Ohaa-darwin-<芯片>/Ohaa.app）
  * @returns {Promise<string>} 应用的路径
  */
-export async function packageMacApp({ packageDir, arch, out, signing }) {
+export async function packageMacApp({ packageDir, arch, out, signing, betaVersion = null }) {
   const run = (command, args) => execFileSync(command, args, { cwd: packageDir, stdio: "inherit" });
   /** 应用名只在 package.json 的 productName 里写一次：钥匙串条目和应用包都跟着它 */
   const appName = readJson(join(packageDir, "package.json")).productName;
@@ -35,7 +44,13 @@ export async function packageMacApp({ packageDir, arch, out, signing }) {
   if (signing) useCodesignRetry();
   try {
     stageApp(packageDir, staging, APP_ENTRIES, arch);
+    if (betaVersion) {
+      const file = join(staging, "package.json");
+      const manifest = readJson(file);
+      writeFileSync(file, `${JSON.stringify({ ...manifest, ohaaBetaVersion: betaVersion }, null, 2)}\n`);
+    }
     [bundleDir] = await packager({
+      ...(betaVersion && { appVersion: betaVersion.split("-")[0] }),
       dir: staging,
       out,
       overwrite: true,
@@ -56,6 +71,14 @@ export async function packageMacApp({ packageDir, arch, out, signing }) {
       // 依赖在上面已经只装了运行时的那部分
       prune: false,
       ignore: MAC_APP_IGNORE,
+      // 在签名之前把原生助手放进 macOS 专用的嵌套代码目录。
+      afterCopy: [
+        ({ buildPath }) => {
+          const helpers = join(buildPath, "..", "..", "Helpers");
+          mkdirSync(helpers, { recursive: true });
+          renameSync(join(buildPath, "build", "key-helper"), join(helpers, "key-helper"));
+        },
+      ],
       // 原版 Electron 刚解开、还没改名和签名时，把用不到的界面语言删掉（slim.mjs）；之后整个应用一起签
       afterExtract: [({ buildPath }) => trimMacLocales(join(buildPath, "Electron.app"))],
       ...(existsSync(join(packageDir, "assets", "icon.icns")) ? { icon: join(packageDir, "assets", "icon.icns") } : {}),

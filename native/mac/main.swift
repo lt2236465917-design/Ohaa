@@ -118,6 +118,9 @@ Thread.detachNewThread {
                 continue
             }
             DispatchQueue.main.async { selection(id: id) }
+        case "window_context":
+            guard let id = object["id"] as? Int else { continue }
+            DispatchQueue.main.async { windowContext(id: id) }
         case "field":
             guard let id = object["id"] as? Int else {
                 emit(["event": "error", "message": "field 需要整数 id"])

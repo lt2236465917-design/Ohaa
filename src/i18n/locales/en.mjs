@@ -262,6 +262,8 @@ export default {
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
       outputScript:
         "Whether dictated Chinese comes out simplified or traditional: English, numbers, and Cantonese-only characters stay as they are",
+      windowContext:
+        "When you say a name on screen, Ohaa uses the spelling in your windows. Cloud models receive the reference text.",
       livePreview:
         "Whether the voice bar shows provisional text while you speak, updated every few seconds: only on-device recognition has this, and the finished result still comes out the usual way",
       dockIcon: "Whether Ohaa shows in the Mac Dock: on to show, off to stay in the menu bar only",
@@ -492,6 +494,11 @@ export default {
 
   delivery: {
     silent: "Didn't hear anything",
+    unrecognized: "No text recognized",
+    polisherNoContent: "Polishing found nothing to enter",
+    polisherEmpty: "Polishing returned no text",
+    cleanedEmpty: "Cleanup left no text to enter",
+    suspect: "Uncertain recognition. Try again",
     noAccessibility: "No Accessibility access: text copied, press ⌘V to paste",
     pasteFailed: "Couldn't paste: text copied, press ⌘V to paste",
     // 只有 Windows 有：系统不让模拟的按键进以管理员身份运行的窗口
@@ -511,6 +518,8 @@ export default {
     helperStopped: "Key listener stopped; {hotkey} won't work. Try restarting Ohaa",
     secureInput: "Secure input is on in another app, so some shortcuts won't work for now",
     learn: "Add “{term}” to the dictionary?",
+    recover: "Select ✓ to copy the transcript. {reason}",
+    copyFailed: "Couldn’t copy the transcript",
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "The window in front runs as administrator, so shortcuts won't work in it",
   },
@@ -927,6 +936,17 @@ export default {
   },
 
   vocabulary: {
+    aliases: {
+      title: "Personal spelling corrections",
+      enable: "Enable local spelling corrections",
+      description: "Confirm corrections after pasting. Saved pairs stay on this device.",
+      empty: "No saved corrections",
+      invalid: "Use a short English name on each side of the correction",
+      confirm: "Save “{from}” → “{to}” as a correction?",
+      saveFailed: "Couldn’t save the correction",
+      disableOne: "Disable",
+      enableOne: "Enable",
+    },
     title: "Dictionary",
     add: "Add",
     import: "Bulk import",
@@ -1057,6 +1077,10 @@ export default {
     barHint: "Key hint",
     barHintDesc: "Show how to finish above the bar",
     outputScript: "Output script",
+    windowContext: "Use on-screen spelling",
+    windowContextDesc:
+      "Dictation is more likely to spell names, products, and technical terms correctly when they appear on screen.",
+    windowContextFailed: "Could not change the on-screen spelling setting: {reason}",
     livePreview: "Live preview",
     livePreviewDesc: "Show text on the bar while you speak",
     livePreviewFailed: "Preview setting not changed: {reason}",
@@ -1111,6 +1135,7 @@ export default {
       failed: "The update didn't finish: {problem}",
       checkFailed: "Couldn't check: {problem}",
       retry: "Try again",
+      beta: "Internal beta · Updates are managed manually",
       fromSource: "Running from source · Update with git pull",
       startFailed: "Couldn't start the update: {reason}",
     },

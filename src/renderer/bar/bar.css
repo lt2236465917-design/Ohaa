@@ -246,7 +246,7 @@ body[data-shown="false"] .shell {
   width: var(--control-sm);
   height: var(--control-sm);
   border-radius: var(--radius-full);
-  /* 宽度和 margin 也过渡：finishing、done 时两个按钮连占位一起收掉，整条跟着 .shell 的宽度变化缩窄 */
+  /* 宽度和 margin 也过渡：done 时两个按钮连占位一起收掉，整条跟着 .shell 的宽度变化缩窄 */
   transition:
     opacity var(--dur-base) var(--ease-out),
     transform var(--dur-base) var(--ease-out),
@@ -283,7 +283,7 @@ body[data-controls="false"] .bar {
   justify-content: center;
 }
 
-/* ---------- 中间：声波、整理中的波、完成的勾，叠在同一块地方，按样子换着显示 ---------- */
+/* ---------- 中间：声波、完成的勾，叠在同一块地方，按样子换着显示 ---------- */
 
 .mid {
   position: relative;
@@ -299,15 +299,13 @@ body[data-controls="false"] .bar {
   transition: opacity var(--dur-base) var(--ease-out);
 }
 
-.wave,
-.think {
+.wave {
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.wave i,
-.think i {
+.wave i {
   flex: none;
   border-radius: var(--radius-full);
 }
@@ -324,18 +322,6 @@ body[data-controls="false"] .bar {
   height: calc(var(--h) * 100%);
   min-height: var(--bar-stroke);
   background: var(--bar-live);
-}
-
-.think {
-  gap: var(--bar-think-gap);
-}
-
-/* 整理中那道波也用高度做动画，不用 scaleY：压扁了圆头会变形 */
-.think i {
-  --i: 0;
-  width: var(--bar-stroke);
-  height: 20%;
-  background: var(--bar-working);
 }
 
 .tick path {
@@ -368,25 +354,49 @@ body[data-view="starting"] .confirm {
   }
 }
 
-/* 整理中：两个按钮连占位一起收掉（这时已经取消不了），中间换成一道匀速滚过的波 */
-body[data-view="finishing"] .think {
-  opacity: 1;
+/* 停止录音后，状态文字始终可见，取消键仍可用。 */
+.processing {
+  display: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline: var(--space-1) var(--space-2);
+  white-space: nowrap;
 }
 
-body[data-view="finishing"] .think i {
-  animation: think 1.15s ease-in-out infinite;
-  animation-delay: calc(var(--i) * -90ms);
+body[data-view="finishing"] .mid {
+  display: none;
 }
 
-@keyframes think {
-  50% {
-    height: 78%;
+body[data-view="finishing"] .confirm {
+  color: var(--bar-muted);
+  background: var(--bar-ghost);
+}
+
+body[data-view="finishing"] .processing {
+  display: inline-flex;
+  margin-inline: auto;
+  min-width: var(--bar-mid-width);
+  justify-content: center;
+}
+
+.processing::before {
+  content: "";
+  width: var(--bar-icon-sm);
+  height: var(--bar-icon-sm);
+  box-sizing: border-box;
+  border: 2px solid var(--bar-ghost);
+  border-top-color: var(--bar-working);
+  border-right-color: var(--bar-working);
+  border-radius: var(--radius-full);
+  animation: processing-turn 1s linear infinite;
+}
+
+@keyframes processing-turn {
+  to {
+    transform: rotate(1turn);
   }
 }
 
-/* 收尾：按钮收成 0 宽、负的 margin 把 gap 的位也吃掉，整条缩到只包住中间那块。
-   这一轮出现过暂定文字时壳的宽固定（上面的 data-preview），中间那块照样居中 */
-body[data-view="finishing"] .control,
 body[data-view="done"] .control {
   width: 0;
   margin-inline: calc(-1 * var(--space-2));
@@ -520,13 +530,8 @@ body[data-view="learn"] .confirm {
     transition: none;
   }
 
-  body[data-view="finishing"] .think {
-    animation: breathe 1.2s linear infinite alternate;
-  }
-
-  body[data-view="finishing"] .think i {
+  .processing::before {
     animation: none;
-    height: 45%;
   }
 
   body[data-view="done"] .tick path {

@@ -200,3 +200,51 @@ test("第一跳交给云端：不用交转写器，按路线装；两家各用�
     new Set(["dashscope.aliyuncs.com", "api.deepseek.com"]),
   );
 });
+
+test("仅词典复述复听由本机路线显式开启，未配置时保持原样", async (t) => {
+  const vocabulary = ["Claude Code", "GitHub Actions", "Code Review", "Qwen ASR", "Terminal", "DeepSeek"];
+  const echo = vocabulary.join("，");
+  const params = { task: DICTATION, mimeType: "audio/webm", vocabulary };
+  const calls = [];
+  const refiner = (text, asrPolicy) =>
+    createModeRefiner({
+      route: PRIVATE,
+      asrPolicy,
+      decode: async () => new Float32Array(16_000).fill(0.02),
+      log: quiet,
+      transcriber: {
+        async transcribe(_samples, { vocabulary: terms }) {
+          calls.push(terms);
+          return { text: terms.length ? text : "好的" };
+        },
+      },
+    });
+  const prior = process.env.OHAA_ASR_RETRY;
+  t.after(() => {
+    if (prior === undefined) delete process.env.OHAA_ASR_RETRY;
+    else process.env.OHAA_ASR_RETRY = prior;
+  });
+  delete process.env.OHAA_ASR_RETRY;
+  assert.equal((await (await refiner(echo)).refine(Buffer.alloc(0), params)).text, echo);
+  assert.deepEqual(calls.splice(0), [vocabulary]);
+  process.env.OHAA_ASR_RETRY = "echo-only";
+  assert.equal((await (await refiner(echo)).refine(Buffer.alloc(0), params)).text, "好的");
+  assert.deepEqual(calls.splice(0), [vocabulary, []]);
+  assert.equal((await (await refiner("")).refine(Buffer.alloc(0), params)).text, "");
+  assert.deepEqual(calls.splice(0), [vocabulary]);
+
+  const priorDynamic = process.env.OHAA_ASR_DYNAMIC_VOCAB;
+  t.after(() => {
+    if (priorDynamic === undefined) delete process.env.OHAA_ASR_DYNAMIC_VOCAB;
+    else process.env.OHAA_ASR_DYNAMIC_VOCAB = priorDynamic;
+  });
+  process.env.OHAA_ASR_RETRY = "1";
+  process.env.OHAA_ASR_DYNAMIC_VOCAB = "1";
+  const beta = { retry: "echo-only", dynamic: false };
+  assert.equal((await (await refiner("")).refine(Buffer.alloc(0), params)).text, "好的");
+  assert.deepEqual(calls.splice(0), [vocabulary.slice(0, 4), []]);
+  assert.equal((await (await refiner("", beta)).refine(Buffer.alloc(0), params)).text, "");
+  assert.deepEqual(calls.splice(0), [vocabulary]);
+  assert.equal((await (await refiner(echo, beta)).refine(Buffer.alloc(0), params)).text, "好的");
+  assert.deepEqual(calls, [vocabulary, []]);
+});

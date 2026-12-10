@@ -56,6 +56,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
   /** 发出去还没回的读输入框：id → 回执来了交给谁 */
   const fields = new Map();
   let nextField = 1;
+  const contexts = new Map();
   /** 问系统信息的，按发出的先后排着：回执不带 id，一问一答 */
   const infos = [];
   let exited = false;
@@ -73,7 +74,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
     try {
       event = JSON.parse(line);
     } catch {
-      log.warn("helper_bad_line", { line: line.slice(0, 200) });
+      log.warn("helper_bad_line", { length: line.length });
       return;
     }
     if (event.event === "pasted") {
@@ -86,6 +87,8 @@ export function startHelper(command, { args = [], onEvent, log }) {
       probes.get(event.id)?.(event);
     } else if (event.event === "selection") {
       selections.get(event.id)?.(event);
+    } else if (event.event === "window_context") {
+      contexts.get(event.id)?.(event);
     } else if (event.event === "field") {
       fields.get(event.id)?.(event);
     } else if (event.event === "info") {
@@ -107,6 +110,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
     for (const answer of probes.values()) answer(null);
     for (const answer of selections.values()) answer(null);
     for (const answer of fields.values()) answer(null);
+    for (const answer of contexts.values()) answer(null);
     for (const answer of infos.splice(0)) answer(null);
     onEvent({ event: "exit", code, signal });
   };
@@ -270,10 +274,25 @@ export function startHelper(command, { args = [], onEvent, log }) {
             text: typeof event.text === "string" ? event.text : "",
             reason: event.reason ?? null,
             truncated: event.truncated === true,
+            ...(typeof event.fieldId === "string" ? { fieldId: event.fieldId, selection: event.selection } : {}),
           });
         };
         fields.set(id, answer);
         send({ cmd: "field", id });
+      });
+    },
+    windowContext({ timeoutMs = 2100 } = {}) {
+      if (process.platform !== "darwin" || exited || stopping) return Promise.resolve("");
+      const id = nextField++;
+      return new Promise((resolve) => {
+        const answer = (event) => {
+          clearTimeout(timer);
+          contexts.delete(id);
+          resolve(typeof event?.text === "string" ? event.text : "");
+        };
+        const timer = setTimeout(answer, timeoutMs);
+        contexts.set(id, answer);
+        send({ cmd: "window_context", id });
       });
     },
     /** 关掉标准输入，小帮手会自己退出 */

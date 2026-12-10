@@ -1,7 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createVocabularyWatch } from "../../src/app/vocabulary-watch.mjs";
-import { beginWatch, locateSpan, substitutionCandidate, watchStep } from "../../src/vocabulary/learn.mjs";
+import {
+  beginWatch,
+  locateSpan,
+  pasteAnchor,
+  substitutionCandidate,
+  substitutionPair,
+  watchStep,
+} from "../../src/vocabulary/learn.mjs";
 
 test("只出现一次的原文能拆出前后文；出现两次或根本没有则不能跟", () => {
   assert.deepEqual(locateSpan("前请把买点做一下后", "请把买点做一下"), {
@@ -109,4 +116,29 @@ test("停稳后把还不在词典里的词交出去；已经有的、被停掉�
   await gate;
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.deepEqual(cancelled, []);
+});
+
+test("可验证的同一输入框允许首尾、整词纠错；普通续写、截断和切走时无映射", () => {
+  const anchor = pasteAnchor({ text: "前后", fieldId: "field-a", selection: { start: 1, length: 0 } });
+  const inserted = "Cloud Code";
+  const edited = "Claude Code";
+  const located = () => watchStep(beginWatch(inserted, anchor), { text: `前${inserted}后`, fieldId: "field-a" }, 0);
+  const replaced = { text: `前${edited}后`, fieldId: "field-a" };
+  assert.deepEqual(watchStep(watchStep(located(), replaced, 0), replaced, 1_200).alias, {
+    from: inserted,
+    to: edited,
+  });
+  for (const sample of [
+    { ...replaced, fieldId: "field-b" },
+    { ...replaced, truncated: true },
+    { ...replaced, reason: "secure" },
+    { ...replaced, text: "前Cloud Code一些其他文字后" },
+  ]) {
+    assert.equal(watchStep(watchStep(located(), sample, 0), sample, 1_200).alias, null);
+  }
+  assert.equal(substitutionPair("Hello there", "We need a different sentence now"), null);
+  assert.equal(substitutionPair("Cloud Code", "Cloud Code CLI"), null);
+  assert.deepEqual(substitutionPair("Cloud Code可以用", "Claude Code可以用"), { from: inserted, to: edited });
+  assert.deepEqual(substitutionPair("用 Cloud Code", "用 Claude Code"), { from: inserted, to: edited });
+  assert.deepEqual(substitutionPair("Github", "GitHub"), { from: "Github", to: "GitHub" });
 });

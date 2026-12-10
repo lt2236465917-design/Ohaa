@@ -24,6 +24,19 @@ if screenUnavailable() || IsSecureEventInputEnabled() {
     print(#"{"error":"屏幕锁着、不在这个用户的会话里，或者别的应用开着安全输入：不发键"}"#)
     exit(4)
 }
+if CommandLine.arguments.dropFirst().first == "system-shortcuts" {
+    var array: Unmanaged<CFArray>?
+    guard CopySymbolicHotKeys(&array) == noErr else { exit(5) }
+    let items = (array?.takeRetainedValue() as? [[String: Any]]) ?? []
+    let modifiers = items.compactMap { item -> Int? in
+        guard item[kHISymbolicHotKeyCode] as? Int == 49, item[kHISymbolicHotKeyEnabled] as? Bool == true else {
+            return nil
+        }
+        return item[kHISymbolicHotKeyModifiers] as? Int
+    }
+    print(String(data: try! JSONSerialization.data(withJSONObject: modifiers), encoding: .utf8)!)
+    exit(0)
+}
 /// 我们发的键带的记号：末尾只接带记号的，用户自己按的照常放行
 let tag: Int64 = 0x5EAB_0000
 /// 小帮手自己的记号：模拟"贴字时的 ⌘V"

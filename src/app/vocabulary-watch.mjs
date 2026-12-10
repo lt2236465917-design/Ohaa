@@ -25,6 +25,7 @@ export function createVocabularyWatch({
   secure,
   known,
   offer,
+  offerAlias = () => {},
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log,
 }) {
@@ -32,12 +33,12 @@ export function createVocabularyWatch({
 
   return {
     /** 这一次贴进去的原文。空的、没有字的、长过上限的不跟踪 */
-    pasted(text) {
+    pasted(text, anchor = null) {
       if (typeof readField !== "function") return;
       if (typeof text !== "string" || !HAS_WORD.test(text) || [...text].length > MAX_INSERTED) return;
       const id = ++generation;
-      watch(id, text).catch((error) => {
-        log.error("vocabulary_watch_failed", { error: String(error?.message ?? error) });
+      watch(id, text, anchor).catch((error) => {
+        log.error("vocabulary_watch_failed", { reason: error?.name });
       });
     },
     stop() {
@@ -45,12 +46,12 @@ export function createVocabularyWatch({
     },
   };
 
-  async function watch(id, text) {
+  async function watch(id, text, anchor) {
     if (secure()) {
       log.info("vocabulary_watch", { result: "skipped", reason: "secure" });
       return;
     }
-    let state = beginWatch(text);
+    let state = beginWatch(text, anchor);
     let waited = 0;
     while (!state.done && waited <= LIMIT_MS && id === generation) {
       if (secure()) {
@@ -61,7 +62,7 @@ export function createVocabularyWatch({
       try {
         sample = await readField();
       } catch (error) {
-        log.warn("vocabulary_watch_read_failed", { error: String(error?.message ?? error) });
+        log.warn("vocabulary_watch_read_failed", { reason: error?.name });
         sample = { reason: "unread" };
       }
       state = watchStep(state, normalizeSample(sample), waited === 0 ? 0 : POLL_MS);
@@ -69,7 +70,12 @@ export function createVocabularyWatch({
       await sleep(POLL_MS);
       waited += POLL_MS;
     }
-    if (id !== generation) return;
+    if (id !== generation || secure()) return;
+    if (state.alias) {
+      log.info("vocabulary_watch", { result: "alias_offered", length: state.alias.to.length });
+      offerAlias(state.alias);
+      return;
+    }
     const candidate = state.candidate;
     if (!candidate || known(candidate)) {
       log.info("vocabulary_watch", { result: "skipped", reason: state.reason ?? "none" });
@@ -87,6 +93,7 @@ function normalizeSample(sample) {
     text: typeof sample.text === "string" ? sample.text : "",
     reason: sample.reason ?? null,
     truncated: sample.truncated === true,
+    fieldId: typeof sample.fieldId === "string" ? sample.fieldId : null,
   };
 }
 

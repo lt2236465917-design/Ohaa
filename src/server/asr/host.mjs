@@ -123,9 +123,11 @@ export async function spawnTranscriber({
   const ready = () => (current ? Promise.resolve(current) : launch());
 
   /** 交给子进程转写一段，等它回话；超时从发出去这一刻算 */
-  async function send(samples, vocabulary) {
+  async function send(samples, vocabulary, signal) {
+    signal?.throwIfAborted();
     if (disposed) throw new Error("转写进程已经关了");
     const state = await ready();
+    signal?.throwIfAborted();
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -154,13 +156,13 @@ export async function spawnTranscriber({
      * 一次只转写一段，同时来的排队：同一个模型同时跑两份推理，引擎里共用的那一份（session、recognizer）不保证对。
      * 录音时的预览、说完的整理、历史里重跑、检测都走这里
      */
-    transcribe(samples, { vocabulary = [] } = {}) {
+    transcribe(samples, { vocabulary = [], signal } = {}) {
       // 子进程里按模型的上限挑词（engines/index.mjs 的 windowed），这里按同样的规矩数一下，记进日志
       if (vocabulary.length > 0) {
         const sent = fitTerms(vocabulary, model.vocabulary).length;
         log.info("vocabulary_fitted", { hop: "transcribe", model: model.id, sent, of: vocabulary.length });
       }
-      const turn = queue.then(() => send(samples, vocabulary));
+      const turn = queue.then(() => send(samples, vocabulary, signal));
       queue = turn.catch(() => {});
       return turn;
     },

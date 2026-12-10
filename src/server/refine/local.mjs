@@ -1,4 +1,7 @@
 import { msg, problemOf } from "../../i18n/index.mjs";
+import { findModel } from "../../models/catalog.mjs";
+import { applyAliases } from "../../vocabulary/aliases.mjs";
+import { recognizeCandidates } from "../asr/candidates.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 import { toSpeech } from "../audio/transcode.mjs";
 import { ModelError } from "../providers/errors.mjs";
@@ -30,10 +33,31 @@ import { ModelError } from "../providers/errors.mjs";
  */
 const PREVIEW_SECONDS = 8;
 
-export function createLocalRefiner({ transcriber, polisher, log, model, onCall = () => {}, decode = toSpeech }) {
+const asrTerms = (vocabulary, task) =>
+  task?.contextTerms?.length ? [...new Set([...vocabulary, ...task.contextTerms])] : vocabulary;
+
+export function createLocalRefiner({
+  transcriber,
+  polisher,
+  log,
+  model,
+  retry = false,
+  dynamic = false,
+  aliases = () => [],
+  onCall = () => {},
+  decode = toSpeech,
+}) {
+  const support = findModel(model)?.vocabulary;
   /** 两跳之外的失败（解不开录音、本地转写出错）也报成 ModelError，服务端按同一套规矩告诉用户 */
   const failed = (problem, error) =>
     new ModelError({ kind: "other", problem, detail: String(error?.message ?? error), origin: error?.stack });
+
+  // 别名只在最终文字上本机处理。既不进入转写热词，也不进入整理请求。
+  function finish(result, task) {
+    if (task.id !== "dictate" || !result.text) return result;
+    const text = applyAliases(result.text, aliases());
+    return text === result.text ? result : { ...result, text };
+  }
 
   /** 本机转写这一跳记一笔：没有 token、不花钱，只有转了多久。账没记上只是少一笔统计，不耽误这次听写 */
   function record(audioId, latencyMs) {
@@ -79,7 +103,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       const samples = await decode(audio, mimeType);
       const window = PREVIEW_SECONDS * SPEECH_SAMPLE_RATE;
       const recent = samples.length > window ? samples.slice(-window) : samples;
-      const { text } = await transcriber.transcribe(recent, { signal, vocabulary });
+      const { text } = await transcriber.transcribe(recent, { signal, vocabulary: asrTerms(vocabulary, task) });
       const shown = task?.transcribe ? task.transcribe.finish(text).text : text;
       return { text: recent !== samples && shown ? `…${shown}` : shown };
     },
@@ -89,7 +113,7 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
      *   task：这一次的任务（../tasks 的 bind 回的）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [] }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], deadline }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -98,10 +122,21 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
         throw failed(error?.problem ?? msg("local.undecodable", { reason: problemOf(error) }), error);
       }
       const decodedAt = performance.now();
-      let transcript;
+      signal?.throwIfAborted();
+      let recognition;
       try {
-        ({ text: transcript } = await transcriber.transcribe(samples, { signal, audioId, vocabulary }));
+        const dictate = task.id === "dictate";
+        recognition = await recognizeCandidates(transcriber, samples, {
+          signal,
+          audioId,
+          vocabulary: asrTerms(vocabulary, task),
+          deadline,
+          support,
+          retry: dictate && retry,
+          dynamic: dictate && dynamic,
+        });
       } catch (error) {
+        signal?.throwIfAborted();
         // 云端转写已经分好类了（key 不对、暂时够不着……），原样往上交
         if (error instanceof ModelError) throw error;
         // 自己说得清的（模型还在下载、没装上）照它说的；别的是转写进程或运行库出的错
@@ -111,6 +146,13 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
       }
       const transcribedAt = performance.now();
       if (model) record(audioId, Math.round(transcribedAt - decodedAt));
+      const { text: transcript, diagnostic, reason, recovery } = recognition;
+      if (diagnostic) log.info("local_candidate_review", { audio_id: audioId, ...diagnostic });
+      signal?.throwIfAborted();
+      if (reason) return { text: "", source: null, reason, recovery };
+      if (task.id === "dictate" && !transcript.trim()) {
+        return { text: "", source: null, reason: "transcript_empty" };
+      }
       if (!polisher) {
         // 只记长度和耗时：原文是用户说的话
         log.info("local_transcribed", {
@@ -120,11 +162,12 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
           transcribe_ms: Math.round(transcribedAt - decodedAt),
           transcript_length: transcript.length,
         });
-        return task.transcribe.finish(transcript);
+        return finish(task.transcribe.finish(transcript), task);
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
       const refined = await polisher.polish(transcript, { task, signal, audioId, vocabulary });
+      signal?.throwIfAborted();
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {
         audio_id: audioId,
@@ -133,8 +176,9 @@ export function createLocalRefiner({ transcriber, polisher, log, model, onCall =
         transcribe_ms: Math.round(transcribedAt - decodedAt),
         polish_ms: Math.round(performance.now() - transcribedAt),
         transcript_length: transcript.length,
+        reason: refined.reason ?? null,
       });
-      return refined;
+      return finish(refined, task);
     },
   };
 }

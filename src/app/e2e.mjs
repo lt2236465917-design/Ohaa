@@ -1,4 +1,7 @@
 import { writeFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { app } from "electron";
+import { helperPaths, startHelper } from "./helper.mjs";
 
 // 端到端测试时由主进程加载（设了 OHAA_E2E_OUT 才会）。它代替人做两件事：
 // 模拟"按一下热键、说几秒、再按一下"，以及在该贴字的时候只记下文字、不真的去贴。
@@ -19,6 +22,7 @@ const RELEASE_GIVE_UP_MS = 31 * 60_000;
 const pasted = [];
 let finish = null;
 
+let contextHelper;
 export const fakeHelper = {
   async paste(text) {
     pasted.push(text);
@@ -32,7 +36,24 @@ export const fakeHelper = {
   probe: async () => ({ conflict: false }),
   info: async () => ({}),
   field: async () => ({ text: "", reason: "unsupported", truncated: false }),
-  stop() {},
+  // 实机上下文验收只走本机模型；热键和粘贴继续使用测试替身。
+  async windowContext() {
+    if (process.env.OHAA_E2E_LIVE_CONTEXT !== "1" || process.env.OHAA_MODE !== "private") return "";
+    const binary = app.isPackaged
+      ? join(dirname(process.resourcesPath), "Helpers", "key-helper")
+      : helperPaths(app.getAppPath()).binary;
+    contextHelper ??= startHelper(binary, { args: ["--no-prompt"], log: console, onEvent() {} });
+    const text = await contextHelper.windowContext();
+    const expected = process.env.OHAA_E2E_CONTEXT_MARKERS?.split(",").filter(Boolean) ?? [];
+    console.log(
+      "window_context_check",
+      JSON.stringify({ length: text.length, matches: expected.map((term) => text.includes(term)) }),
+    );
+    return text;
+  },
+  stop() {
+    contextHelper?.stop();
+  },
 };
 
 /** 主进程在一次听写有了结局（成功或失败）时调用 */
@@ -142,13 +163,15 @@ export async function run({ bar, history, localModel, localModelMemory, download
     });
     await begin();
     await sleep(RECORD_MS);
-    await end();
     const stoppedAt = performance.now();
+    await end();
     const result = await outcome;
     clearTimeout(giveUp);
-    // 松开到出字：按需装载时第一遍里含冷启动
+    // 按下停止键到交付；不把模拟按键在按下与松开之间的等待从耗时里扣掉。
     rounds.push({ ...result, ms: Math.round(performance.now() - stoppedAt) });
     if (result.failed) return done({ failed: `第 ${round} 遍：${result.failed}` }, 1);
   }
+  // 最后一条的 invoke 要先回到悬浮条，才能记到完成交付的时间点。
+  if (process.env.OHAA_CAPTURE_DIAGNOSTICS === "1") await sleep(100);
   done({ ...rounds.at(-1), ...(local ? { localModel: local } : {}) }, 0);
 }

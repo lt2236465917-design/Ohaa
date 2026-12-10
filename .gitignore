@@ -40,3 +40,6 @@ website/dist/
 /.stats/
 
 __pycache__/
+
+# 本地评测录音、人工标注和运行结果
+/.ohaa-eval/

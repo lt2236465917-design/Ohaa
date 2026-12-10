@@ -7,19 +7,25 @@ import { NO_SPEECH_MARK } from "./prompt.mjs";
 // 数字来自同一批 60 条真实录音跑 12 遍，共 720 条成品。
 
 const toSimplified = Converter({ from: "t", to: "cn" });
-/**
- * 成品前面多出来的一个外文词（720 条里 14 条，像 "me""thought""get_prompt""особен"）。
- * 它们要么紧贴着后面的汉字，要么单独占一行；他真以英文开头时后面是空格或标点（原版 2853 条成品里只有 1 条例外）。
- */
-const LEAKED_PREFIX = /^[A-Za-z_Ѐ-ӿ]+(?:\.?(?=[一-鿿])|[ \t]*\n\s*)/;
+const INTERNAL_PREFIX = /^(get_prompt)[ \t]*\r?\n\s*/i;
+const KNOWN_LEAK = /^(me|the|thought|get_prompt|any|особен)(?:\.?(?=\p{Script=Han})|[ \t]*\r?\n\s*)/iu;
+
+function hasWord(transcript, word) {
+  return transcript
+    .toLowerCase()
+    .split(/[^\p{Script=Latin}\p{Script=Cyrillic}\p{N}_]+/u)
+    .includes(word.toLowerCase());
+}
 
 /**
  * 没有人声（标记）或没有输出时是空字符串。
  * - 繁转简：提示词里写了"一律写简体字"，模型仍会在一长段话中间冒出"這個"，同一条录音 6 遍里出现 5 遍。
  * - 去掉最后的句号：原版近两个月的成品里，以陈述句收尾的有八成多不带句号，中间各段的句号都在。
  */
-export function textFromModelOutput(output) {
+export function textFromModelOutput(output, transcript = "") {
   const text = (output ?? "").trim();
   if (text === NO_SPEECH_MARK) return "";
-  return toSimplified(text.replace(LEAKED_PREFIX, "")).replace(/。$/, "");
+  const leak = text.match(transcript.trim() ? KNOWN_LEAK : INTERNAL_PREFIX);
+  const content = leak && !hasWord(transcript, leak[1]) ? text.slice(leak[0].length) : text;
+  return toSimplified(content).replace(/。$/, "").trim();
 }

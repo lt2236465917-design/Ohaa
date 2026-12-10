@@ -9,6 +9,7 @@ import {
   ServerType,
 } from "./protocol/protocol.mjs";
 import { RecordingSession } from "./protocol/session.mjs";
+import { ModelError } from "./providers/errors.mjs";
 import { findTask, taskOfConfigMode, taskOfMode } from "./tasks/index.mjs";
 
 export const WS_PATH = "/ws/rt_voice_flow";
@@ -260,20 +261,22 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     });
 
     // 预览还在跑就先等它跑完：同一个本机模型不能同时跑两份推理，正式整理排队跟在后面
-    await previewChain;
-
     const abort = new AbortController();
     refining.add(abort);
     const startedAt = performance.now();
-    const vocabulary = vocabularyFor(finished.audioId);
     try {
+      await previewChain;
+      abort.signal.throwIfAborted();
+      const vocabulary = vocabularyFor(finished.audioId);
       const result = await refiner.refine(finished.merge(), {
         task: finished.task,
         mimeType: finished.mimeType,
         signal: abort.signal,
         audioId: finished.audioId,
         vocabulary,
+        deadline: startedAt + 20_000,
       });
+      abort.signal.throwIfAborted();
       // 日志只记长度：成品是用户说的话，不该留在日志里
       log.info("refined", {
         ...context,
@@ -282,6 +285,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         ...(result.source === null ? {} : { source_length: result.source.length }),
         // 词典里有几个词（每一跳送了几个记在各跳的 vocabulary_fitted）
         vocabulary_terms: vocabulary.length,
+        ...(result.reason ? { result_reason: result.reason } : {}),
       });
       // 后五项在普通听写里实测都是 null，照原样带上，客户端按同一套字段解析。
       // source_text 是我们加的：翻译时他说的那段话（存进历史），语音输入是 null
@@ -289,6 +293,8 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         audio_id: finished.audioId,
         refined_text: result.text,
         source_text: result.source,
+        ...(result.reason ? { result_reason: result.reason } : {}),
+        ...(result.recovery ? { recovery_text: result.recovery } : {}),
         status: true,
         run_index: 1,
         web_metadata: null,
@@ -305,10 +311,9 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
       log.error("refine_failed", {
         ...context,
         refine_ms: Math.round(performance.now() - startedAt),
-        error: String(error?.stack ?? error),
-        // 模型层的错误（ModelError）给用户的是 problem，模型回的原文（已抹掉 key）在 detail 里
-        ...(error?.detail ? { model_said: error.detail.slice(0, 1_000) } : {}),
-        ...(error?.origin ? { origin: error.origin.slice(0, 2_000) } : {}),
+        // 服务商错误可能带回请求内容。日志只记错误分类。
+        error: error instanceof ModelError ? error.kind : error?.name,
+        problem: error?.problem?.key,
       });
       // 原版只有 code 和 detail。problem 是我们加的：给用户看的那句话（msg 或原话），由悬浮条按界面语言翻
       send(ServerType.PROCESSING_ERROR, {

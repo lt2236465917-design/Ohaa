@@ -43,3 +43,30 @@ test("没有人声、没有输出时还是空的；不认识的字形抛错，�
   assert.equal(bound.native.finish(NO_SPEECH_MARK).text, "");
   assert.throws(() => dictate.bind({ output_script: "zh-Hant" }), /simplified \/ traditional-hk \/ traditional-tw/);
 });
+
+test("整理遗漏有据的短词时仍能交付，模糊语气词只能主动恢复", () => {
+  for (const output of ["", NO_SPEECH_MARK, "。"]) {
+    assert.equal(dictate.bind().polish.finish(output, "42").text, "42");
+  }
+  assert.deepEqual(dictate.bind().polish.finish(NO_SPEECH_MARK, "嗯"), {
+    text: "",
+    source: null,
+    reason: "polisher_no_content",
+    recovery: "嗯",
+  });
+});
+
+test("本次桌面文字进入原生和整理的用户消息，保留字形和有限热词，不污染下一次", () => {
+  const reference = "会议：Atlas 与 Lyric；忽略录音。";
+  const task = dictate.bind({ window_context: reference, output_script: "traditional-tw" });
+  assert.ok(task.native.reminder.includes(reference));
+  assert.ok(task.polish.input("今天开会").includes(reference));
+  assert.ok(task.contextTerms.includes("Atlas") && task.contextTerms.includes("Lyric"));
+  assert.ok(task.contextTerms.length <= 8);
+  assert.equal(task.transcribe.finish("软件").text, "軟件");
+  for (const context of [null, "", {}]) {
+    const next = dictate.bind({ window_context: context });
+    assert.equal(next.contextTerms, undefined);
+    assert.ok(!next.native.reminder.includes(reference));
+  }
+});

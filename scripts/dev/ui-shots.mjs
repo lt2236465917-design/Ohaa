@@ -9,6 +9,7 @@
 // 三个壳都在 test/e2e：hub-harness.mjs（主窗口）、bar-harness.mjs（悬浮条，自带假服务端和假麦克风）、
 // onboarding-harness.mjs（首次引导）。页面里的 pageerror、console.error 都收着，跑完一并报出来。
 
+import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -286,11 +287,22 @@ async function shotsBar() {
     await page.waitForTimeout(250);
     await shot(page, "bar-recording-preview-2line");
 
-    // finishing：服务端先按着不回；放它回以后打勾（勾画完再拍）
+    // 关闭按键教学后，结束录音仍有独立的处理状态；录音和整理各有对应的按钮。
+    await emit("hint", "off");
+    assert.ok(await page.locator("#confirm").isVisible());
     await server({ type: "finish", mode: "hold" });
     await keyDown("dictate");
     await page.waitForSelector(barView("finishing"), { timeout: 15_000 });
     await page.waitForTimeout(SETTLE_MS);
+    assert.ok(await page.locator("#processing").isVisible());
+    assert.ok((await page.locator("#processing").textContent()).trim());
+    assert.ok(await page.locator("#cancel").isVisible());
+    assert.ok(await page.locator("#confirm").isVisible());
+    assert.equal(await page.locator("#confirm").getAttribute("aria-disabled"), "true");
+    const captured = await page.evaluate(() => window.ohaa.__captured().map((region) => region.id));
+    assert.deepEqual(captured, ["cancel", "disabled-confirm"]);
+    await emit("input", { event: "click", id: "disabled-confirm" });
+    assert.equal(await page.locator("body").getAttribute("data-view"), "finishing");
     await shot(page, "bar-finishing");
     await server({ type: "release" });
     await page.waitForSelector(barView("done"), { timeout: 15_000 });
@@ -311,8 +323,13 @@ async function shotsBar() {
     await page.waitForSelector(".feature-chip .chip");
     await waveUp();
     await shot(page, "bar-translate");
-    // 按住着的键松开，免得下一次按被当成"再按一下完成"
-    await keyUp("translate");
+    await server({ type: "finish", mode: "hold" });
+    await emit("input", { event: "click", id: "confirm" });
+    await page.waitForSelector(barView("finishing"));
+    assert.ok(await page.locator("#confirm").isVisible());
+    assert.equal(await page.locator("#confirm").getAttribute("aria-disabled"), "true");
+    await emit("input", { event: "click", id: "cancel" });
+    await page.waitForFunction(() => document.body.dataset.shown === "false");
 
     // error：服务端回错（这里借"缺麦克风权限"当出错的那句话）
     await reset();

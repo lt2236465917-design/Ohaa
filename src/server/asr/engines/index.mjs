@@ -67,10 +67,11 @@ export async function loadTranscriber({ model, dir, options = {} }) {
 export function windowed(transcriber, maxSeconds, support = null) {
   return {
     ...transcriber,
-    async transcribe(samples, { vocabulary = [] } = {}) {
+    async transcribe(samples, { vocabulary = [], signal } = {}) {
       const terms = fitTerms(vocabulary, support);
       const parts = [];
       for (const [start, end] of planWindows(samples, SPEECH_SAMPLE_RATE, maxSeconds)) {
+        signal?.throwIfAborted();
         parts.push((await transcriber.transcribe(samples.subarray(start, end), { vocabulary: terms })).text);
       }
       return { text: joinTexts(parts) };

@@ -250,6 +250,7 @@ export default {
         "本机转文字的模型常驻内存，还是空闲多久后释放：resident 一直装着；1m、5m、10m、30m 空闲这么久后释放，下次开口时再装（隔久了第一句慢一两秒）",
       barHint: "悬浮条上方那行操作提示（再按一下 … 完成 · esc 取消）显示不显示：on 显示，off 不显示",
       outputScript: "听写出来的中文字用简体还是繁体；英文、数字、粤语用字不动",
+      windowContext: "说到屏幕上的人名或产品名时，Ohaa 会参考窗口里的写法。使用云端模型时，参考文字会发给模型。",
       livePreview: "开口说话时在悬浮条上显示暂定的文字，每隔几秒更新一次：只有本机识别才有，最终结果照旧交出去",
       dockIcon: "Mac 的程序坞里显示不显示 Ohaa：on 显示，off 只待在菜单栏",
       translate: {
@@ -472,6 +473,11 @@ export default {
 
   delivery: {
     silent: "没有听到声音",
+    unrecognized: "未识别出文字",
+    polisherNoContent: "整理判断无可输入内容",
+    polisherEmpty: "整理未返回文字",
+    cleanedEmpty: "清理后没有可输入文字",
+    suspect: "识别结果可疑，建议重试",
     noAccessibility: "没有辅助功能权限：文字已复制，按 ⌘V 粘贴",
     pasteFailed: "没能自动粘贴：文字已复制，按 ⌘V 粘贴",
     // 只有 Windows 有：系统不让模拟的按键进以管理员身份运行的窗口
@@ -493,6 +499,8 @@ export default {
     secureInput: "有应用开着安全输入，部分组合键暂时用不了",
     // 听写贴上之后，用户只改了很短的一处：问要不要收进词典。✕ 不要，✓ 要
     learn: "要把「{term}」加入词典？",
+    recover: "点 ✓ 复制识别原文。{reason}",
+    copyFailed: "无法复制识别原文",
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "前台是以管理员身份运行的窗口，在它上面快捷键用不了",
   },
@@ -910,6 +918,17 @@ export default {
 
   // 侧栏"词典"一页（renderer/hub/vocabulary.mjs），版式照原版的词典页
   vocabulary: {
+    aliases: {
+      title: "个人英文纠错",
+      enable: "启用本机拼写纠错",
+      description: "粘贴后可确认修改，已保存的纠错只留在本机",
+      empty: "暂无已保存的纠错",
+      invalid: "请在纠错前后各使用一个短英文名称",
+      confirm: "保存「{from}」→「{to}」这条纠错？",
+      saveFailed: "纠错没有保存",
+      disableOne: "停用",
+      enableOne: "启用",
+    },
     title: "词典",
     add: "添加",
     import: "批量导入",
@@ -1020,6 +1039,9 @@ export default {
     barHint: "按键提示",
     barHintDesc: "在悬浮条上方提示怎样完成",
     outputScript: "输出字形",
+    windowContext: "看屏听写",
+    windowContextDesc: "听写时，更容易写对屏幕上出现的人名、产品名和专业术语。",
+    windowContextFailed: "看屏听写设置未能更改：{reason}",
     livePreview: "实时预览",
     livePreviewDesc: "说话时在悬浮条上显示识别中的文字",
     livePreviewFailed: "预览设置未能更换：{reason}",
@@ -1075,6 +1097,7 @@ export default {
       failed: "更新未完成：{problem}",
       checkFailed: "检查失败：{problem}",
       retry: "重试",
+      beta: "内测版本 · 手动更新",
       fromSource: "从源码运行 · 请用 git pull 更新",
       startFailed: "未能开始更新：{reason}",
     },
