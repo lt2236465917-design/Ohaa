@@ -44,8 +44,9 @@ for (const [name, locale] of [
     const images = [...readme.matchAll(/(?:src|srcset)="([^"]+)"/g)]
       .map((match) => match[1])
       .filter((src) => !src.startsWith("https://img.shields.io/"));
-    const shots = images.filter((src) => src !== "assets/icon.svg");
-    if (!mediaBase) assert.equal(shots.length, 0, `${name} 没有配置图片桶却引用了截图`);
+    // 仓库里的截图（docs/screenshots/）随仓库走，下面查文件在不在；外部截图只能来自图片桶
+    const shots = images.filter((src) => src.startsWith("http"));
+    if (!mediaBase) assert.equal(shots.length, 0, `${name} 没有配置图片桶却引用了外部截图`);
     for (const src of shots) {
       assert.ok(src.startsWith(`${mediaBase}/`), `${name} 引用的 ${src} 不在图片桶上`);
       // 地址后面可以带 ?v=…：GitHub 的图片代理第一次取图偶尔拿到空的，还会把空的缓存一年，换个查询串就会重取
