@@ -313,9 +313,45 @@ export default {
       "name": "硃砂",
       "describe": "一種暖紅，用在聲波和最主要的按鈕上"
     },
+    "amber": {
+      "name": "琥珀",
+      "describe": "暖橘過渡到日光金"
+    },
+    "jade": {
+      "name": "翡翠",
+      "describe": "清透的翠綠帶一點嫩綠"
+    },
+    "teal": {
+      "name": "青瓷",
+      "describe": "青釉般的冷調青碧"
+    },
+    "azure": {
+      "name": "天青",
+      "describe": "明淨的海藍帶一點冰藍"
+    },
     "indigo": {
       "name": "靛青",
       "describe": "顏色代表階段：綠是在聽，藍紫是在整理，琥珀是出了問題"
+    },
+    "iris": {
+      "name": "鳶尾",
+      "describe": "柔和的藍紫過渡到淡紫"
+    },
+    "rose": {
+      "name": "薔薇",
+      "describe": "明快的玫粉帶一點暖紅"
+    },
+    "titanium": {
+      "name": "原鈦",
+      "describe": "溫潤的磨砂銀灰"
+    },
+    "desert": {
+      "name": "沙金",
+      "describe": "帶銅調的磨砂沙金"
+    },
+    "slate": {
+      "name": "鈦藍",
+      "describe": "帶銀藍微光的霧面鋼灰"
     }
   },
   "providers": {

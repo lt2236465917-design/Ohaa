@@ -4,11 +4,12 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { _electron as electron } from "playwright-core";
+import { createTranslator } from "../../src/i18n/index.mjs";
+import { findTheme, THEMES } from "../../src/themes/index.mjs";
 
 const ROOT = resolve(fileURLToPath(import.meta.url), "../../..");
 const require = createRequire(import.meta.url);
 const electronPath = require("electron");
-const { findTheme } = await import(join(ROOT, "src/themes/index.mjs"));
 const axeSource = readFileSync(join(ROOT, "node_modules/axe-core/axe.min.js"), "utf8");
 const hubEntry = join(ROOT, "src/renderer/hub-dist/index.html");
 
@@ -36,6 +37,9 @@ try {
     if (msg.type() === "error") consoleErrors.push(msg.text());
   });
 
+  // Playwright 默认把页面模拟成浅色，巡检以 Electron 窗口实际的色彩模式为准。
+  const scheme = await app.evaluate(({ nativeTheme }) => (nativeTheme.shouldUseDarkColors ? "dark" : "light"));
+  await page.emulateMedia({ colorScheme: scheme });
   await page.waitForSelector("h1");
   await page.evaluate(axeSource);
 
@@ -146,6 +150,8 @@ try {
   const cmdInput = page.getByPlaceholder("搜索页面、设置或操作…");
   await cmdInput.waitFor();
   await auditView("command-menu");
+  const slateDot = page.getByRole("option", { name: "钛蓝", exact: true }).locator('span[aria-hidden="true"]');
+  assert.match(await slateDot.evaluate((dot) => getComputedStyle(dot).backgroundImage), /^linear-gradient\(135deg,/);
   await cmdInput.fill("通用");
   await page.keyboard.press("Enter");
   await page.getByRole("heading", { name: "通用" }).waitFor();
@@ -154,26 +160,55 @@ try {
   // 6. 设置弹窗 5 分栏回归 + axe 审计
   await auditView("settings-general");
 
-  // 换主题回归：切换后整组 token 当场换上（--primary 变成那套主题在当前深浅色下的值），最后换回朱砂
-  const scheme = await page.evaluate(() =>
-    window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light",
+  // 逐个点击色点，核对选中态、名称和当前深浅色下实时生效的主色。
+  const t = createTranslator("zh-CN");
+  const swatches = page.getByRole("radiogroup", { name: t("preferences.theme") }).and(page.locator("#theme"));
+  const radio = (id) => swatches.locator(`[role="radio"][data-theme-id="${id}"]`);
+  assert.deepEqual(
+    await swatches.getByRole("radio").evaluateAll((buttons) => buttons.map((button) => button.dataset.themeId)),
+    THEMES.map(({ id }) => id),
   );
-  for (const [id, name] of [
-    ["ink", "墨"],
-    ["indigo", "靛青"],
-    ["cinnabar", "朱砂"],
-  ]) {
-    await page.locator("#theme").click();
-    await page.getByRole("option", { name, exact: true }).click();
+
+  async function checkAppliedTheme(id) {
     const expected = findTheme(id).window[scheme].primary;
     await page.waitForFunction(
-      ({ expected: want, label }) =>
-        document.querySelector("#theme")?.textContent?.includes(label) &&
-        getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() === want,
-      { expected, label: name },
+      ({ id, expected }) => {
+        const checked = document.querySelectorAll('#theme [role="radio"][aria-checked="true"]');
+        const tabStops = document.querySelectorAll('#theme [role="radio"][tabindex="0"]');
+        return (
+          checked.length === 1 &&
+          checked[0].dataset.themeId === id &&
+          tabStops.length === 1 &&
+          tabStops[0] === checked[0] &&
+          getComputedStyle(document.documentElement).getPropertyValue("--primary").trim() === expected
+        );
+      },
+      { id, expected },
     );
+    await swatches
+      .locator("..")
+      .getByText(t(`themes.${id}.name`), { exact: true })
+      .waitFor();
   }
-  console.log(`[ui] 主题切换生效（--primary 跟随墨/靛青/朱砂，${scheme}）通过`);
+
+  for (const { id } of THEMES) {
+    await radio(id).click();
+    await checkAppliedTheme(id);
+  }
+  await radio("slate").focus();
+  for (const [key, id] of [
+    ["ArrowRight", "ink"],
+    ["ArrowLeft", "slate"],
+    ["ArrowDown", "ink"],
+    ["ArrowUp", "slate"],
+  ]) {
+    await page.keyboard.press(key);
+    await checkAppliedTheme(id);
+    assert.equal(await page.evaluate(() => document.activeElement?.dataset.themeId), id);
+  }
+  await radio("cinnabar").click();
+  await checkAppliedTheme("cinnabar");
+  console.log(`[ui] ${THEMES.length} 套主题的点击、方向键、选中态与 --primary（${scheme}）通过`);
   for (const label of ["快捷键", "翻译", "权限", "高级"]) {
     await page.getByRole("tab", { name: label }).click();
     await page.getByRole("heading", { name: label, exact: true }).waitFor();

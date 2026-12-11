@@ -2,12 +2,21 @@
 // 主题叫什么、一句话介绍在文案里（themes.<id>.name / describe），按界面语言写。
 
 import { LOCALES } from "../i18n/index.mjs";
+import amber from "./amber.mjs";
+import azure from "./azure.mjs";
 import cinnabar from "./cinnabar.mjs";
+import desert from "./desert.mjs";
 import indigo from "./indigo.mjs";
 import ink from "./ink.mjs";
+import iris from "./iris.mjs";
+import jade from "./jade.mjs";
+import rose from "./rose.mjs";
+import slate from "./slate.mjs";
+import teal from "./teal.mjs";
+import titanium from "./titanium.mjs";
 
 /** 按这个顺序列给用户看。加一套：照着 ink.mjs 写一个文件，在这里加一行，再给每种语言的文案添上它的名字和介绍 */
-export const THEMES = [ink, cinnabar, indigo];
+export const THEMES = [ink, cinnabar, amber, jade, teal, azure, indigo, iris, rose, titanium, desert, slate];
 
 /** 没选过时用哪一套 */
 export const DEFAULT_THEME = ink.id;

@@ -1,4 +1,5 @@
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
+const { THEMES } = require("../../src/themes/index.mjs");
 const {
   mockHistory,
   mockHotkeyActions,
@@ -19,7 +20,7 @@ const state = {
     home: "/tmp/ohaa-mock",
     helper: "running",
     switchable: true,
-    theme: { value: initialTheme.id, choices: ["cinnabar", "indigo", "ink"] },
+    theme: { value: initialTheme.id, choices: THEMES.map(({ id }) => id) },
     language: { value: "zh-CN" },
     outputScript: { value: "simplified", choices: ["simplified", "traditional-hk", "traditional-tw"] },
     livePreview: true,

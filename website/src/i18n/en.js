@@ -245,7 +245,7 @@ export default {
     label: "More features",
     items: [
       { icon: "translate", title: "English and Chinese", text: "Follows the system language" },
-      { icon: "palette", title: "Three themes", text: "Light and dark, automatic" },
+      { icon: "palette", title: "12 themes", text: "Light and dark, automatic" },
       { icon: "dictionary", title: "Dictionary", text: "Names and terms, spelled as listed" },
       { icon: "history", title: "History and spend", text: "All three features, in one place" },
       { icon: "erase", title: "Clean uninstall", text: "One folder, removed in one command" },

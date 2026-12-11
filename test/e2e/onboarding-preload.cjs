@@ -4,6 +4,7 @@
 // 主进程来的回调由截图脚本经 __emit 戳进来。
 
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
+const { findTheme, THEMES } = require("../../src/themes/index.mjs");
 const { mockHotkeyActions } = require("./mock-data.cjs");
 
 const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
@@ -17,7 +18,7 @@ const setup = {
   userHome: "/tmp",
   helper: "running",
   switchable: true,
-  theme: { value: "cinnabar", choices: ["cinnabar", "indigo", "ink"] },
+  theme: { value: findTheme(process.env.OHAA_UI_THEME ?? "cinnabar").id, choices: THEMES.map(({ id }) => id) },
   language: { value: "zh-CN" },
   // 部分已开：麦克风、输入监控给了，辅助功能没给（done：全开）
   permissions: { microphone: "granted", listen: true, trusted: done },

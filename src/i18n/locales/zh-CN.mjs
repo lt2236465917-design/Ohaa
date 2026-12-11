@@ -193,7 +193,16 @@ export default {
   themes: {
     ink: { name: "墨", describe: "黑白。状态靠形状和动作来说，只有出错才出现颜色" },
     cinnabar: { name: "朱砂", describe: "一种暖红，用在声波和最主要的按钮上" },
+    amber: { name: "琥珀", describe: "暖橘过渡到日光金" },
+    jade: { name: "翡翠", describe: "清透的翠绿带一点嫩绿" },
+    teal: { name: "青瓷", describe: "青釉般的冷调青碧" },
+    azure: { name: "天青", describe: "明净的海蓝带一点冰蓝" },
     indigo: { name: "靛青", describe: "颜色代表阶段：绿是在听，蓝紫是在整理，琥珀是出了问题" },
+    iris: { name: "鸢尾", describe: "柔和的蓝紫过渡到淡紫" },
+    rose: { name: "蔷薇", describe: "明快的玫粉带一点暖红" },
+    titanium: { name: "原钛", describe: "温润的磨砂银灰" },
+    desert: { name: "沙金", describe: "带铜调的磨砂沙金" },
+    slate: { name: "钛蓝", describe: "带银蓝微光的雾面钢灰" },
   },
 
   providers: {

@@ -19,6 +19,20 @@ import {
 
 const zh = createTranslator("zh-CN");
 const en = createTranslator("en");
+const THEME_CHOICES = [
+  "ink",
+  "cinnabar",
+  "amber",
+  "jade",
+  "teal",
+  "azure",
+  "indigo",
+  "iris",
+  "rose",
+  "titanium",
+  "desert",
+  "slate",
+];
 /** 报错里给人看的那句，按中文翻出来对得上 */
 const said = (pattern) => (error) => pattern.test(zh.text(error.problem ?? error.message));
 
@@ -269,8 +283,10 @@ test("主题：写 id 或写名字都行，存下来的是 id；没有的那一�
     value: "cinnabar",
     source: "env",
   });
-  assert.throws(() => saveSetting(file, "theme", "neon"), said(/ink \/ cinnabar \/ indigo/));
-  assert.deepEqual(SETTINGS.theme.choices, ["ink", "cinnabar", "indigo"]);
+  assert.equal(saveSetting(file, "theme", "Titanium").value, "titanium");
+  assert.deepEqual(resolveSettings({ file, env: {} }).theme, { value: "titanium", source: "file" });
+  assert.throws(() => saveSetting(file, "theme", "neon"), said(new RegExp(THEME_CHOICES.join(" / "))));
+  assert.deepEqual(SETTINGS.theme.choices, THEME_CHOICES);
 });
 
 test("带说明的设置项：热键给出键帽，主题给出主题的名字，按界面语言写；语言的名字用它自己的语言写", () => {
@@ -357,7 +373,8 @@ test("写错时的说法也跟着语言换", () => {
   );
   assert.throws(
     () => resolveSettings({ file, env: { OHAA_THEME: "neon" } }),
-    (error) => en.text(error.problem) === 'The OHAA_THEME env var is "neon": must be one of ink / cinnabar / indigo',
+    (error) =>
+      en.text(error.problem) === `The OHAA_THEME env var is "neon": must be one of ${THEME_CHOICES.join(" / ")}`,
   );
 });
 

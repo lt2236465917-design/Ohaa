@@ -1,6 +1,7 @@
 import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal } from "lucide-react";
 import { motion } from "motion/react";
 import { useState } from "react";
+import { ThemeSwatches } from "@/components/theme-swatch";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, Label, Select, SelectContent, SelectItem, SelectTrigger, Switch } from "@/components/ui/form";
 import {
@@ -184,13 +185,16 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
 
                 <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.app")}</h3>
                 <div className="settings-group">
-                  <Row label={t("preferences.theme")} htmlFor="theme" note={notes.theme}>
-                    <ChoiceSelect
-                      className={SELECT_W}
+                  <Row
+                    label={t("preferences.theme")}
+                    description={t(`themes.${setup.theme.value}.name`)}
+                    note={notes.theme}
+                  >
+                    <ThemeSwatches
                       id="theme"
                       label={t("preferences.theme")}
                       value={setup.theme.value}
-                      options={setup.theme.choices.map((id) => [id, t(`themes.${id}.name`)])}
+                      choices={setup.theme.choices}
                       onValueChange={(value) =>
                         change("theme", () => window.ohaa.setTheme(value), "preferences.themeFailed")
                       }

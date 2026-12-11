@@ -23,7 +23,6 @@ test("不是 oklch(亮度 彩度 色相) 的写法不认：算不了对比度的
 });
 
 test("登记在册的每套主题都合格：token 一个不缺，该读得清的地方都读得清", () => {
-  assert.ok(THEMES.length >= 3);
   for (const theme of THEMES) assert.deepEqual(themeProblems(theme), [], theme.id);
 });
 
@@ -31,15 +30,32 @@ test("id 和每种语言里的名字都不重复；默认的那一套在册；�
   assert.equal(new Set(THEMES.map((theme) => theme.id)).size, THEMES.length);
   for (const { id, messages } of LOCALES) {
     assert.equal(new Set(THEMES.map((theme) => messages.themes[theme.id].name)).size, THEMES.length, id);
+    for (const theme of THEMES) assert.equal(findTheme(messages.themes[theme.id].name), theme, id);
   }
   assert.deepEqual(
     THEMES.map((theme) => theme.id),
-    ["ink", "cinnabar", "indigo"],
+    ["ink", "cinnabar", "amber", "jade", "teal", "azure", "indigo", "iris", "rose", "titanium", "desert", "slate"],
   );
-  assert.equal(findTheme(DEFAULT_THEME).id, DEFAULT_THEME);
+  assert.equal(DEFAULT_THEME, "ink");
+  assert.equal(findTheme(DEFAULT_THEME), THEMES[0]);
   assert.equal(findTheme("cinnabar").id, "cinnabar");
   assert.equal(findTheme("朱砂").id, "cinnabar");
   assert.equal(findTheme("Cinnabar").id, "cinnabar");
+  for (const [id, chinese, english] of [
+    ["amber", "琥珀", "Amber"],
+    ["jade", "翡翠", "Jade"],
+    ["teal", "青瓷", "Teal"],
+    ["azure", "天青", "Azure"],
+    ["iris", "鸢尾", "Iris"],
+    ["rose", "蔷薇", "Rose"],
+    ["titanium", "原钛", "Titanium"],
+    ["desert", "沙金", "Desert"],
+    ["slate", "钛蓝", "Slate"],
+  ]) {
+    assert.equal(findTheme(id)?.id, id);
+    assert.equal(findTheme(chinese)?.id, id, chinese);
+    assert.equal(findTheme(english)?.id, id, english);
+  }
   assert.equal(findTheme("neon"), null);
   // 对象自带的属性名不是主题
   assert.equal(findTheme("constructor"), null);

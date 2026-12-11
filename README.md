@@ -450,7 +450,7 @@ flowchart LR
 | `livePreview` | `on` | 说话时在悬浮条上预览文字（只有本机识别有，只看最近几秒）：`on` / `off` |
 | `dockIcon` | `on` | Mac 的程序坞中显示 Ohaa：`on` / `off`（只待在菜单栏） |
 | `outputScript` | `simplified` | 听写成品的中文字形：`simplified` / `traditional-hk` / `traditional-tw` |
-| `theme` | `ink` | 主题：`ink` / `cinnabar` / `indigo` |
+| `theme` | `ink` | 主题：`ink` / `cinnabar` / `amber` / `jade` / `teal` / `azure` / `indigo` / `iris` / `rose` / `titanium` / `desert` / `slate` |
 | `language` | `system` | 语言：`system` / `en` / `zh-CN` / `zh-TW` |
 
 - 设置保存于 `~/.ohaa/settings.json`。

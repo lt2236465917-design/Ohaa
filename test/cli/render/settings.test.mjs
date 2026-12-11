@@ -49,7 +49,10 @@ test("设置逐项列出现在的值、从哪来、能填什么，后面是文�
   assert.match(text, /livePreview\s+on\s+显示 · 默认/);
   assert.match(text, /dockIcon\s+on\s+显示 · 默认/);
   assert.match(text, /theme\s+ink\s+墨 · 默认/);
-  assert.match(text, /ink \/ cinnabar \/ indigo/);
+  assert.match(
+    text,
+    /ink \/ cinnabar \/ amber \/ jade \/ teal \/ azure \/ indigo \/ iris \/ rose \/ titanium \/ desert \/ slate/,
+  );
   // 示例按系统写（Windows 上没有 fn）
   assert.match(text, /ohaa config set hotkey\.dictate (Fn\+Space|ControlRight)/);
   assert.match(text, /ohaa config unset hotkey\.dictate/);

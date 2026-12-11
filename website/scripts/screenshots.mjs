@@ -1,5 +1,5 @@
 // 给官网截 App 的图：用真页面、真样式和造的数据，在 Electron 里离屏渲染，存成 WebP。
-// 主窗口的首页（三套主题 × 浅色深色）、历史记录、悬浮条（三套主题），中英文各一份。
+// 主窗口的首页（全部主题 × 浅色深色）、历史记录、悬浮条（全部主题），中英文各一份。
 //
 //   ../node_modules/.bin/electron scripts/screenshots.mjs -- <输出目录>     （在 website/ 下，用仓库根上装的 Electron）
 //

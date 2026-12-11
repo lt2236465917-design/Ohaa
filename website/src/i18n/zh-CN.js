@@ -209,7 +209,7 @@ export default {
     label: "更多特性",
     items: [
       { icon: "translate", title: "中英双语", text: "界面跟随系统语言" },
-      { icon: "palette", title: "三套主题", text: "深浅色自动切换" },
+      { icon: "palette", title: "十二套主题", text: "深浅色自动切换" },
       { icon: "dictionary", title: "词典", text: "人名与术语，按词典写法输出" },
       { icon: "history", title: "历史与花费", text: "三项功能统一记录" },
       { icon: "erase", title: "干净卸载", text: "数据集中一处，一条命令删除" },

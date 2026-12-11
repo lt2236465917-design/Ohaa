@@ -200,7 +200,16 @@ export default {
   themes: {
     ink: { name: "Ink", describe: "Black and white. Shape and motion show the state; color only for errors" },
     cinnabar: { name: "Cinnabar", describe: "A warm red on the wave and the main buttons" },
+    amber: { name: "Amber", describe: "Warm orange fading into sunlit gold" },
+    jade: { name: "Jade", describe: "Clear emerald with a touch of leaf green" },
+    teal: { name: "Teal", describe: "Cool teal with a celadon tint" },
+    azure: { name: "Azure", describe: "Clear ocean blue with a touch of ice blue" },
     indigo: { name: "Indigo", describe: "Color shows the stage: green listening, indigo refining, amber trouble" },
+    iris: { name: "Iris", describe: "Soft blue-violet fading into lilac" },
+    rose: { name: "Rose", describe: "Bright rose pink with a warm red tint" },
+    titanium: { name: "Titanium", describe: "Warm silver gray with a matte finish" },
+    desert: { name: "Desert", describe: "Matte sand gold with a copper tint" },
+    slate: { name: "Slate", describe: "Matte steel gray with a cool blue tint" },
   },
 
   providers: {

@@ -1,6 +1,7 @@
 import { Command } from "cmdk";
-import { BookOpen, Check, History, House, Palette, Plus, Search, Settings, Sliders, Workflow } from "lucide-react";
+import { BookOpen, Check, History, House, Plus, Search, Settings, Sliders, Workflow } from "lucide-react";
 import { useEffect } from "react";
+import { ThemeDot } from "@/components/theme-swatch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
@@ -165,7 +166,7 @@ export function CommandMenu({
                     }
                     className={ITEM_CLASS}
                   >
-                    <Palette className="size-4 text-muted-foreground" aria-hidden="true" />
+                    <ThemeDot id={id} />
                     <span className="flex-1">{t(`themes.${id}.name`)}</span>
                     {activeTheme === id ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
                   </Command.Item>

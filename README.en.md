@@ -452,7 +452,7 @@ flowchart LR
 | `livePreview` | `on` | Preview words on the voice bar while speaking (on-device recognition only, last few seconds): `on` / `off` |
 | `dockIcon` | `on` | Show Ohaa in the Mac Dock: `on` / `off` (menu bar only) |
 | `outputScript` | `simplified` | Script of dictated Chinese: `simplified` / `traditional-hk` / `traditional-tw` |
-| `theme` | `ink` | Theme: `ink` / `cinnabar` / `indigo` |
+| `theme` | `ink` | Theme: `ink` / `cinnabar` / `amber` / `jade` / `teal` / `azure` / `indigo` / `iris` / `rose` / `titanium` / `desert` / `slate` |
 | `language` | `system` | Language: `system` / `en` / `zh-CN` / `zh-TW` |
 
 - Settings are stored in `~/.ohaa/settings.json`.

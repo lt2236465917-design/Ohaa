@@ -1377,6 +1377,8 @@ test("theme：列出有哪几套，标出现在用的是哪套、怎么换", asy
   assert.match(output.out, /● ink\s+墨/);
   assert.match(output.out, / {4}cinnabar\s+朱砂/);
   assert.match(output.out, / {4}indigo\s+靛青/);
+  assert.match(output.out, / {4}teal\s+青瓷/);
+  assert.match(output.out, / {4}titanium\s+原钛/);
   assert.match(output.out, /现在用的是墨（ink）.*默认/);
   assert.match(output.out, /ohaa theme cinnabar/);
   assert.deepEqual(daemon.calls, []);
@@ -1403,7 +1405,10 @@ test("theme <名字>：存进设置；在运行的话让它当场换，不重启
 test("theme：没有的那一套不存，说有哪几套，以 2 退出；多写了参数也是", async () => {
   const { ohaa, output, daemon } = harness({ daemon: fakeDaemon({ running: READY }) });
   assert.equal(await ohaa("theme", "neon"), 2);
-  assert.match(output.err, /ink \/ cinnabar \/ indigo/);
+  assert.match(
+    output.err,
+    /ink \/ cinnabar \/ amber \/ jade \/ teal \/ azure \/ indigo \/ iris \/ rose \/ titanium \/ desert \/ slate/,
+  );
   assert.equal(existsSync(paths.settingsFile), false);
   assert.equal(await ohaa("theme", "ink", "cinnabar"), 2);
   assert.deepEqual(daemon.calls, []);
@@ -1449,7 +1454,9 @@ test("英文：帮助、面板、用错了时的说法都是英文的", async ()
   const { ohaa, output } = harness({ daemon: fakeDaemon({ running: READY }), locale: "en" });
   assert.equal(await ohaa("help"), 0);
   assert.match(output.out, /^Ohaa: press a hotkey, speak/);
-  assert.match(output.out, /ohaa theme <name> +Switch theme \(ink Ink \/ cinnabar Cinnabar \/ indigo Indigo\)/);
+  const themes =
+    "ink Ink / cinnabar Cinnabar / amber Amber / jade Jade / teal Teal / azure Azure / indigo Indigo / iris Iris / rose Rose / titanium Titanium / desert Desert / slate Slate";
+  assert.match(output.out, new RegExp(`ohaa theme <name> +Switch theme \\(${themes}\\)`));
   assert.match(output.out, /latest 20 by default/);
 
   assert.equal(await ohaa("status"), 0);
