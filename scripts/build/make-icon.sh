@@ -13,9 +13,9 @@ for size in 16 32 128 256 512; do
 done
 iconutil --convert icns "$iconset" --output assets/icon.icns
 rm -rf "$(dirname "$iconset")"
-# 菜单栏图标是 16 和 32（@2x）。文件名带 Template，macOS 才会按菜单栏深浅反色
-rsvg-convert -w 16 -h 16 assets/tray.svg -o assets/trayTemplate.png
-rsvg-convert -w 32 -h 32 assets/tray.svg -o assets/trayTemplate@2x.png
+# 菜单栏图标是 20 pt，分别生成 20 px 和 40 px（@2x）。Template 让 macOS 按背景着色
+rsvg-convert -w 20 -h 20 assets/tray.svg -o assets/trayTemplate.png
+rsvg-convert -w 40 -h 40 assets/tray.svg -o assets/trayTemplate@2x.png
 # Windows 的图标不留 macOS 那圈白边：只取那个圆角方块。通知区域的图标不会按任务栏深浅反色，所以用带颜色的这张
 work="$(mktemp -d)"
 sed 's|viewBox="0 0 1024 1024"|viewBox="100 100 824 824"|' assets/icon.svg > "$work/square.svg"
