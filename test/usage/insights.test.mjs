@@ -55,6 +55,8 @@ test("什么都没说过：都是 0，没有第一天", () => {
       firstDay: null,
       perDay: 0,
       todayWords: 0,
+      today: { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 },
+      recentDictations: 0,
       dictations: 0,
       recent: { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 },
       previous: { words: 0, seconds: 0, wordsPerMinute: 0, savedSeconds: 0 },
@@ -75,6 +77,8 @@ test("近 7 天和再往前 7 天：各算各的字数、时长、速度、省�
     { now: new Date(2026, 9, 14, 12) },
   );
   assert.equal(result.todayWords, 8);
+  assert.deepEqual(result.today, { words: 8, seconds: 12, wordsPerMinute: 40, savedSeconds: 0 });
+  assert.equal(result.recentDictations, 2);
   assert.equal(result.dictations, 5);
   // 近段：10 字 18 秒 → 33 wpm；打字要 15 秒，说用了 18 秒，省的不算负
   assert.deepEqual(result.recent, { words: 10, seconds: 18, wordsPerMinute: 33, savedSeconds: 0 });

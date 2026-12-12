@@ -1,22 +1,25 @@
-import { MotionConfig, motion } from "motion/react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { CommandMenu } from "@/components/command-menu";
+import { Loading, PageBoundary, Retry } from "@/components/load-state";
 import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/overlay";
 import { Toaster } from "@/components/ui/toaster";
 import { t } from "@/lib/i18n";
 import { cn } from "@/lib/utils";
-import { Engine } from "@/pages/engine";
-import { History } from "@/pages/history";
 import { Home } from "@/pages/home";
-import { SettingsDialog } from "@/pages/settings";
-import { Vocabulary } from "@/pages/vocabulary";
-import { Shell } from "@/shell";
+import { ROUTES, Shell } from "@/shell";
 import { fixTarget, updateFlagged } from "../../hub/settings.mjs";
 import { describeError } from "../../shared/setup-text.mjs";
 
-const ROUTES = ["home", "models", "history", "vocabulary"];
+const Engine = lazy(() => import("@/pages/engine").then(({ Engine }) => ({ default: Engine })));
+const History = lazy(() => import("@/pages/history").then(({ History }) => ({ default: History })));
+const Vocabulary = lazy(() => import("@/pages/vocabulary").then(({ Vocabulary }) => ({ default: Vocabulary })));
+const SettingsDialog = lazy(() =>
+  import("@/pages/settings").then(({ SettingsDialog }) => ({ default: SettingsDialog })),
+);
+const CommandMenu = lazy(() =>
+  import("@/components/command-menu").then(({ CommandMenu }) => ({ default: CommandMenu })),
+);
 const PANES = ["general", "hotkeys", "translation", "permissions", "advanced"];
 /** 重排前的分页名归到新分页：本机模型并进了高级。localStorage、?pane= 里可能还存着旧名 */
 const PANE_MOVED = { "local-models": "advanced" };
@@ -30,14 +33,13 @@ export function App() {
   const initial = new URLSearchParams(location.search).get("route");
   const [route, setRoute] = useState(ROUTES.includes(initial) ? initial : "home");
   const [setup, setSetup] = useState(null);
-  const [insights, setInsights] = useState(null);
-  const [usage, setUsage] = useState(null);
-  const [appInfo, setAppInfo] = useState(null);
+  const [cue, setCue] = useState(null);
+  const setupRequest = useRef(0);
+  const navigation = useRef(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
   const [pane, setPane] = useState("general");
   const [engineCue, setEngineCue] = useState(null);
-  const [tick, setTick] = useState(0);
   const [dataError, setDataError] = useState("");
   const [hotkeyEvent, setHotkeyEvent] = useState(null);
   const setupRef = useRef(null);
@@ -52,6 +54,9 @@ export function App() {
     const { tone = "default", action, id, duration } = options;
     // 同槽换了一条就收掉上一条，不留着排队（带 id 的是同一件事的后续，原地更新）
     const slot = action ? actionToast : plainToast;
+    // 重跑完成后同一条提示从等待变成带“查看结果”的操作，旧槽不能再关掉它。
+    const other = action ? plainToast : actionToast;
+    if (id != null && other.current === id) other.current = null;
     if (slot.current != null && slot.current !== id) toast.dismiss(slot.current);
     const fn =
       tone === "success" ? toast.success : tone === "error" ? toast.error : tone === "loading" ? toast.loading : toast;
@@ -64,16 +69,23 @@ export function App() {
     return nextId;
   }, []);
 
-  const navigate = useCallback((next) => {
+  const navigate = useCallback((next, action = null) => {
+    navigation.current++;
+    setEngineCue(null);
+    setCue(action ? { ...action, key: navigation.current } : null);
+    setSettingsOpen(false);
+    setCommandOpen(false);
     const name = ROUTES.includes(next) ? next : "home";
     setRoute(name);
     const url = new URL(location.href);
     url.searchParams.set("route", name);
-    url.searchParams.delete("pane");
+    for (const key of ["pane", "engine", "presets"]) url.searchParams.delete(key);
     history.replaceState(null, "", `${url.pathname}${url.search}`);
   }, []);
 
   const openSettings = useCallback((next = "last") => {
+    navigation.current++;
+    setCommandOpen(false);
     let stored = "general";
     try {
       stored = localStorage.getItem("settings.pane") || "general";
@@ -92,27 +104,28 @@ export function App() {
   }, []);
 
   const refreshSetup = useCallback(async () => {
-    const next = await window.ohaa.getSetup();
-    setSetup(next);
-    return next;
-  }, []);
-
-  const refreshData = useCallback(async () => {
+    const request = ++setupRequest.current;
     try {
-      const [nextUsage, nextInsights, nextApp] = await Promise.all([
-        window.ohaa.usageReport(),
-        window.ohaa.insights(),
-        window.ohaa.appInfo(),
-      ]);
-      setUsage(nextUsage);
-      setInsights(nextInsights);
-      setAppInfo(nextApp);
-      setDataError("");
+      const next = await window.ohaa.getSetup();
+      if (setupRequest.current === request) {
+        setSetup(next);
+        setDataError("");
+      }
+      return next;
     } catch (error) {
-      console.error("刷新失败", error);
-      setDataError(describeError(error));
+      if (setupRequest.current === request) setDataError(describeError(error));
+      return null;
     }
   }, []);
+
+  const copyLatest = useCallback(async () => {
+    try {
+      const copied = await window.ohaa.copyLatestDictation();
+      say(t(copied ? "history.copied" : "home.noDictation"), { tone: copied ? "success" : "default" });
+    } catch {
+      say(t("history.copyFailed"), { tone: "error" });
+    }
+  }, [say]);
 
   const openEngine = useCallback(
     (cue) => {
@@ -125,8 +138,14 @@ export function App() {
   const openFix = useCallback(
     (current) => {
       const target = fixTarget(current);
-      if (target.route) openEngine({ section: "voice", keys: target.tab === "keys" });
-      else openSettings(target.pane);
+      if (target.route) {
+        const { mode, ways } = current.plaza;
+        const platform =
+          current.key?.vendor?.id ??
+          ways[mode]?.needs?.find((need) => need.kind === "key")?.platform ??
+          ways[mode]?.hops?.find((hop) => hop.platform !== "local")?.platform;
+        openEngine({ section: "voice", keys: target.tab === "keys", platform });
+      } else openSettings(target.pane);
     },
     [openEngine, openSettings],
   );
@@ -154,103 +173,119 @@ export function App() {
 
   useEffect(() => {
     let gone = false;
-    (async () => {
-      try {
-        const next = await refreshSetup();
-        await refreshData();
-        if (gone) return;
-        const params = new URLSearchParams(location.search);
-        applyTarget(
-          {
-            route: params.get("route"),
-            pane: params.get("pane"),
-            engine: params.get("engine"),
-            presets: params.get("presets"),
-          },
-          next,
-        );
-      } catch (error) {
-        console.error(error);
-        if (!gone) setDataError(describeError(error));
-      }
-    })();
-    window.ohaa.onHistoryChanged(() => {
-      refreshData();
-      setTick((value) => value + 1);
+    const before = navigation.current;
+    const params = new URLSearchParams(location.search);
+    refreshSetup().then((next) => {
+      if (gone || before !== navigation.current) return;
+      applyTarget(
+        {
+          route: params.get("route"),
+          pane: params.get("pane"),
+          engine: params.get("engine"),
+          presets: params.get("presets"),
+        },
+        next,
+      );
     });
-    window.ohaa.onSetupChanged(() => {
-      refreshSetup().catch((error) => {
-        console.error(error);
-        setDataError(describeError(error));
-      });
-    });
-    window.ohaa.onNavigate((target) => applyTarget(target, setupRef.current));
-    window.ohaa.onHotkeyRecording((payload) => setHotkeyEvent(payload));
+    const disposers = [
+      window.ohaa.onSetupChanged(refreshSetup),
+      window.ohaa.onNavigate((target) => applyTarget(target, setupRef.current)),
+      window.ohaa.onHotkeyRecording((payload) => setHotkeyEvent(payload)),
+    ];
     return () => {
       gone = true;
+      for (const dispose of disposers) dispose?.();
     };
-  }, [applyTarget, refreshData, refreshSetup]);
+  }, [applyTarget, refreshSetup]);
+
+  useEffect(() => {
+    function shortcut(event) {
+      if (event.isComposing || event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey))
+        return;
+      if (!commandOpen && (settingsOpen || document.querySelector('[role="dialog"], [role="listbox"]'))) return;
+      const key = event.key.toLowerCase();
+      if (key === "k") {
+        event.preventDefault();
+        setCommandOpen((value) => !value);
+      } else if (!commandOpen && /^[1-4]$/.test(key)) {
+        event.preventDefault();
+        navigate(ROUTES[Number(key) - 1]);
+      }
+    }
+    window.addEventListener("keydown", shortcut);
+    return () => window.removeEventListener("keydown", shortcut);
+  }, [navigate, commandOpen, settingsOpen]);
 
   return (
-    <MotionConfig reducedMotion="user">
-      <TooltipProvider>
-        <Shell
-          route={route}
-          onNavigate={navigate}
-          onSettings={() => openSettings("last")}
-          settingsOpen={settingsOpen}
-          flagged={updateFlagged(setup?.update)}
-        >
-          {dataError ? <p className="mb-4 text-sm text-destructive">{dataError}</p> : null}
+    <TooltipProvider>
+      <Shell
+        route={route}
+        onNavigate={navigate}
+        onSettings={() => openSettings("last")}
+        onCommand={() => setCommandOpen(true)}
+        settingsOpen={settingsOpen}
+        flagged={updateFlagged(setup?.update)}
+      >
+        {dataError ? <Retry message={dataError} onRetry={refreshSetup} /> : null}
+        {route !== "home" && (
           <Banner
             setup={setup}
             onFix={() => setup && openFix(setup)}
             onSwitch={() => openEngine({ section: "voice" })}
           />
-          <motion.div
-            key={route}
-            initial={{ opacity: 0, y: 6 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.16, ease: [0.25, 1, 0.5, 1] }}
-          >
-            {route === "home" ? <Home insights={insights} usage={usage} appInfo={appInfo} /> : null}
-            {route === "models" ? (
-              <Engine setup={setup} say={say} refresh={refreshSetup} engineCue={engineCue} />
-            ) : null}
-            {route === "history" ? <History active={route === "history"} tick={tick} setup={setup} say={say} /> : null}
-            {route === "vocabulary" ? <Vocabulary active={route === "vocabulary"} tick={tick} say={say} /> : null}
-          </motion.div>
-        </Shell>
-        <SettingsDialog
-          open={settingsOpen}
-          pane={pane}
-          onPane={(next) => {
-            setPane(next);
-            try {
-              localStorage.setItem("settings.pane", next);
-            } catch (error) {
-              console.error(error);
-            }
-          }}
-          onOpenChange={setSettingsOpen}
-          setup={setup}
-          refresh={refreshSetup}
-          hotkeyEvent={hotkeyEvent}
-        />
-        <CommandMenu
-          open={commandOpen}
-          onOpenChange={setCommandOpen}
-          route={route}
-          onNavigate={navigate}
-          onOpenSettings={openSettings}
-          setup={setup}
-          refreshSetup={refreshSetup}
-          say={say}
-          hotkeyEvent={hotkeyEvent}
-        />
-        <Toaster />
-      </TooltipProvider>
-    </MotionConfig>
+        )}
+        <PageBoundary key={route}>
+          <Suspense fallback={<Loading />}>
+            <div key={route} className="page-enter">
+              {route === "home" ? (
+                <Home setup={setup} onNavigate={navigate} onSettings={openSettings} onFix={() => openFix(setup)} />
+              ) : null}
+              {route === "models" ? (
+                <Engine setup={setup} say={say} refresh={refreshSetup} engineCue={engineCue} />
+              ) : null}
+              {route === "history" ? (
+                <History key={cue?.key} initial={cue} setup={setup} say={say} onNavigate={navigate} />
+              ) : null}
+              {route === "vocabulary" ? <Vocabulary key={cue?.key} initial={cue} say={say} /> : null}
+            </div>
+          </Suspense>
+        </PageBoundary>
+      </Shell>
+      <Suspense fallback={null}>
+        {settingsOpen && (
+          <SettingsDialog
+            open={settingsOpen}
+            pane={pane}
+            onPane={(next) => {
+              setPane(next);
+              try {
+                localStorage.setItem("settings.pane", next);
+              } catch (error) {
+                console.error(error);
+              }
+            }}
+            onOpenChange={setSettingsOpen}
+            setup={setup}
+            refresh={refreshSetup}
+            hotkeyEvent={hotkeyEvent}
+          />
+        )}
+        {commandOpen && (
+          <CommandMenu
+            open={commandOpen}
+            onOpenChange={setCommandOpen}
+            route={route}
+            onNavigate={navigate}
+            onOpenSettings={openSettings}
+            setup={setup}
+            refreshSetup={refreshSetup}
+            say={say}
+            onCopy={copyLatest}
+          />
+        )}
+      </Suspense>
+      <Toaster />
+    </TooltipProvider>
   );
 }
 

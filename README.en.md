@@ -136,6 +136,7 @@ It also does **voice translation** (speak Chinese, get English) and **select-to-
   <img src="docs/screenshots/dictionary.jpg" width="760" alt="Ohaa dictionary: add and bulk-import names, product names and technical terms" />
 </p>
 
+- Automatic learning is on by default. Mention GitHub in three separate dictations and it joins your dictionary. On Mac, correcting Cloud Code to Claude Code in a supported text field can also teach the spelling. The dictionary marks learned words and lets you remove them or switch learning off.
 - Add names, products and jargon (Claude, Cursor, subagent…). Voice input and voice translation will use your spelling.
 - **Bulk import** from a single-column CSV or a one-word-per-line text file.
 - Stored locally and sent to the recognition model with each request. In Local mode it never leaves your machine.

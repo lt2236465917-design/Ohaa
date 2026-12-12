@@ -1,39 +1,23 @@
 import NumberFlow from "@number-flow/react";
 import { ChevronLeft, TrendingDown, TrendingUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { DictationStatus } from "@/components/dictation-status";
+import { Loading, Retry } from "@/components/load-state";
+import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { COUNT_FORMAT, usdFormat, usdValue } from "@/lib/number-flow-format";
+import { useHistoryData } from "@/lib/use-history-data";
 import { PageHeader } from "@/shell";
-import { ACTIONS } from "../../../../hotkeys/actions.mjs";
-import { chordKeycaps } from "../../../../hotkeys/chord.mjs";
 import { formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
-import { activityGrid, TYPING_WPM } from "../../../../usage/insights.mjs";
+import { activityGrid, dayKey, TYPING_WPM } from "../../../../usage/insights.mjs";
 import { curvePath, smoothed, spreadFor } from "../../../hub/trend.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 import { PROVIDER_ICON_PATHS } from "../../../shared/provider-icons.mjs";
 
-const FEATURES = ACTIONS.filter((action) => action.when === "always");
 const LEVELS = ["none", "light", "moderate", "high", "power"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const PERIODS = ["today", "month", "total"];
-
-function Keycaps({ chords }) {
-  return (
-    <span className="inline-flex flex-wrap items-center gap-1">
-      {chords.map((codes, index) => (
-        <span key={codes.join("+")} className="inline-flex items-center gap-1">
-          {index > 0 ? <span className="px-1 text-xs">/</span> : null}
-          {codes.map((code) => (
-            <kbd key={code} className="cap">
-              {t.text(chordKeycaps([code])[0])}
-            </kbd>
-          ))}
-        </span>
-      ))}
-    </span>
-  );
-}
 
 // formatSpan 给的是排好版的字符串，"<1" 转不成数字才退回纯文本
 const SPAN_FORMAT = { maximumFractionDigits: 1 };
@@ -89,7 +73,7 @@ function Stat({ value, unit, label }) {
 function StatCard({ label, value, unit, pct, note }) {
   const empty = value == null;
   return (
-    <div className="card stat-card">
+    <div className="stat-card">
       <div className="stat-card-top">
         <p className="stat-label">{label}</p>
         <TrendBadge pct={pct} />
@@ -103,9 +87,11 @@ function StatCard({ label, value, unit, pct, note }) {
   );
 }
 
-function Heatmap({ insights }) {
+function Heatmap({ insights, onDay }) {
+  const [highlight, setHighlight] = useState(null);
+  const [focused, setFocused] = useState(null);
   const box = useRef(null);
-  const [weeks, setWeeks] = useState(16);
+  const [weeks, setWeeks] = useState(36);
   const [page, setPage] = useState(0);
   useEffect(() => {
     const node = box.current;
@@ -122,6 +108,9 @@ function Heatmap({ insights }) {
   const grid = activityGrid({ perDay: insights.perDay, firstDay: insights.firstDay, end, today, weeks });
   const weekday = new Intl.DateTimeFormat(t.locale, { weekday: "narrow" });
   const dayLabel = new Intl.DateTimeFormat(t.locale, { month: "long", day: "numeric", weekday: "short" });
+  const cells = grid.columns.flat();
+  const latestActive = cells.findLast((cell) => cell.count > 0)?.day;
+  const tabStop = cells.some((cell) => cell.day === focused && cell.count > 0) ? focused : latestActive;
   const first = grid.columns[0]?.[0]?.day;
   const backDisabled = insights.firstDay === null || first <= insights.firstDay;
   return (
@@ -129,12 +118,12 @@ function Heatmap({ insights }) {
       <div className="heatmap">
         <div className="weekdays" aria-hidden="true">
           {Array.from({ length: 7 }, (_, index) => {
-            const label = weekday.format(new Date(2026, 0, 4 + index));
-            return <span key={label}>{label}</span>;
+            const date = new Date(2026, 0, 4 + index);
+            return <span key={date.getDay()}>{weekday.format(date)}</span>;
           })}
         </div>
-        <div className="cells" ref={box} role="img" aria-label={t("home.activity")}>
-          {grid.columns.flat().map((cell) => {
+        <fieldset className="cells m-0 min-w-0 border-0 p-0" ref={box} aria-label={t("home.activity")}>
+          {cells.map((cell) => {
             const [year, month, date] = cell.day.split("-").map(Number);
             const day = dayLabel.format(new Date(year, month - 1, date));
             const level = t(`home.levels.${LEVELS[cell.level]}`);
@@ -146,11 +135,45 @@ function Heatmap({ insights }) {
                   : cell.count > 0
                     ? t("home.dayCount", { day, count: cell.count, level })
                     : t("home.dayLevel", { day, level });
+            if (!cell.count)
+              return (
+                <span key={cell.day} title={title} className="cell" data-level={cell.level} data-state={cell.state} />
+              );
             return (
-              <span key={cell.day} title={title} className="cell" data-level={cell.level} data-state={cell.state} />
+              <button
+                key={cell.day}
+                type="button"
+                className="cell"
+                aria-label={title}
+                data-day={cell.day}
+                data-level={cell.level}
+                data-state={cell.state}
+                tabIndex={cell.day === tabStop ? 0 : -1}
+                onPointerEnter={() => setHighlight(title)}
+                onPointerLeave={() => setHighlight(null)}
+                onFocus={() => {
+                  setFocused(cell.day);
+                  setHighlight(title);
+                }}
+                onBlur={() => setHighlight(null)}
+                onKeyDown={(event) => {
+                  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+                  if (!step && event.key !== "Home" && event.key !== "End") return;
+                  event.preventDefault();
+                  const buttons = [...box.current.querySelectorAll("button")];
+                  const index =
+                    event.key === "Home"
+                      ? 0
+                      : event.key === "End"
+                        ? buttons.length - 1
+                        : buttons.indexOf(event.currentTarget) + step;
+                  buttons[index]?.focus();
+                }}
+                onClick={() => onDay(cell.day)}
+              />
             );
           })}
-        </div>
+        </fieldset>
         <button
           type="button"
           className="page-arrow"
@@ -162,7 +185,10 @@ function Heatmap({ insights }) {
         </button>
         <div className="months" aria-hidden="true">
           {grid.months.map(({ column, month }) => (
-            <span key={`${column}-${month}`} style={{ left: `${(column / Math.max(weeks - 1, 1)) * 100}%` }}>
+            <span
+              key={`${column}-${month}`}
+              style={{ left: `min(calc(100% - 2rem), ${(column / Math.max(weeks - 1, 1)) * 100}%)` }}
+            >
               {t(`months.${MONTHS[month]}`)}
             </span>
           ))}
@@ -178,6 +204,7 @@ function Heatmap({ insights }) {
         </button>
       </div>
       <p className="legend" aria-hidden="true">
+        <span className="mr-auto">{highlight || t("home.dayHint")}</span>
         <span>{t("home.less")}</span>
         <span className="cell" data-level="1" />
         <span className="cell" data-level="2" />
@@ -345,7 +372,7 @@ function Spend({ usage }) {
     : [];
 
   return (
-    <div className="card spend" ref={cardRef}>
+    <section className="card spend" ref={cardRef} aria-label={t("home.spendPeriods")}>
       <div className="spend-head">
         <div>
           <Stat
@@ -360,7 +387,7 @@ function Spend({ usage }) {
             label={t(`home.spend.${periodName}`)}
           />
         </div>
-        <div className="segmented">
+        <fieldset className="segmented m-0 border-0" aria-label={t("home.spendPeriods")}>
           {PERIODS.map((id) => (
             <button
               key={id}
@@ -376,7 +403,7 @@ function Spend({ usage }) {
               {t(`periods.${id}`)}
             </button>
           ))}
-        </div>
+        </fieldset>
       </div>
       <div className="spend-chart">
         <div
@@ -494,94 +521,132 @@ function Spend({ usage }) {
           </>
         ) : null}
       </div>
-    </div>
+    </section>
   );
 }
 
-export function Home({ insights, usage, appInfo }) {
-  const empty = !insights || insights.activeDays === 0;
-  const saved = insights && !empty ? flowSpan(insights.savedSeconds) : null;
-  const time = insights && !empty ? flowSpan(insights.seconds) : null;
+function Overview({ insights, onNavigate }) {
+  const [range, setRange] = useState("total");
+  const values = range === "total" ? insights : insights[range];
+  const count =
+    range === "today"
+      ? (insights.perDay[dayKey(new Date())] ?? 0)
+      : range === "recent"
+        ? insights.recentDictations
+        : insights.dictations;
+  const saved = flowSpan(values.savedSeconds);
+  const time = flowSpan(values.seconds);
+  const pct = (key) => (range === "recent" ? pctChange(values[key], insights.previous[key]) : null);
   const days = (count) => t("units.days", { count });
-  // 四块统计卡各自比"近 7 天"和"再往前 7 天"；还没用过就不比
-  const pct = (recent, previous) => (!empty ? pctChange(recent, previous) : null);
   return (
-    <section aria-labelledby="home-title">
-      <PageHeader
-        id="home-title"
-        title={t("home.title")}
-        lede={
-          <div className="hotkey-strip">
-            {FEATURES.filter(({ id }) => appInfo?.hotkeys?.[id]?.length > 0).map(({ id }) => (
-              <span key={id} className="hotkey-pill">
-                <Keycaps chords={appInfo.hotkeys[id]} />
-                <span className="hotkey-pill-name">{t(`actions.${id}.name`)}</span>
-              </span>
+    <>
+      <section aria-labelledby="overview-title">
+        <div className="overview-title">
+          <h2 id="overview-title" className="text-base font-semibold">
+            {t("home.overview")}
+          </h2>
+          <fieldset className="segmented m-0 border-0" aria-label={t("home.rangeLabel")}>
+            {["today", "recent", "total"].map((name) => (
+              <button
+                key={name}
+                className="segment"
+                type="button"
+                aria-pressed={range === name}
+                onClick={() => setRange(name)}
+              >
+                {name === "recent" ? t("home.week") : t(`periods.${name}`)}
+              </button>
             ))}
-          </div>
-        }
-      />
-      <div className="insights">
-        <div className="stat-grid">
+          </fieldset>
+        </div>
+        <div className="stat-grid card">
           <StatCard
             label={t("home.words")}
-            value={empty ? null : <NumberFlow value={insights.words} format={COUNT_FORMAT} locales="en" />}
-            unit={insights ? t("units.words", { count: insights.words }) : ""}
-            pct={insights ? pct(insights.recent.words, insights.previous.words) : null}
-            note={insights ? t("home.wordsToday", { count: insights.todayWords }) : null}
+            value={<NumberFlow value={values.words} format={COUNT_FORMAT} locales="en" />}
+            unit={t("units.words", { count: values.words })}
+            pct={pct("words")}
+            note={
+              range === "recent"
+                ? t("home.vsPrevious")
+                : range === "today"
+                  ? t("home.todayInput")
+                  : t("home.wordsToday", { count: insights.todayWords })
+            }
           />
           <StatCard
             label={t("home.saved")}
-            value={saved?.value ?? null}
-            unit={saved ? t(`units.${saved.unit}`) : ""}
-            pct={insights ? pct(insights.recent.savedSeconds, insights.previous.savedSeconds) : null}
+            value={saved.value}
+            unit={t(`units.${saved.unit}`)}
+            pct={pct("savedSeconds")}
             note={t("home.savedEstimate", { wpm: TYPING_WPM })}
           />
           <StatCard
             label={t("home.speed")}
-            value={empty ? null : <NumberFlow value={insights.wordsPerMinute} format={COUNT_FORMAT} locales="en" />}
+            value={
+              values.seconds > 0 ? (
+                <NumberFlow value={values.wordsPerMinute} format={COUNT_FORMAT} locales="en" />
+              ) : null
+            }
             unit={t("units.wpm")}
-            pct={insights ? pct(insights.recent.wordsPerMinute, insights.previous.wordsPerMinute) : null}
-            note={insights ? t("home.speedRatio", { times: (insights.wordsPerMinute / TYPING_WPM).toFixed(1) }) : null}
+            pct={pct("wordsPerMinute")}
+            note={
+              values.seconds > 0
+                ? t("home.speedRatio", { times: (values.wordsPerMinute / TYPING_WPM).toFixed(1) })
+                : t("home.emptyPeriod")
+            }
           />
           <StatCard
             label={t("home.time")}
-            value={time?.value ?? null}
-            unit={time ? t(`units.${time.unit}`) : ""}
-            pct={insights ? pct(insights.recent.seconds, insights.previous.seconds) : null}
-            note={insights ? t("home.dictationTotal", { count: insights.dictations }) : null}
+            value={time.value}
+            unit={t(`units.${time.unit}`)}
+            pct={pct("seconds")}
+            note={t("home.dictationTotal", { count })}
           />
         </div>
-        <div className="card">
-          <div className="streaks">
-            <div>
+      </section>
+      <section className="card activity-card" aria-label={t("home.activity")}>
+        <div className="streaks">
+          {[
+            ["active", insights.activeDays],
+            ["streak", insights.currentStreak],
+            ["longest", insights.longestStreak],
+          ].map(([key, value]) => (
+            <div key={key}>
               <Stat
-                value={insights ? <NumberFlow value={insights.activeDays} format={COUNT_FORMAT} locales="en" /> : null}
-                unit={insights ? days(insights.activeDays) : ""}
-                label={t("home.active")}
+                value={<NumberFlow value={value} format={COUNT_FORMAT} locales="en" />}
+                unit={days(value)}
+                label={t(`home.${key}`)}
               />
             </div>
-            <div>
-              <Stat
-                value={
-                  insights ? <NumberFlow value={insights.currentStreak} format={COUNT_FORMAT} locales="en" /> : null
-                }
-                unit={insights ? days(insights.currentStreak) : ""}
-                label={t("home.streak")}
-              />
-            </div>
-            <div>
-              <Stat
-                value={
-                  insights ? <NumberFlow value={insights.longestStreak} format={COUNT_FORMAT} locales="en" /> : null
-                }
-                unit={insights ? days(insights.longestStreak) : ""}
-                label={t("home.longest")}
-              />
-            </div>
-          </div>
-          <Heatmap insights={insights} />
+          ))}
         </div>
+        <Heatmap insights={insights} onDay={(day) => onNavigate("history", { day })} />
+      </section>
+    </>
+  );
+}
+
+export function Home({ setup, onNavigate, onSettings, onFix }) {
+  const { insights, usage, error, retry } = useHistoryData();
+  const first = insights?.activeDays === 0;
+  return (
+    <section aria-labelledby="home-title">
+      <PageHeader id="home-title" title={t("home.title")} />
+      <div className="insights">
+        <DictationStatus setup={setup} first={first} onNavigate={onNavigate} onSettings={onSettings} onFix={onFix} />
+        {error ? <Retry message={error} onRetry={retry} /> : null}
+        {!insights && !error ? <Loading /> : null}
+        {first ? (
+          <div className="first-use">
+            <h2>{t("home.firstTitle")}</h2>
+            <p>{t("home.firstDetail")}</p>
+            <Button variant="outline" onClick={() => onNavigate("vocabulary", { add: true })}>
+              {t("command.actions.addTerm")}
+            </Button>
+          </div>
+        ) : insights ? (
+          <Overview insights={insights} onNavigate={onNavigate} />
+        ) : null}
         <Spend usage={usage} />
       </div>
     </section>

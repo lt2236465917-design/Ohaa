@@ -23,7 +23,9 @@ const LAST_PANE = "settings.pane";
  * @returns {{ route: "models", tab: "keys" } | { pane: string }}
  */
 export function fixTarget(setup) {
+  if (setup.key?.cause === "other" && setup.key.state === "rejected") return { route: "models" };
   if (keyMissing(setup)) return { route: "models", tab: "keys" };
+  if (["missing", "failed"].includes(setup.localModel?.state)) return { route: "models" };
   if (permissionDenied(setup) || setup.helper === "stopped") return { pane: "permissions" };
   if (hotkeysTroubled(setup)) return { pane: "hotkeys" };
   return { pane: "general" };

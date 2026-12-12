@@ -61,6 +61,8 @@ function mockInsights(now = new Date()) {
     firstDay: dayKey(addDays(now, -55)),
     perDay,
     todayWords: 320,
+    today: { words: 320, seconds: 120, wordsPerMinute: 160, savedSeconds: 360 },
+    recentDictations: 76,
     dictations: Object.values(perDay).reduce((sum, count) => sum + count, 0),
     recent,
     previous,

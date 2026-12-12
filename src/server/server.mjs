@@ -150,7 +150,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         // 不再排新的预览；正在跑的那一眼让它跑完，正式整理要排在它后面
         previewPending = null;
         // 整理要等上游一两秒，不能卡住这条连接上后面的消息
-        finish(finished).catch((error) => failConnection(error));
+        finish(finished, message.recoverTranscript).catch((error) => failConnection(error));
         break;
       }
     }
@@ -226,7 +226,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     schedulePreview(current);
   };
 
-  const finish = async (finished) => {
+  const finish = async (finished, recoverTranscript) => {
     const context = {
       audio_id: finished.audioId,
       task: finished.definition.id,
@@ -275,6 +275,15 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         audioId: finished.audioId,
         vocabulary,
         deadline: startedAt + 20_000,
+        ...(recoverTranscript && finished.definition.id === "dictate"
+          ? {
+              onTranscript(text) {
+                if (!abort.signal.aborted && text) {
+                  send(ServerType.TRANSCRIPT_READY, { audio_id: finished.audioId, text });
+                }
+              },
+            }
+          : {}),
       });
       abort.signal.throwIfAborted();
       // 日志只记长度：成品是用户说的话，不该留在日志里

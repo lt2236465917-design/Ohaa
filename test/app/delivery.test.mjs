@@ -18,12 +18,13 @@ beforeEach(() => {
 });
 afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
-function setup(paste = async () => ({ ok: true, reason: null }), add = (rows, row) => rows.push(row)) {
+function setup(paste = async () => ({ ok: true, reason: null }), add = (rows, row) => rows.push(row), saveRecordings) {
   const rows = [];
   const pasted = [];
   const clipboard = [];
   const delivery = createDelivery({
     recordingsDir: join(dir, "Recordings"),
+    saveRecordings,
     history: { add: (row) => add(rows, row) },
     paste: (text) => {
       pasted.push(text);
@@ -91,6 +92,26 @@ test("没有听到声音：记历史但不去贴", async () => {
   assert.equal(zh.text(silent), "没有听到声音");
   assert.equal(rows.length, 1);
   assert.deepEqual(pasted, []);
+});
+
+test("关闭录音保留后，成功、翻译、失败都不建录音文件，开关不动原来的录音", async () => {
+  let keep = false;
+  const { delivery, rows, pasted } = setup(undefined, undefined, () => keep);
+  await delivery.completed(payload({ saveRecordings: true }));
+  await delivery.completed(payload({ kind: "translate", sourceText: "test", outputLanguage: "en", text: "test" }));
+  delivery.failed(payload({ error: "failed" }));
+  assert.deepEqual(
+    rows.map((row) => row.audioFile),
+    [null, null, null],
+  );
+  assert.deepEqual(pasted, [payload().text, "test"]);
+  assert.equal(existsSync(join(dir, "Recordings")), false);
+  keep = true;
+  await delivery.completed(payload());
+  keep = false;
+  delivery.failed(payload({ error: "failed" }));
+  assert.equal(rows.at(-1).audioFile, null);
+  assert.deepEqual(readdirSync(join(dir, "Recordings")), [`${AUDIO_ID}.webm`]);
 });
 
 test("没有辅助功能权限：提示用户自己粘贴", async () => {

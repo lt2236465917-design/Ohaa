@@ -5,7 +5,7 @@ import { msg } from "../i18n/index.mjs";
 import { findLanguage } from "../languages.mjs";
 
 // 一次听写结束后主进程要做的事：存录音、记历史、把文字贴出去。
-// 录音存在 Recordings/<audio_id> 下，失败的也存。
+// 默认保留录音，失败的也存。关闭保留后只写历史行，不创建录音文件或目录。
 
 /** audio_id 会拼进文件名，只接受页面用 crypto.randomUUID() 生成的那种格式 */
 const AUDIO_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
@@ -42,40 +42,71 @@ function featureOf({ kind = "dictate", sourceText = null, outputLanguage = null 
  * @param {{ add: Function }} deps.history
  * @param {(text: string) => Promise<{ ok: boolean }>} deps.paste
  * @param {(text: string) => void} deps.writeClipboard
+ * @param {() => boolean} [deps.saveRecordings] 由主进程决定是否保存，页面不能替用户覆盖
  * @param {{ warn: Function, error: Function }} deps.log
  */
-export function createDelivery({ recordingsDir, history, paste, writeClipboard, log, now = () => new Date() }) {
+export function createDelivery({
+  recordingsDir,
+  history,
+  paste,
+  writeClipboard,
+  saveRecordings = () => true,
+  log,
+  now = () => new Date(),
+}) {
+  function removeIncomplete(path, audioId) {
+    try {
+      rmSync(path, { force: true });
+    } catch (error) {
+      log.warn("recording_cleanup_failed", { audio_id: audioId, code: error.code });
+    }
+  }
+
   const record = (payload, fields) => {
     checkRecording(payload);
-    const feature = featureOf(payload);
-    mkdirSync(recordingsDir, { recursive: true });
-    // 历史里只记文件名，不记完整路径：家目录整个搬了家也对得上
+    const entry = {
+      id: payload.audioId,
+      ...featureOf(payload),
+      duration: payload.durationSeconds,
+      createdAt: now().toISOString(),
+      ...fields,
+    };
+    if (!saveRecordings()) {
+      history.add({ ...entry, audioFile: null });
+      return true;
+    }
+
+    // 附件与文字独立。目录不可写时，仍把成品交给用户；同名文件则可能是重复交付，必须拒绝。
     const audioFile = `${payload.audioId}.webm`;
+    const path = join(recordingsDir, audioFile);
     const { audio } = payload;
-    // 视图可能只是底层缓冲区的一段，只写它自己那一段
     const bytes = ArrayBuffer.isView(audio)
       ? new Uint8Array(audio.buffer, audio.byteOffset, audio.byteLength)
       : new Uint8Array(audio);
-    const path = join(recordingsDir, audioFile);
-    const fd = openSync(path, "wx", 0o600);
+    let created = false;
     try {
+      mkdirSync(recordingsDir, { recursive: true });
+      const fd = openSync(path, "wx", 0o600);
+      created = true;
       try {
         writeFileSync(fd, bytes);
       } finally {
         closeSync(fd);
       }
-      history.add({
-        id: payload.audioId,
-        ...feature,
-        duration: payload.durationSeconds,
-        audioFile,
-        createdAt: now().toISOString(),
-        ...fields,
-      });
     } catch (error) {
-      rmSync(path, { force: true });
+      if (created) removeIncomplete(path, payload.audioId);
+      if (!error.syscall || (error.code === "EEXIST" && error.syscall !== "mkdir")) throw error;
+      log.warn("recording_not_saved", { audio_id: payload.audioId, code: error.code });
+      history.add({ ...entry, audioFile: null });
+      return false;
+    }
+    try {
+      history.add({ ...entry, audioFile });
+    } catch (error) {
+      removeIncomplete(path, payload.audioId);
       throw error;
     }
+    return true;
   };
 
   return {
@@ -86,11 +117,11 @@ export function createDelivery({ recordingsDir, history, paste, writeClipboard, 
      */
     async completed(payload) {
       if (typeof payload.text !== "string") throw new TypeError("text 不是字符串");
-      record(payload, { status: "completed", refinedText: payload.text, error: null });
+      const stored = record(payload, { status: "completed", refinedText: payload.text, error: null });
       if (payload.text === "") return { notice: msg(`delivery.${EMPTY_NOTICES.get(payload.reason) ?? "silent"}`) };
       try {
         const result = await paste(payload.text);
-        if (result.ok) return { notice: null };
+        if (result.ok) return { notice: stored ? null : msg("delivery.audioNotSaved") };
         log.warn("paste_not_permitted", { audio_id: payload.audioId, reason: result.reason });
         // 小帮手贴不进去的几种原因（native/mac/main.swift、native/windows/main_windows.go）：
         //   not_trusted  macOS 没有辅助功能权限，文字已经留在剪贴板里

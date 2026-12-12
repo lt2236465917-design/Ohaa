@@ -52,6 +52,7 @@ app.whenReady().then(() => {
     ...frame,
     webPreferences: {
       preload: join(ROOT, "test/e2e/mock-preload.cjs"),
+      partition: "ohaa-ui-tests",
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: false,

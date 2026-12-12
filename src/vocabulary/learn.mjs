@@ -3,6 +3,7 @@
 // 候选由调用方拿去给人确认；这里不写词典。
 
 import { normalizeAlias } from "./aliases.mjs";
+import { correctedChinese, correctedName } from "./discover.mjs";
 import { normalizeTerm, termKey, termProblem } from "./terms.mjs";
 
 /** 贴进去的文字超过这么长就不跟踪：一段口述用不上更长的，也避免拿整篇文档做对比 */
@@ -249,7 +250,15 @@ export function watchStep(state, sample, dt) {
   const { before, after } = base;
   const field = sample.text;
   // 空框是清空（聊天里发出去了）。前后文本来就是空时，空串仍然 startsWith("")，不能把它当成这段还在
-  if (field === "") return finish("cleared", substitutionCandidate(base.inserted, base.middle ?? ""));
+  if (field === "") {
+    const edited = base.middle ?? "";
+    const candidate = substitutionCandidate(base.inserted, edited);
+    return {
+      ...finish("cleared", candidate),
+      chinese: base.verified ? correctedChinese(base.inserted, edited, candidate) : null,
+      name: base.verified ? correctedName(base.inserted, edited) : null,
+    };
+  }
   const holds =
     field.length >= before.length + after.length && field.startsWith(before) && (after === "" || field.endsWith(after));
   if (!holds) {
@@ -259,8 +268,10 @@ export function watchStep(state, sample, dt) {
   const stableFor = middle === base.middle ? base.stableFor + (Number.isFinite(dt) ? dt : 0) : 0;
   const candidate = substitutionCandidate(base.inserted, middle);
   const alias = base.verified && fieldId === base.fieldId ? substitutionPair(base.inserted, middle) : null;
-  if ((candidate || alias) && stableFor >= idle)
-    return { ...base, middle, stableFor, done: true, candidate, alias, reason: "idle" };
+  const name = base.verified && stableFor >= idle ? correctedName(base.inserted, middle) : null;
+  const chinese = base.verified && stableFor >= idle ? correctedChinese(base.inserted, middle, candidate) : null;
+  if ((candidate || alias || name || chinese) && stableFor >= idle)
+    return { ...base, middle, stableFor, done: true, candidate, alias, name, chinese, reason: "idle" };
   if (elapsed >= limit) return { ...base, middle, stableFor, done: true, candidate: null, reason: "timeout" };
   return { ...base, middle, stableFor };
 }

@@ -49,7 +49,8 @@ const periodOf = ({ words, seconds }) => ({
  * @param {{ now: Date }} options 今天按本机的时区算
  * @returns {{ words: number, seconds: number, wordsPerMinute: number, savedSeconds: number, activeDays: number,
  *   currentStreak: number, longestStreak: number, firstDay: string | null, perDay: Record<string, number>,
- *   todayWords: number, dictations: number,
+ *   todayWords: number, dictations: number, recentDictations: number,
+ *   today: { words: number, seconds: number, wordsPerMinute: number, savedSeconds: number },
  *   recent: { words: number, seconds: number, wordsPerMinute: number, savedSeconds: number },
  *   previous: { words: number, seconds: number, wordsPerMinute: number, savedSeconds: number } }}
  *   perDay：每天说了几次。当前连续：今天说过就数到今天；今天还没说的话数到昨天，昨天也没说才算断了。
@@ -58,7 +59,8 @@ const periodOf = ({ words, seconds }) => ({
 export function insights(dictations, { now }) {
   let words = 0;
   let seconds = 0;
-  let todayWords = 0;
+  const todaySum = { words: 0, seconds: 0 };
+  let recentDictations = 0;
   const recentSum = { words: 0, seconds: 0 };
   const previousSum = { words: 0, seconds: 0 };
   const todayKey = dayKey(now);
@@ -73,8 +75,12 @@ export function insights(dictations, { now }) {
     seconds += duration;
     const day = dayKey(new Date(createdAt));
     perDay[day] = (perDay[day] ?? 0) + 1;
-    if (day === todayKey) todayWords += count;
+    if (day === todayKey) {
+      todaySum.words += count;
+      todaySum.seconds += duration;
+    }
     if (day >= recentFrom && day <= todayKey) {
+      recentDictations++;
       recentSum.words += count;
       recentSum.seconds += duration;
     } else if (day >= previousFrom && day < recentFrom) {
@@ -104,7 +110,9 @@ export function insights(dictations, { now }) {
     longestStreak,
     firstDay: days[0] ?? null,
     perDay,
-    todayWords,
+    todayWords: todaySum.words,
+    today: periodOf(todaySum),
+    recentDictations,
     dictations: dictations.length,
     recent: periodOf(recentSum),
     previous: periodOf(previousSum),

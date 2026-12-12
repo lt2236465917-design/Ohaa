@@ -261,6 +261,7 @@ export default {
       outputScript: "听写出来的中文字用简体还是繁体；英文、数字、粤语用字不动",
       windowContext: "说到屏幕上的人名或产品名时，Ohaa 会参考窗口里的写法。使用云端模型时，参考文字会发给模型。",
       livePreview: "开口说话时在悬浮条上显示暂定的文字，每隔几秒更新一次：只有本机识别才有，最终结果照旧交出去",
+      saveRecordings: "是否保留新录音文件。关闭后仍保存文字和用量，已有录音不变",
       dockIcon: "Mac 的程序坞里显示不显示 Ohaa：on 显示，off 只待在菜单栏",
       translate: {
         to: "语音翻译译成什么：一种或几种语言（en、ja，逗号隔开），第一种是默认，悬浮条上能临时换成别的几种",
@@ -335,6 +336,7 @@ export default {
     on: "显示",
     off: "不显示",
   },
+  recordingStorage: { on: "保留", off: "不保留" },
   outputScripts: {
     simplified: "简体",
     "traditional-hk": "繁体（香港）",
@@ -481,6 +483,7 @@ export default {
   },
 
   delivery: {
+    audioNotSaved: "文字已交付，录音未保存",
     silent: "没有听到声音",
     unrecognized: "未识别出文字",
     polisherNoContent: "整理判断无可输入内容",
@@ -508,7 +511,8 @@ export default {
     secureInput: "有应用开着安全输入，部分组合键暂时用不了",
     // 听写贴上之后，用户只改了很短的一处：问要不要收进词典。✕ 不要，✓ 要
     learn: "要把「{term}」加入词典？",
-    recover: "点 ✓ 复制识别原文。{reason}",
+    recover: "{reason} · 点 ✓ 复制原文",
+    polishFailed: "整理失败",
     copyFailed: "无法复制识别原文",
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "前台是以管理员身份运行的窗口，在它上面快捷键用不了",
@@ -552,6 +556,10 @@ export default {
   },
 
   hub: {
+    loading: "正在加载…",
+    find: "搜索",
+    retry: "重试",
+    pageFailed: "页面加载失败",
     pages: "页面",
     home: "首页",
     models: "引擎",
@@ -813,6 +821,26 @@ export default {
   },
 
   home: {
+    manualPaste: "听写就绪，需手动粘贴",
+    ready: "听写已就绪",
+    notReady: "听写尚未就绪",
+    checking: "正在准备听写",
+    onDevice: "听写在本机完成 · 录音和文字均不上传",
+    sendAudio: "录音发送至 {platform}",
+    sendText: "文字发送至 {platform}",
+    sendContext: "包含屏幕参考内容",
+    copyLast: "复制上次听写",
+    noDictation: "暂无可复制的听写",
+    firstHint: "在输入框中轻按 {key} 开始说话，再按一次完成",
+    unbound: "未绑定",
+    firstTitle: "让 Ohaa 认识你的常用词",
+    firstDetail: "添加人名、产品名和专业术语。完成首次听写后，这里会显示你的使用统计。",
+    overview: "听写概览",
+    rangeLabel: "听写统计时段",
+    week: "近 7 天",
+    vsPrevious: "与此前 7 天相比",
+    todayInput: "今日口述",
+    dayHint: "选择活跃日期查看当天历史",
     title: "首页",
     words: "字数",
     saved: "省时",
@@ -880,6 +908,25 @@ export default {
   },
 
   history: {
+    unreadable: "无法读取这段录音",
+    day: "按日期筛选",
+    outcome: "按结果筛选",
+    allOutcomes: "全部结果",
+    text: "有文字",
+    reruns: "重跑结果",
+    reset: "清除筛选",
+    previous: "上一页",
+    next: "下一页",
+    page: "第 {page} 页",
+    first: "回到最新",
+    source: "查看原文",
+    copySource: "复制原文",
+    addTerm: "添加到词典",
+    viewReruns: "查看结果",
+    unavailable: "暂无可用引擎，请先完成配置",
+    exportHint: "导出所有匹配的记录，包含其他页",
+    searchAll: "搜索正文、原文或失败原因",
+    issues: "失败或未出字",
     title: "历史",
     lede: "语音输入、翻译和划词的记录",
     // 标题右边按功能筛：全部，和每个功能的名字（actions.<动作>.name）
@@ -889,7 +936,7 @@ export default {
     loadError: "读不出历史：{reason}",
     today: "今天",
     yesterday: "昨天",
-    silent: "音频无声",
+    silent: "未识别出文字",
     failed: "失败 · ",
     failedLabel: "失败",
     copy: "复制",
@@ -927,6 +974,18 @@ export default {
 
   // 侧栏"词典"一页（renderer/hub/vocabulary.mjs），版式照原版的词典页
   vocabulary: {
+    undoExpired: "这次删除已无法撤销",
+    unchanged: "词典已经改变，请重新选择",
+    sources: "按来源筛选",
+    all: "全部",
+    automatic: "自动学习",
+    manual: "手动添加",
+    fromSelection: "请核对选中的文字，确认后再添加",
+    learning: {
+      enable: "自动学习词汇",
+      description: "多次听写中反复出现的专名会自动加入词典。在 Mac 上，Ohaa 也会学习你在粘贴后改正的写法。",
+      learned: "自动学到",
+    },
     aliases: {
       title: "个人英文纠错",
       enable: "启用本机拼写纠错",
@@ -1049,10 +1108,13 @@ export default {
     barHintDesc: "在悬浮条上方提示怎样完成",
     outputScript: "输出字形",
     windowContext: "看屏听写",
-    windowContextDesc: "听写时，更容易写对屏幕上出现的人名、产品名和专业术语。",
+    windowContextDesc: "参考窗口中的名称和术语。使用云端模型时，参考内容会发给模型。",
     windowContextFailed: "看屏听写设置未能更改：{reason}",
     livePreview: "实时预览",
-    livePreviewDesc: "说话时在悬浮条上显示识别中的文字",
+    livePreviewDesc: "本机转文字时，在悬浮条显示识别中的文字",
+    saveRecordings: "保留录音",
+    saveRecordingsDesc: "关闭后仍保存文字和用量。新录音无法回放或重跑，已有录音不变。",
+    saveRecordingsFailed: "录音保存设置未能更改 · {reason}",
     livePreviewFailed: "预览设置未能更换：{reason}",
     openAtLogin: "开机启动",
     dockIcon: "在程序坞中显示",

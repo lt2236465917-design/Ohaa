@@ -127,7 +127,7 @@ export class VoiceSocket {
    * @returns {Promise<{ text: string, source: string | null }>} text 是要贴的字，没有人声时是空字符串；
    *   source 是翻译的原文（服务端的 source_text），不是翻译的是 null
    */
-  async finish({ durationSeconds, timeoutMs = REFINE_TIMEOUT_MS }) {
+  async finish({ durationSeconds, timeoutMs = REFINE_TIMEOUT_MS, onFallback }) {
     const current = this.#current;
     if (!current) throw new Error("还没有开始录音就结束了");
     await current.sending;
@@ -137,7 +137,7 @@ export class VoiceSocket {
     }
     if (this.#current !== current) throw new DOMException("Recording cancelled", "AbortError");
     const result = new Promise((resolve, reject) => {
-      current.settle = { resolve, reject };
+      current.settle = { resolve, reject, recover: typeof onFallback === "function" };
     });
     let timer;
     try {
@@ -146,6 +146,7 @@ export class VoiceSocket {
           type: "end_audio",
           audio_id: current.audioId,
           total_duration: durationSeconds,
+          ...(current.settle.recover ? { recover_transcript: true } : {}),
           mode: "voice_transcript",
         }),
       );
@@ -155,7 +156,12 @@ export class VoiceSocket {
         this.close();
       }, timeoutMs);
       return await result;
+    } catch (error) {
+      // 客户端的截止时间可能早于整理服务。不要把口述原文挂在错误上，避免进入控制台和日志。
+      if (current.transcript && error.name !== "AbortError") onFallback(current.transcript);
+      throw error;
     } finally {
+      current.transcript = null;
       clearTimeout(timer);
       if (this.#current === current) this.#current = null;
     }
@@ -192,6 +198,11 @@ export class VoiceSocket {
       // 录音时的暂定文字：后一条整个取代前一条；空的不当一回事，条上留着上一次的比清空好
       case "audio_transcript_partial":
         if (typeof value.text === "string" && value.text.length > 0) current.onPartial?.(value.text);
+        break;
+      case "audio_transcript_ready":
+        if (current.settle?.recover && value.audio_id === current.audioId && typeof value.text === "string") {
+          current.transcript = value.text.trim();
+        }
         break;
       case "audio_processing_completed":
         current.settle?.resolve({

@@ -80,7 +80,10 @@ async function shot(page, name) {
 
 // macOS 侧栏的系统材质（vibrancy）是系统画的，page.screenshot 只拍网页内容，那块会是空的。
 // 要拍到真实材质，得把窗口显示出来，用系统截图对着窗口的区域拍。
-const NATIVE = process.platform === "darwin" && (process.env.OHAA_UI_PLATFORM ?? "darwin") === "darwin";
+const NATIVE =
+  process.env.OHAA_UI_NATIVE_SHOTS !== "0" &&
+  process.platform === "darwin" &&
+  (process.env.OHAA_UI_PLATFORM ?? "darwin") === "darwin";
 async function nativeShot(app, name) {
   const bounds = await app.evaluate(({ BrowserWindow }) => {
     const win = BrowserWindow.getAllWindows()[0];
@@ -341,6 +344,21 @@ async function shotsBar() {
     await shot(page, "bar-error");
     await keyUp("dictate");
 
+    // 整理失败仍可手动取回原文。测试剪贴板只存在隔离的 preload 中。
+    await reset();
+    await record();
+    await server({ type: "finish", mode: "recover" });
+    await keyDown("dictate");
+    await keyUp("dictate");
+    await page.waitForSelector(barView("learn"), { timeout: 15_000 });
+    await page.waitForTimeout(SETTLE_MS);
+    assert.equal(await page.evaluate(() => window.ohaa.__copied()), null);
+    assert.ok(await page.locator("#confirm").isVisible());
+    await shot(page, "bar-recovery");
+    await emit("input", { event: "click", id: "confirm" });
+    await page.waitForSelector(barView("notice"));
+    assert.equal(await page.evaluate(() => window.ohaa.__copied()), "仅测试原文");
+
     // learn：问要不要把刚改的词收进词典
     await reset();
     await emit("vocab", "Ohaa");
@@ -457,7 +475,8 @@ async function shotsOnboarding() {
     await shot(page, "onboarding-welcome");
 
     // 权限（麦克风给了、辅助功能没给，两种状态都在）、快捷键、引擎（还差快捷键、一项权限）
-    for (const name of ["permissions", "keys", "engine"]) {
+    const platform = process.env.OHAA_UI_PLATFORM ?? process.platform;
+    for (const name of platform === "win32" ? ["keys", "engine"] : ["permissions", "keys", "engine"]) {
       await step(name);
       await page.waitForTimeout(SETTLE_MS);
       await shot(page, `onboarding-${name}`);

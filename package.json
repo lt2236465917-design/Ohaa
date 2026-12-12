@@ -60,6 +60,8 @@
     "test:install": "node --test --test-timeout=120000 \"test/install/**/*.test.mjs\"",
     "test:e2e": "node scripts/dev/e2e.mjs",
     "test:ui": "node scripts/dev/ui-audit.mjs",
+    "test:flows": "node scripts/dev/ui-flows.mjs",
+    "bench:history": "node scripts/dev/history-benchmark.mjs",
     "shots": "node scripts/dev/ui-shots.mjs",
     "test:native": "node scripts/dev/test-native.mjs",
     "test:electron": "ELECTRON_RUN_AS_NODE=1 electron --test --test-timeout=15000 \"test/*.test.mjs\" \"test/!(install)/**/*.test.mjs\"",

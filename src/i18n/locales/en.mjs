@@ -276,6 +276,8 @@ export default {
       livePreview:
         "Whether the voice bar shows provisional text while you speak, updated every few seconds: only on-device recognition has this, and the finished result still comes out the usual way",
       dockIcon: "Whether Ohaa shows in the Mac Dock: on to show, off to stay in the menu bar only",
+      saveRecordings:
+        "Keep new audio files for playback and reruns. Text, usage and existing recordings are unaffected.",
       lookup: {
         to: "What selection translation translates into: one language; the card can switch to another for one go",
         model:
@@ -353,6 +355,7 @@ export default {
     on: "Shown",
     off: "Hidden",
   },
+  recordingStorage: { on: "Keep", off: "Do not keep" },
   outputScripts: {
     simplified: "Simplified",
     "traditional-hk": "Traditional (Hong Kong)",
@@ -502,6 +505,7 @@ export default {
   },
 
   delivery: {
+    audioNotSaved: "Text delivered. Recording could not be saved.",
     silent: "Didn't hear anything",
     unrecognized: "No text recognized",
     polisherNoContent: "Polishing found nothing to enter",
@@ -527,7 +531,8 @@ export default {
     helperStopped: "Key listener stopped; {hotkey} won't work. Try restarting Ohaa",
     secureInput: "Secure input is on in another app, so some shortcuts won't work for now",
     learn: "Add “{term}” to the dictionary?",
-    recover: "Select ✓ to copy the transcript. {reason}",
+    recover: "{reason} · Select ✓ to copy",
+    polishFailed: "Polishing failed",
     copyFailed: "Couldn’t copy the transcript",
     // 只有 Windows 有：系统不把发给管理员窗口的按键交给我们
     elevatedForeground: "The window in front runs as administrator, so shortcuts won't work in it",
@@ -570,6 +575,10 @@ export default {
   },
 
   hub: {
+    loading: "Loading…",
+    find: "Search",
+    retry: "Retry",
+    pageFailed: "This page could not load",
     pages: "Pages",
     home: "Home",
     models: "Engine",
@@ -834,6 +843,26 @@ export default {
   },
 
   home: {
+    manualPaste: "Ready to dictate · Paste manually",
+    ready: "Ready to dictate",
+    notReady: "Finish setting up dictation",
+    checking: "Preparing dictation",
+    onDevice: "On-device dictation · Audio and text stay on this device",
+    sendAudio: "Audio goes to {platform}",
+    sendText: "Text goes to {platform}",
+    sendContext: "Includes on-screen context",
+    copyLast: "Copy last dictation",
+    noDictation: "No dictation to copy yet",
+    firstHint: "In a text field, tap {key} to speak. Tap again to finish.",
+    unbound: "Unassigned",
+    firstTitle: "Teach Ohaa the words you use",
+    firstDetail: "Add names, products, and technical terms. Your stats appear after your first dictation.",
+    overview: "Dictation overview",
+    rangeLabel: "Dictation period",
+    week: "Last 7 days",
+    vsPrevious: "vs. previous 7 days",
+    todayInput: "Spoken today",
+    dayHint: "Select an active day to view history",
     title: "Home",
     words: "Words",
     saved: "Time saved",
@@ -901,6 +930,25 @@ export default {
   },
 
   history: {
+    unreadable: "This recording could not be read",
+    day: "Filter by date",
+    outcome: "Filter by outcome",
+    allOutcomes: "All results",
+    text: "With text",
+    reruns: "Reprocessed",
+    reset: "Clear filters",
+    previous: "Previous",
+    next: "Next",
+    page: "Page {page}",
+    first: "Latest",
+    source: "Show original",
+    copySource: "Copy original",
+    addTerm: "Add to vocabulary",
+    viewReruns: "View results",
+    unavailable: "Set up an engine to reprocess this recording",
+    exportHint: "Export all matching records across all pages",
+    searchAll: "Search text, originals or errors",
+    issues: "Failed or empty",
     title: "History",
     lede: "Records of dictation, translation and selection lookups",
     filter: "Filter by feature",
@@ -909,7 +957,7 @@ export default {
     loadError: "Couldn't read history: {reason}",
     today: "Today",
     yesterday: "Yesterday",
-    silent: "Audio is silent",
+    silent: "No text recognized",
     failed: "Failed · ",
     failedLabel: "Failed",
     copy: "Copy",
@@ -945,6 +993,19 @@ export default {
   },
 
   vocabulary: {
+    undoExpired: "This deletion can no longer be undone",
+    unchanged: "The dictionary changed. Select the words again.",
+    sources: "Filter by source",
+    all: "All",
+    automatic: "Learned",
+    manual: "Manual",
+    fromSelection: "Check the selected text before adding it",
+    learning: {
+      enable: "Automatically learn dictionary words",
+      description:
+        "Names that recur across dictations are added here. On Mac, Ohaa can also learn spellings you correct after pasting.",
+      learned: "Auto-learned",
+    },
     aliases: {
       title: "Personal spelling corrections",
       enable: "Enable local spelling corrections",
@@ -1087,11 +1148,14 @@ export default {
     barHintDesc: "Show how to finish above the bar",
     outputScript: "Output script",
     windowContext: "Use on-screen spelling",
-    windowContextDesc:
-      "Dictation is more likely to spell names, products, and technical terms correctly when they appear on screen.",
+    windowContextDesc: "Use names and terms from visible windows. Cloud models receive the reference text.",
     windowContextFailed: "Could not change the on-screen spelling setting: {reason}",
     livePreview: "Live preview",
-    livePreviewDesc: "Show text on the bar while you speak",
+    livePreviewDesc: "Show live text with on-device speech recognition",
+    saveRecordings: "Keep recordings",
+    saveRecordingsDesc:
+      "Turn off to skip saving new audio for playback and reruns. Text, usage and existing recordings are kept.",
+    saveRecordingsFailed: "Couldn’t change recording storage · {reason}",
     livePreviewFailed: "Preview setting not changed: {reason}",
     openAtLogin: "Launch at login",
     dockIcon: "Show in Dock",

@@ -76,6 +76,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     outputScript: { value: "simplified", source: "default" },
     windowContext: { value: "off", source: "default" },
     livePreview: { value: "on", source: "default" },
+    saveRecordings: { value: "on", source: "default" },
     dockIcon: { value: "on", source: "default" },
     theme: { value: "ink", source: "default" },
     language: { value: "system", source: "default" },
@@ -207,6 +208,13 @@ test("说话时在悬浮条上预览暂定文字：默认开，能关掉；大�
     source: "env",
   });
   assert.throws(() => saveSetting(file, "livePreview", "yes"), /on \/ off/);
+});
+
+test("保留录音开关可从文件关闭，环境变量优先，仅接受明确值", () => {
+  saveSetting(file, "saveRecordings", "off");
+  assert.equal(resolveSettings({ file, env: {} }).saveRecordings.value, "off");
+  assert.equal(resolveSettings({ file, env: { OHAA_SAVE_RECORDINGS: "on" } }).saveRecordings.value, "on");
+  assert.throws(() => saveSetting(file, "saveRecordings", "true"), /on \/ off/);
 });
 
 test("Mac 程序坞里显示图标：默认显示，关掉就只待在菜单栏；环境变量 OHAA_DOCK_ICON 优先", () => {

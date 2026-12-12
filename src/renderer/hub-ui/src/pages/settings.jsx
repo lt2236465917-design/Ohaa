@@ -1,5 +1,4 @@
 import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { motion } from "motion/react";
 import { useState } from "react";
 import { ThemeSwatches } from "@/components/theme-swatch";
 import { Button } from "@/components/ui/button";
@@ -92,10 +91,10 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(40rem,80vh)] max-w-4xl flex-col overflow-hidden p-0">
+      <DialogContent className="flex h-[min(41rem,88vh)] w-[min(100%-3rem,48rem)] flex-col overflow-hidden p-0">
         <DialogTitle className="sr-only">{t("preferences.title")}</DialogTitle>
         <DialogDescription className="sr-only">{t("preferences.sections")}</DialogDescription>
-        <Tabs value={pane} onValueChange={onPane} className="flex min-h-0 flex-1">
+        <Tabs orientation="vertical" value={pane} onValueChange={onPane} className="flex min-h-0 flex-1">
           <TabsList
             className="flex w-48 shrink-0 flex-col items-stretch gap-1 border-r border-border bg-muted/45 p-3"
             aria-label={t("preferences.sections")}
@@ -108,374 +107,373 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
               </TabsTrigger>
             ))}
           </TabsList>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 py-5">
-            <motion.div
-              key={pane}
-              initial={{ opacity: 0, y: 4 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.14, ease: [0.25, 1, 0.5, 1] }}
-            >
-              <TabsContent value="general">
-                <h2 className="mb-4 text-lg font-semibold">{t("preferences.general")}</h2>
-                <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.experience")}</h3>
-                <div className="settings-group">
+          <div key={pane} className="page-enter min-h-0 flex-1 overflow-y-auto px-6 py-5">
+            <TabsContent value="general">
+              <h2 className="mb-4 text-lg font-semibold">{t("preferences.general")}</h2>
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.experience")}</h3>
+              <div className="settings-group">
+                <Row
+                  label={t("preferences.livePreview")}
+                  description={t("preferences.livePreviewDesc")}
+                  htmlFor="live-preview"
+                  note={notes.preview}
+                >
+                  <Switch
+                    id="live-preview"
+                    checked={Boolean(setup.livePreview)}
+                    onCheckedChange={(value) =>
+                      change("preview", () => window.ohaa.setLivePreview(value), "preferences.livePreviewFailed")
+                    }
+                  />
+                </Row>
+                <Row
+                  label={t("preferences.barHint")}
+                  description={t("preferences.barHintDesc")}
+                  htmlFor="bar-hint"
+                  note={notes.hint}
+                >
+                  <Switch
+                    id="bar-hint"
+                    checked={setup.barHint === "on"}
+                    onCheckedChange={(value) =>
+                      change("hint", () => window.ohaa.setBarHint(value ? "on" : "off"), "preferences.barHintFailed")
+                    }
+                  />
+                </Row>
+                <Row
+                  label={t("preferences.saveRecordings")}
+                  description={t("preferences.saveRecordingsDesc")}
+                  wrapDescription
+                  htmlFor="save-recordings"
+                  note={notes.recordings}
+                >
+                  <Switch
+                    id="save-recordings"
+                    checked={Boolean(setup.saveRecordings)}
+                    onCheckedChange={(value) =>
+                      change(
+                        "recordings",
+                        () => window.ohaa.setSaveRecordings(value),
+                        "preferences.saveRecordingsFailed",
+                      )
+                    }
+                  />
+                </Row>
+                {window.ohaa.platform === "darwin" && (
                   <Row
-                    label={t("preferences.livePreview")}
-                    description={t("preferences.livePreviewDesc")}
-                    htmlFor="live-preview"
-                    note={notes.preview}
+                    label={t("preferences.windowContext")}
+                    description={t("preferences.windowContextDesc")}
+                    descriptionTitle={t("settings.describe.windowContext")}
+                    wrapDescription
+                    htmlFor="window-context"
+                    note={notes.context}
                   >
                     <Switch
-                      id="live-preview"
-                      checked={Boolean(setup.livePreview)}
+                      id="window-context"
+                      checked={Boolean(setup.windowContext)}
                       onCheckedChange={(value) =>
-                        change("preview", () => window.ohaa.setLivePreview(value), "preferences.livePreviewFailed")
+                        change("context", () => window.ohaa.setWindowContext(value), "preferences.windowContextFailed")
                       }
                     />
                   </Row>
-                  <Row
-                    label={t("preferences.barHint")}
-                    description={t("preferences.barHintDesc")}
-                    htmlFor="bar-hint"
-                    note={notes.hint}
-                  >
-                    <Switch
-                      id="bar-hint"
-                      checked={setup.barHint === "on"}
-                      onCheckedChange={(value) =>
-                        change("hint", () => window.ohaa.setBarHint(value ? "on" : "off"), "preferences.barHintFailed")
-                      }
-                    />
-                  </Row>
-                  {window.ohaa.platform === "darwin" && (
-                    <Row
-                      label={t("preferences.windowContext")}
-                      description={t("preferences.windowContextDesc")}
-                      descriptionTitle={t("settings.describe.windowContext")}
-                      wrapDescription
-                      htmlFor="window-context"
-                      note={notes.context}
-                    >
-                      <Switch
-                        id="window-context"
-                        checked={Boolean(setup.windowContext)}
-                        onCheckedChange={(value) =>
-                          change(
-                            "context",
-                            () => window.ohaa.setWindowContext(value),
-                            "preferences.windowContextFailed",
-                          )
-                        }
-                      />
-                    </Row>
-                  )}
-                  <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="output-script"
-                      label={t("preferences.outputScript")}
-                      value={setup.outputScript.value}
-                      options={setup.outputScript.choices.map((id) => [id, t(`outputScripts.${id}`)])}
-                      onValueChange={(value) =>
-                        change("script", () => window.ohaa.setOutputScript(value), "preferences.outputScriptFailed")
-                      }
-                    />
-                  </Row>
-                </div>
+                )}
+                <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="output-script"
+                    label={t("preferences.outputScript")}
+                    value={setup.outputScript.value}
+                    options={setup.outputScript.choices.map((id) => [id, t(`outputScripts.${id}`)])}
+                    onValueChange={(value) =>
+                      change("script", () => window.ohaa.setOutputScript(value), "preferences.outputScriptFailed")
+                    }
+                  />
+                </Row>
+              </div>
 
-                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.app")}</h3>
-                <div className="settings-group">
-                  <Row
+              <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.app")}</h3>
+              <div className="settings-group">
+                <Row
+                  label={t("preferences.theme")}
+                  description={t(`themes.${setup.theme.value}.name`)}
+                  note={notes.theme}
+                >
+                  <ThemeSwatches
+                    id="theme"
                     label={t("preferences.theme")}
-                    description={t(`themes.${setup.theme.value}.name`)}
-                    note={notes.theme}
-                  >
-                    <ThemeSwatches
-                      id="theme"
-                      label={t("preferences.theme")}
-                      value={setup.theme.value}
-                      choices={setup.theme.choices}
-                      onValueChange={(value) =>
-                        change("theme", () => window.ohaa.setTheme(value), "preferences.themeFailed")
+                    value={setup.theme.value}
+                    choices={setup.theme.choices}
+                    onValueChange={(value) =>
+                      change("theme", () => window.ohaa.setTheme(value), "preferences.themeFailed")
+                    }
+                  />
+                </Row>
+                <Row label={t("preferences.language")} htmlFor="language" note={notes.language}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="language"
+                    label={t("preferences.language")}
+                    value={setup.language.value}
+                    options={[[SYSTEM_LOCALE, t("language.system")], ...LOCALES.map(({ id, name }) => [id, name])]}
+                    onValueChange={(value) =>
+                      change("language", () => window.ohaa.setLanguage(value), "preferences.languageFailed")
+                    }
+                  />
+                </Row>
+                {setup.openAtLogin.supported ? (
+                  <Row label={t("preferences.openAtLogin")} htmlFor="open-at-login" note={notes.login}>
+                    <Switch
+                      id="open-at-login"
+                      checked={setup.openAtLogin.enabled}
+                      onCheckedChange={(value) =>
+                        change("login", () => window.ohaa.setOpenAtLogin(value), "preferences.loginFailed")
                       }
                     />
                   </Row>
-                  <Row label={t("preferences.language")} htmlFor="language" note={notes.language}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="language"
-                      label={t("preferences.language")}
-                      value={setup.language.value}
-                      options={[[SYSTEM_LOCALE, t("language.system")], ...LOCALES.map(({ id, name }) => [id, name])]}
-                      onValueChange={(value) =>
-                        change("language", () => window.ohaa.setLanguage(value), "preferences.languageFailed")
-                      }
-                    />
-                  </Row>
-                  {setup.openAtLogin.supported ? (
-                    <Row label={t("preferences.openAtLogin")} htmlFor="open-at-login" note={notes.login}>
-                      <Switch
-                        id="open-at-login"
-                        checked={setup.openAtLogin.enabled}
-                        onCheckedChange={(value) =>
-                          change("login", () => window.ohaa.setOpenAtLogin(value), "preferences.loginFailed")
-                        }
-                      />
-                    </Row>
-                  ) : null}
-                </div>
-              </TabsContent>
-              <TabsContent value="hotkeys">
-                <h2 className="mb-2 text-lg font-semibold">{t("preferences.hotkey")}</h2>
-                <HotkeyEditor
-                  actions={setup.hotkeyActions ?? []}
-                  blocker={recordBlocker(setup)}
-                  onChanged={refresh}
-                  hotkeyEvent={hotkeyEvent}
-                />
-              </TabsContent>
-              <TabsContent value="translation">
-                <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
-                <h3 className="mt-4 text-sm font-medium">{t("actions.translate.name")}</h3>
-                <p className="mt-3 text-xs text-muted-foreground">{t("preferences.translateTo")}</p>
-                <div className="settings-group mt-1">
-                  {setup.translate.to.map((id, index) => (
-                    <div key={id} className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
-                      <span className="text-sm">{t(`languages.${id}`)}</span>
-                      {index === 0 ? (
-                        <span className="text-xs text-muted-foreground">{t("preferences.translateDefault")}</span>
-                      ) : (
-                        <span className="flex gap-2">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            onClick={() => saveTranslate([id, ...setup.translate.to.filter((other) => other !== id)])}
-                          >
-                            {t("preferences.translateMakeDefault")}
-                          </Button>
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            aria-label={t("preferences.translateRemove", { language: t(`languages.${id}`) })}
-                            onClick={() => saveTranslate(setup.translate.to.filter((other) => other !== id))}
-                          >
-                            ×
-                          </Button>
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                  {setup.translate.to.length < setup.translate.max ? (
-                    <div className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
-                      <Label htmlFor="translate-add">{t("preferences.translateAddRow")}</Label>
-                      <Select
-                        key={setup.translate.to.join()}
-                        onValueChange={(id) => saveTranslate([...setup.translate.to, id])}
-                      >
-                        <SelectTrigger
-                          id="translate-add"
-                          className={SELECT_W}
-                          aria-label={t("preferences.translateAddRow")}
+                ) : null}
+              </div>
+            </TabsContent>
+            <TabsContent value="hotkeys">
+              <h2 className="mb-2 text-lg font-semibold">{t("preferences.hotkey")}</h2>
+              <HotkeyEditor
+                actions={setup.hotkeyActions ?? []}
+                blocker={recordBlocker(setup)}
+                onChanged={refresh}
+                hotkeyEvent={hotkeyEvent}
+              />
+            </TabsContent>
+            <TabsContent value="translation">
+              <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
+              <h3 className="mt-4 text-sm font-medium">{t("actions.translate.name")}</h3>
+              <p className="mt-3 text-xs text-muted-foreground">{t("preferences.translateTo")}</p>
+              <div className="settings-group mt-1">
+                {setup.translate.to.map((id, index) => (
+                  <div key={id} className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
+                    <span className="text-sm">{t(`languages.${id}`)}</span>
+                    {index === 0 ? (
+                      <span className="text-xs text-muted-foreground">{t("preferences.translateDefault")}</span>
+                    ) : (
+                      <span className="flex gap-2">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => saveTranslate([id, ...setup.translate.to.filter((other) => other !== id)])}
                         >
-                          <span className="text-muted-foreground">{t("preferences.translateChoose")}</span>
-                        </SelectTrigger>
-                        <SelectContent>
-                          {setup.translate.choices
-                            .filter((id) => !setup.translate.to.includes(id))
-                            .map((id) => (
-                              <SelectItem key={id} value={id}>
-                                {t(`languages.${id}`)}
-                              </SelectItem>
-                            ))}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                  ) : null}
-                </div>
-                <Note note={notes.translate} />
-                <h3 className="mt-6 text-sm font-medium">{t("actions.lookup.name")}</h3>
-                <div className="settings-group mt-2">
-                  <Row label={t("preferences.translateTo")} htmlFor="lookup-to" note={notes.lookup}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="lookup-to"
-                      label={t("preferences.translateTo")}
-                      value={setup.lookup.to}
-                      options={setup.lookup.choices.map((id) => [id, t(`languages.${id}`)])}
-                      onValueChange={(value) =>
-                        change("lookup", () => window.ohaa.setLookupTo(value), "preferences.lookupFailed")
-                      }
-                    />
-                  </Row>
-                </div>
-              </TabsContent>
-              <TabsContent value="advanced">
-                <h2 className="mb-4 text-lg font-semibold">{t("preferences.advanced")}</h2>
-                <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.localModels")}</h3>
-                <div className="settings-group">
-                  <Row label={t("preferences.modelSource")} htmlFor="model-source" note={notes.source}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="model-source"
-                      label={t("preferences.modelSource")}
-                      value={setup.local.source.value}
-                      options={setup.local.source.choices.map((id) => [id, t(`modelSources.${id}`)])}
-                      onValueChange={(value) =>
-                        change("source", () => window.ohaa.setModelSource(value), "preferences.sourceFailed")
-                      }
-                    />
-                  </Row>
-                  <Row label={t("preferences.acceleration")} htmlFor="acceleration" note={notes.acceleration}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="acceleration"
-                      label={t("preferences.acceleration")}
-                      value={setup.local.acceleration.value}
-                      options={setup.local.acceleration.choices.map((id) => [id, t(`accelerations.${id}`)])}
-                      onValueChange={(value) =>
-                        change(
-                          "acceleration",
-                          () => window.ohaa.setAcceleration(value),
-                          "preferences.accelerationFailed",
-                        )
-                      }
-                    />
-                  </Row>
-                  <Row label={t("preferences.localModelMemory")} htmlFor="memory" note={notes.memory}>
-                    <ChoiceSelect
-                      className={SELECT_W}
-                      id="memory"
-                      label={t("preferences.localModelMemory")}
-                      value={setup.local.memory.value}
-                      options={setup.local.memory.choices.map((id) => [id, t(`localModelMemories.${id}`)])}
-                      onValueChange={(value) =>
-                        change(
-                          "memory",
-                          () => window.ohaa.setLocalModelMemory(value),
-                          "preferences.localModelMemoryFailed",
-                        )
-                      }
-                    />
-                  </Row>
-                </div>
+                          {t("preferences.translateMakeDefault")}
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={t("preferences.translateRemove", { language: t(`languages.${id}`) })}
+                          onClick={() => saveTranslate(setup.translate.to.filter((other) => other !== id))}
+                        >
+                          ×
+                        </Button>
+                      </span>
+                    )}
+                  </div>
+                ))}
+                {setup.translate.to.length < setup.translate.max ? (
+                  <div className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
+                    <Label htmlFor="translate-add">{t("preferences.translateAddRow")}</Label>
+                    <Select
+                      key={setup.translate.to.join()}
+                      onValueChange={(id) => saveTranslate([...setup.translate.to, id])}
+                    >
+                      <SelectTrigger
+                        id="translate-add"
+                        className={SELECT_W}
+                        aria-label={t("preferences.translateAddRow")}
+                      >
+                        <span className="text-muted-foreground">{t("preferences.translateChoose")}</span>
+                      </SelectTrigger>
+                      <SelectContent>
+                        {setup.translate.choices
+                          .filter((id) => !setup.translate.to.includes(id))
+                          .map((id) => (
+                            <SelectItem key={id} value={id}>
+                              {t(`languages.${id}`)}
+                            </SelectItem>
+                          ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+              </div>
+              <Note note={notes.translate} />
+              <h3 className="mt-6 text-sm font-medium">{t("actions.lookup.name")}</h3>
+              <div className="settings-group mt-2">
+                <Row label={t("preferences.translateTo")} htmlFor="lookup-to" note={notes.lookup}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="lookup-to"
+                    label={t("preferences.translateTo")}
+                    value={setup.lookup.to}
+                    options={setup.lookup.choices.map((id) => [id, t(`languages.${id}`)])}
+                    onValueChange={(value) =>
+                      change("lookup", () => window.ohaa.setLookupTo(value), "preferences.lookupFailed")
+                    }
+                  />
+                </Row>
+              </div>
+            </TabsContent>
+            <TabsContent value="advanced">
+              <h2 className="mb-4 text-lg font-semibold">{t("preferences.advanced")}</h2>
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.localModels")}</h3>
+              <div className="settings-group">
+                <Row label={t("preferences.modelSource")} htmlFor="model-source" note={notes.source}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="model-source"
+                    label={t("preferences.modelSource")}
+                    value={setup.local.source.value}
+                    options={setup.local.source.choices.map((id) => [id, t(`modelSources.${id}`)])}
+                    onValueChange={(value) =>
+                      change("source", () => window.ohaa.setModelSource(value), "preferences.sourceFailed")
+                    }
+                  />
+                </Row>
+                <Row label={t("preferences.acceleration")} htmlFor="acceleration" note={notes.acceleration}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="acceleration"
+                    label={t("preferences.acceleration")}
+                    value={setup.local.acceleration.value}
+                    options={setup.local.acceleration.choices.map((id) => [id, t(`accelerations.${id}`)])}
+                    onValueChange={(value) =>
+                      change("acceleration", () => window.ohaa.setAcceleration(value), "preferences.accelerationFailed")
+                    }
+                  />
+                </Row>
+                <Row label={t("preferences.localModelMemory")} htmlFor="memory" note={notes.memory}>
+                  <ChoiceSelect
+                    className={SELECT_W}
+                    id="memory"
+                    label={t("preferences.localModelMemory")}
+                    value={setup.local.memory.value}
+                    options={setup.local.memory.choices.map((id) => [id, t(`localModelMemories.${id}`)])}
+                    onValueChange={(value) =>
+                      change(
+                        "memory",
+                        () => window.ohaa.setLocalModelMemory(value),
+                        "preferences.localModelMemoryFailed",
+                      )
+                    }
+                  />
+                </Row>
+              </div>
 
-                <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">
-                  {t("preferences.groups.system")}
-                </h3>
-                <div className="settings-group">
-                  {setup.dockIcon.supported ? (
-                    <Row label={t("preferences.dockIcon")} htmlFor="dock-icon" note={notes.dock}>
-                      <Switch
-                        id="dock-icon"
-                        checked={setup.dockIcon.shown}
-                        onCheckedChange={(value) =>
-                          change("dock", () => window.ohaa.setDockIcon(value), "preferences.dockIconFailed")
-                        }
-                      />
-                    </Row>
-                  ) : null}
-                  <Row
-                    label={t("preferences.storage.title")}
-                    description={<code>{homeText(setup)}</code>}
-                    descriptionTitle={setup.home}
-                    note={notes.storage}
+              <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.system")}</h3>
+              <div className="settings-group">
+                {setup.dockIcon.supported ? (
+                  <Row label={t("preferences.dockIcon")} htmlFor="dock-icon" note={notes.dock}>
+                    <Switch
+                      id="dock-icon"
+                      checked={setup.dockIcon.shown}
+                      onCheckedChange={(value) =>
+                        change("dock", () => window.ohaa.setDockIcon(value), "preferences.dockIconFailed")
+                      }
+                    />
+                  </Row>
+                ) : null}
+                <Row
+                  label={t("preferences.storage.title")}
+                  description={<code>{homeText(setup)}</code>}
+                  descriptionTitle={setup.home}
+                  note={notes.storage}
+                >
+                  <Button
+                    className={BUTTON_W}
+                    variant="secondary"
+                    disabled={busy}
+                    onClick={async () => {
+                      setBusy(true);
+                      noteOf("storage", null);
+                      const result = await attempt(() => window.ohaa.changeStorage());
+                      if (!result.ok)
+                        noteOf(
+                          "storage",
+                          t("preferences.storage.failed", { reason: problemText(result.problem) }),
+                          "problem",
+                        );
+                      setBusy(false);
+                    }}
                   >
+                    {t("preferences.storage.change")}
+                  </Button>
+                </Row>
+                <Row
+                  label={t("preferences.update.title")}
+                  description={updateDesc ? <span className={updateDescClass}>{updateDesc}</span> : null}
+                  note={notes.update}
+                >
+                  {update.action ? (
                     <Button
                       className={BUTTON_W}
-                      variant="secondary"
-                      disabled={busy}
+                      variant={update.primary ? "default" : "secondary"}
+                      disabled={update.busy}
                       onClick={async () => {
-                        setBusy(true);
-                        noteOf("storage", null);
-                        const result = await attempt(() => window.ohaa.changeStorage());
-                        if (!result.ok)
-                          noteOf(
-                            "storage",
-                            t("preferences.storage.failed", { reason: problemText(result.problem) }),
-                            "problem",
-                          );
-                        setBusy(false);
+                        const result = await attempt(() =>
+                          update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
+                        );
+                        if (!result.ok) {
+                          const key =
+                            update.action === "start"
+                              ? "preferences.update.startFailed"
+                              : "preferences.update.checkFailed";
+                          const param = update.action === "start" ? "reason" : "problem";
+                          noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
+                        }
+                        await refresh();
                       }}
                     >
-                      {t("preferences.storage.change")}
+                      {update.label}
                     </Button>
-                  </Row>
-                  <Row
-                    label={t("preferences.update.title")}
-                    description={updateDesc ? <span className={updateDescClass}>{updateDesc}</span> : null}
-                    note={notes.update}
-                  >
-                    {update.action ? (
-                      <Button
-                        className={BUTTON_W}
-                        variant={update.primary ? "default" : "secondary"}
-                        disabled={update.busy}
-                        onClick={async () => {
-                          const result = await attempt(() =>
-                            update.action === "check" ? window.ohaa.checkForUpdate() : window.ohaa.startUpdate(),
-                          );
-                          if (!result.ok) {
-                            const key =
-                              update.action === "start"
-                                ? "preferences.update.startFailed"
-                                : "preferences.update.checkFailed";
-                            const param = update.action === "start" ? "reason" : "problem";
-                            noteOf("update", t(key, { [param]: problemText(result.problem) }), "problem");
-                          }
-                          await refresh();
-                        }}
-                      >
-                        {update.label}
-                      </Button>
-                    ) : null}
-                  </Row>
-                  <Row label={t("preferences.source")}>
-                    <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.openHomepage()}>
-                      GitHub
-                    </Button>
-                  </Row>
-                </div>
-              </TabsContent>
-              <TabsContent value="permissions">
-                <h2 className="mb-4 text-lg font-semibold">{t("preferences.permissions")}</h2>
-                <div className="settings-group">
-                  {permissions.map((name) => {
-                    const [label, tone, action] = permissionText(name, setup.permissions[name], t);
-                    return (
-                      <div
-                        key={name}
-                        className="flex items-center justify-between gap-4 border-b border-border/70 py-3"
-                      >
-                        <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
-                        <span className="flex items-center gap-3">
-                          <span
-                            className={cn(
-                              "text-sm",
-                              tone === "problem" && "text-destructive",
-                              tone === "ok" && "text-foreground",
-                            )}
-                          >
-                            {label}
-                          </span>
-                          <Button
-                            className={BUTTON_W}
-                            variant="secondary"
-                            onClick={() => window.ohaa.openPrivacySettings(name)}
-                          >
-                            {action}
-                          </Button>
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-                <div className="mt-4 flex justify-end">
-                  <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.recheckPermissions()}>
-                    {t("preferences.recheck")}
+                  ) : null}
+                </Row>
+                <Row label={t("preferences.source")}>
+                  <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.openHomepage()}>
+                    GitHub
                   </Button>
-                </div>
-              </TabsContent>
-            </motion.div>
+                </Row>
+              </div>
+            </TabsContent>
+            <TabsContent value="permissions">
+              <h2 className="mb-4 text-lg font-semibold">{t("preferences.permissions")}</h2>
+              <div className="settings-group">
+                {permissions.map((name) => {
+                  const [label, tone, action] = permissionText(name, setup.permissions[name], t);
+                  return (
+                    <div key={name} className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
+                      <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
+                      <span className="flex items-center gap-3">
+                        <span
+                          className={cn(
+                            "text-sm",
+                            tone === "problem" && "text-destructive",
+                            tone === "ok" && "text-foreground",
+                          )}
+                        >
+                          {label}
+                        </span>
+                        <Button
+                          className={BUTTON_W}
+                          variant="secondary"
+                          onClick={() => window.ohaa.openPrivacySettings(name)}
+                        >
+                          {action}
+                        </Button>
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+              <div className="mt-4 flex justify-end">
+                <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.recheckPermissions()}>
+                  {t("preferences.recheck")}
+                </Button>
+              </div>
+            </TabsContent>
           </div>
         </Tabs>
         <DialogClose label={t("common.close")} />

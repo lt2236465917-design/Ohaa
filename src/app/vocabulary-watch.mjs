@@ -1,6 +1,7 @@
-// 贴字成功之后看一小会儿用户改了什么，只把很短的一处替换交给界面确认。
+// 粘贴后观察短改字，按次累计听写中出现的专名。
 // 读到的输入框内容不进日志。新的一次听写会停掉上一次还没看完的，避免把上一句的修改算到这一句上。
 
+import { discoverTerms } from "../vocabulary/discover.mjs";
 import { beginWatch, MAX_INSERTED, watchStep } from "../vocabulary/learn.mjs";
 import { termKey } from "../vocabulary/terms.mjs";
 
@@ -26,27 +27,40 @@ export function createVocabularyWatch({
   known,
   offer,
   offerAlias = () => {},
+  observe = () => {},
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   log,
 }) {
   let generation = 0;
+  let unchanged = null;
+  function learnUnchanged() {
+    const text = unchanged;
+    unchanged = null;
+    if (text && !secure()) observe(discoverTerms(text), 1);
+  }
 
   return {
     /** 这一次贴进去的原文。空的、没有字的、长过上限的不跟踪 */
-    pasted(text, anchor = null) {
+    pasted(text, anchor = null, { learn = true } = {}) {
       if (typeof readField !== "function") return;
       if (typeof text !== "string" || !HAS_WORD.test(text) || [...text].length > MAX_INSERTED) return;
+      unchanged = null;
       const id = ++generation;
-      watch(id, text, anchor).catch((error) => {
+      watch(id, text, anchor, learn).catch((error) => {
         log.error("vocabulary_watch_failed", { reason: error?.name });
       });
     },
+    nextSession() {
+      generation += 1;
+      learnUnchanged();
+    },
     stop() {
+      unchanged = null;
       generation += 1;
     },
   };
 
-  async function watch(id, text, anchor) {
+  async function watch(id, text, anchor, learn) {
     if (secure()) {
       log.info("vocabulary_watch", { result: "skipped", reason: "secure" });
       return;
@@ -55,6 +69,7 @@ export function createVocabularyWatch({
     let waited = 0;
     while (!state.done && waited <= LIMIT_MS && id === generation) {
       if (secure()) {
+        unchanged = null;
         state = watchStep(state, { reason: "secure" }, 0);
         break;
       }
@@ -65,19 +80,33 @@ export function createVocabularyWatch({
         log.warn("vocabulary_watch_read_failed", { reason: error?.name });
         sample = { reason: "unread" };
       }
+      if (id !== generation) return;
       state = watchStep(state, normalizeSample(sample), waited === 0 ? 0 : POLL_MS);
+      // 只累计 Ohaa 自己交付的原文。编辑过的整段、目标应用里的其他文字都不拿来挖词。
+      const originalIntact = state.middle === null || state.middle.startsWith(text) || state.middle.endsWith(text);
+      const excluded = ["secure", "skipped", "ambiguous", "reject"].includes(state.reason);
+      unchanged = learn && originalIntact && !excluded ? text : null;
       if (state.done || id !== generation) break;
       await sleep(POLL_MS);
       waited += POLL_MS;
     }
-    if (id !== generation || secure()) return;
-    if (state.alias) {
-      log.info("vocabulary_watch", { result: "alias_offered", length: state.alias.to.length });
-      offerAlias(state.alias);
+    if (id !== generation) return;
+    if (secure()) {
+      unchanged = null;
       return;
     }
+    learnUnchanged();
+    let learnedCorrection = false;
+    if (learn && state.verified && (state.reason === "cleared" || state.reason === "idle")) {
+      const term = state.name ?? state.chinese;
+      if (term) learnedCorrection = observe([term], state.name ? 3 : 2) === true;
+    }
+    if (state.alias) {
+      log.info("vocabulary_watch", { result: "alias_offered", length: state.alias.to.length });
+      if (offerAlias(state.alias) !== false) return;
+    }
     const candidate = state.candidate;
-    if (!candidate || known(candidate)) {
+    if (learnedCorrection || !candidate || known(candidate)) {
       log.info("vocabulary_watch", { result: "skipped", reason: state.reason ?? "none" });
       return;
     }

@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { closeSync, existsSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import {
@@ -18,7 +19,7 @@ import {
   Tray,
 } from "electron";
 import { ALREADY_RUNNING_EXIT_CODE, startControlServer } from "../control.mjs";
-import { ACTIONS, actionOf, defaultChords, MAX_CHORDS, SPOKEN_ACTIONS } from "../hotkeys/actions.mjs";
+import { ACTIONS, actionOf, defaultChords, MAX_CHORDS } from "../hotkeys/actions.mjs";
 import {
   actionOfBinding,
   bindingTable,
@@ -66,8 +67,7 @@ import { themeCss } from "../themes/contract.mjs";
 import { findTheme, THEMES } from "../themes/index.mjs";
 import { createUpdates } from "../update/index.mjs";
 import { estimateTime } from "../usage/estimate.mjs";
-import { dayKey, insights } from "../usage/insights.mjs";
-import { usageReport } from "../usage/report.mjs";
+import { dayKey } from "../usage/insights.mjs";
 import { MAX_INSERTED, pasteAnchor } from "../vocabulary/learn.mjs";
 import { MAX_TERM_LENGTH, MAX_TERMS } from "../vocabulary/terms.mjs";
 import { appMenuTemplate } from "./app-menu.mjs";
@@ -76,6 +76,7 @@ import { createDockIcon } from "./dock-icon.mjs";
 import { chooseHome, needsHomeChoice } from "./first-run.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
 import { EXPORTS } from "./history-export.mjs";
+import { createHistoryReader } from "./history-reader.mjs";
 import { createHotkeyRecording } from "./hotkey-recording.mjs";
 import { createKeyManager } from "./keys/key-manager.mjs";
 import { createKeyStore } from "./keys/key-store.mjs";
@@ -92,6 +93,7 @@ import { createRerun, recordingOf } from "./rerun.mjs";
 import { startService } from "./service.mjs";
 import { createSessionGate } from "./session-gate.mjs";
 import { summarizeSetup, summaryAsText } from "./setup-state.mjs";
+import { createTranscriptRecovery } from "./transcript-recovery.mjs";
 import { createAppUpdates } from "./updates.mjs";
 import { describeVocabularySupport, vocabularyHops } from "./vocabulary.mjs";
 import { alreadyKnown, createVocabularyWatch } from "./vocabulary-watch.mjs";
@@ -447,6 +449,11 @@ async function main() {
 
   const startedAt = new Date().toISOString();
   const history = openHistory(PATHS.historyDb);
+  const reader = createHistoryReader({
+    file: PATHS.historyDb,
+    revision: history.revision,
+    onError: (error) => log.warn("history_reader_failed", { error: error.name }),
+  });
   // 模型广场上的标价、推荐组合的月成本：各家的价目模块启动时加载一次
   const prices = await loadPriceBook();
   // 每家一把 key，各存一个文件。正在用的那家之外的也要在：ohaa key openai、model check 要用
@@ -511,7 +518,7 @@ async function main() {
         models: localModels,
         onModelCall: (call) => {
           history.addCall(call);
-          historyChanged();
+          historyChanged("usage");
         },
         onLocalModel: () => localModelChanged(),
         acceleration,
@@ -726,6 +733,8 @@ async function main() {
   /** 录音时要不要在悬浮条上显示暂定文字（设置里的 livePreview）。每次现读：设置里换了，下一次录音就按新的 */
   const currentLivePreview = () =>
     resolveSettings({ file: PATHS.settingsFile, env: process.env }).livePreview.value === "on";
+  const saveRecordings = () =>
+    resolveSettings({ file: PATHS.settingsFile, env: process.env }).saveRecordings.value === "on";
   /** 程序坞里显示不显示（设置里的 dockIcon）。只有 Mac 有程序坞 */
   const currentDockIcon = () => resolveSettings({ file: PATHS.settingsFile, env: process.env }).dockIcon.value === "on";
   /** 设置里换了就调：程序坞里的图标跟着亮出来、藏起来（dock-icon.mjs） */
@@ -796,8 +805,10 @@ async function main() {
   let helperHotkeyProblems = [];
   /** 小帮手截不截得住 esc 和点击（要辅助功能权限）。截不住时悬浮条不画那两个按钮 */
   let barControls = false;
+  const recovery = createTranscriptRecovery();
   function setBarControls(enabled) {
     barControls = enabled;
+    if (!enabled) recovery.clear();
     tellBar("bar:controls", enabled);
   }
 
@@ -902,6 +913,7 @@ async function main() {
         // 有应用开着安全输入（密码框、终端的安全键盘输入）：带普通键的组合由 Carbon 顶着，顶不了的这段时间按了没反应。
         // 开着时也不去读输入框学词
         secureInput = event.on === true;
+        if (secureInput) recovery.clear();
         log.info("secure_input", { on: event.on, unavailable: event.unavailable });
         if (event.on && event.unavailable?.length > 0) notify(msg("bar.secureInput"));
         break;
@@ -1060,7 +1072,7 @@ async function main() {
     // 划词的每一笔账也记上，开着的历史窗口跟着更新花费
     onCall: (call) => {
       history.addCall(call);
-      historyChanged();
+      historyChanged("usage");
     },
   });
   // 主窗口改划词的设置：设置里的译成、引擎页"划词"那一段（换模型、检测、配自定义服务）
@@ -1123,15 +1135,18 @@ async function main() {
 
   // ---------- 页面要主进程代办的事 ----------
 
+  // 录音开始和交付时都允许才保存，避免录制途中打开开关把先前的声音写入文件。
+  let keepThisRecording = false;
   const delivery = createDelivery({
+    saveRecordings: () => keepThisRecording && saveRecordings(),
     recordingsDir: PATHS.recordingsDir,
     history,
     paste: (text) => helper.paste(text),
     writeClipboard: (text) => clipboard.writeText(text),
     log,
   });
-  function historyChanged() {
-    hubWindow?.webContents.send("history:changed");
+  function historyChanged(scope = "history") {
+    hubWindow?.webContents.send("history:changed", scope);
   }
   // 历史里重跑：按另一条路线跑一次，结果另存一条（app/rerun.mjs）。连着单独启动的服务端时路线归那边，做不了
   const rerun = service
@@ -1177,19 +1192,15 @@ async function main() {
   let vocabularySession = 0;
   let activeAudioId = null;
   let deliveringAudioId = null;
-  let originalRecovery = null;
-  function clearOriginalRecovery() {
-    if (originalRecovery) clearTimeout(originalRecovery.timer);
-    originalRecovery = null;
-  }
   handle("bar:session-config", (event, audioId) => {
     if (event.sender !== bar.webContents) throw new Error("Invalid session sender");
-    clearOriginalRecovery();
-    vocabularyWatch.stop();
+    recovery.clear();
+    vocabularyWatch.nextSession();
     aliasOffer = null;
     vocabularySession++;
     activeAudioId = audioId;
     deliveringAudioId = null;
+    keepThisRecording = saveRecordings();
     return { translateTo: currentTranslateTo(), outputScript: currentOutputScript() };
   });
   handle("bar:window-context", async (event, audioId) => {
@@ -1211,7 +1222,7 @@ async function main() {
       activeAudioId = null;
       deliveringAudioId = null;
     }
-    if (originalRecovery?.audioId === audioId) clearOriginalRecovery();
+    if (audioId) recovery.clear(audioId);
   });
   ipcMain.on("dictation:timings", (event, timing) => {
     if (event.sender !== bar.webContents || process.env.OHAA_CAPTURE_DIAGNOSTICS !== "1") return;
@@ -1221,14 +1232,37 @@ async function main() {
     );
     log.info("capture_timings", milliseconds);
   });
+  function learningEnabled() {
+    try {
+      return vocabulary.learning().enabled;
+    } catch {
+      return false;
+    }
+  }
   const vocabularyWatch = createVocabularyWatch({
     readField: () => helper.field(),
     secure: () => secureInput,
+    observe: (terms, score) => {
+      if (!terms.length || !learningEnabled()) return false;
+      try {
+        if (vocabulary.observe(terms, score)) historyChanged("vocabulary");
+        return true;
+      } catch (error) {
+        log.warn("vocabulary_learning_failed", { error: error?.problem?.key ?? error?.name });
+        return false;
+      }
+    },
     known: (term) => alreadyKnown(vocabulary.terms(), term),
     offer: (term) => tellBar("vocab:offer", term),
     offerAlias: (alias) => {
       const { enabled, aliases } = aliasSettings();
-      if (!enabled || aliases.some(({ from, to }) => from === alias.from && to === alias.to)) return;
+      if (
+        !service ||
+        !usesLocalModel(service.route) ||
+        !enabled ||
+        aliases.some(({ from, to }) => from === alias.from && to === alias.to)
+      )
+        return false;
       aliasOffer = { ...alias, expires: Date.now() + 8_000 };
       tellBar("vocab:offer", alias);
     },
@@ -1238,19 +1272,20 @@ async function main() {
     if (event.sender !== bar.webContents || activeAudioId !== payload.audioId) return { notice: null };
     const generation = vocabularySession;
     let anchor = null;
+    let watchAllowed = !secureInput;
     if (
       !secureInput &&
-      service &&
-      usesLocalModel(service.route) &&
       payload.kind === "dictate" &&
       typeof payload.text === "string" &&
       payload.text.length > 0 &&
       payload.text.length <= MAX_INSERTED &&
-      /[A-Za-z]/.test(payload.text) &&
-      aliasSettings().enabled
+      (learningEnabled() ||
+        (service && usesLocalModel(service.route) && /[A-Za-z]/.test(payload.text) && aliasSettings().enabled))
     ) {
       try {
-        anchor = pasteAnchor(await helper.field({ timeoutMs: 150 }));
+        const field = await helper.field({ timeoutMs: 150 });
+        watchAllowed = !["secure", "skipped"].includes(field.reason);
+        anchor = pasteAnchor(field);
       } catch {
         // 获取选区失败时仍然交付听写结果。
       }
@@ -1263,31 +1298,24 @@ async function main() {
     });
     // 只记长度：成品是用户说的话，不进日志。贴上了才看用户有没有改一个词
     log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
-    if (generation === vocabularySession && activeAudioId === null && result.notice === null && payload.text !== "") {
-      vocabularyWatch.pasted(payload.text, anchor);
+    if (
+      watchAllowed &&
+      generation === vocabularySession &&
+      activeAudioId === null &&
+      result.notice === null &&
+      payload.text !== ""
+    ) {
+      vocabularyWatch.pasted(payload.text, anchor, { learn: payload.kind === "dictate" && learningEnabled() });
     }
     historyChanged();
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
-    const canRecover =
-      barControls &&
-      generation === vocabularySession &&
-      payload.kind === "dictate" &&
-      payload.text === "" &&
-      typeof payload.recovery === "string" &&
-      payload.recovery.trim() !== "";
-    if (canRecover) {
-      originalRecovery = {
-        audioId: payload.audioId,
-        text: payload.recovery,
-        timer: setTimeout(clearOriginalRecovery, 8_000),
-      };
-    }
+    const canRecover = recovery.offer(payload, !secureInput && barControls && generation === vocabularySession);
     return { ...result, canRecover };
   });
   handle("dictation:copy-recovery", (event, audioId) => {
-    if (event.sender !== bar.webContents || !originalRecovery || originalRecovery.audioId !== audioId) return false;
-    const { text } = originalRecovery;
-    clearOriginalRecovery();
+    if (event.sender !== bar.webContents || !barControls || secureInput) return false;
+    const text = recovery.take(audioId);
+    if (!text) return false;
     clipboard.writeText(text);
     return true;
   });
@@ -1298,12 +1326,19 @@ async function main() {
     log.warn("dictation_failed", { audio_id: payload.audioId });
     historyChanged();
     e2e?.onFinished({ failed: payload.error });
+    return { canRecover: recovery.offer(payload, barControls && !secureInput) };
   });
-  // 搜索和按功能筛都在库里做（几百条也就几毫秒），页面只管画
+  handle("history:page", (_event, filter) => reader.page(filter));
+  handle("history:copy-latest", () => {
+    const text = history.latestDictation();
+    if (!text) return false;
+    clipboard.writeText(text);
+    return true;
+  });
   handle("history:list", (_event, filter) => history.list(filter ?? {}));
   // 回放：页面传 id，不传路径，只认历史里记的那个录音文件（不让页面指到录音目录外面去）
   handle("history:audio", (_event, id) =>
-    readFileSync(recordingOf({ history, recordingsDir: PATHS.recordingsDir }, id).file),
+    readFile(recordingOf({ history, recordingsDir: PATHS.recordingsDir }, id).file),
   );
   const viaRerun = (use) => {
     if (!rerun) throw new LocalizedError(msg("key.externalModel"));
@@ -1313,7 +1348,7 @@ async function main() {
   handle("history:rerun", (_event, request) =>
     viaRerun((r) => r.run({ id: String(request?.id), mode: request?.mode, settings: request?.settings ?? {} })),
   );
-  // 导出：现在搜索、筛选出来的全部记录（不止列表里那 200 条），格式按保存窗口里选的文件类型（app/history-export.mjs）
+  // 导出：当前搜索和筛选的全部记录（不限当前页），格式按保存窗口里选的文件类型（app/history-export.mjs）
   handle("history:export", async (_event, filter) => {
     const picked = await dialog.showSaveDialog(hubWindow ?? undefined, {
       title: t("history.export"),
@@ -1322,14 +1357,14 @@ async function main() {
     });
     if (picked.canceled || !picked.filePath) return null;
     const format = extname(picked.filePath).slice(1).toLowerCase();
-    const rows = history.list({ ...filter, limit: null });
-    writeFileSync(picked.filePath, (EXPORTS[format] ?? EXPORTS.md).render(rows, t));
-    log.info("history_exported", { format, rows: rows.length });
-    return { count: rows.length };
+    const { count, bytes } = await reader.renderExport({ filter, format, locale });
+    await writeFile(picked.filePath, bytes);
+    log.info("history_exported", { format, rows: count });
+    return { count };
   });
-  handle("usage:report", () => usageReport(history, { now: new Date() }));
-  // 首页的口述统计只数说话的功能（录音会话的动作：语音输入、语音翻译），花费另算、都记
-  handle("insights:get", () => insights(history.dictations({ kinds: SPOKEN_ACTIONS }), { now: new Date() }));
+  handle("home:dashboard", () => reader.dashboard());
+  handle("usage:report", async () => (await reader.dashboard()).usage);
+  handle("insights:get", async () => (await reader.dashboard()).insights);
   handle("app:info", () => ({ version: APP_VERSION, hotkeys: hotkeys.chords }));
   handle("app:open-homepage", () => shell.openExternal(HOMEPAGE));
   // 设置 › 通用的"软件更新"：检查、开始更新。进行到哪了跟着 setup:get 一起给（update）
@@ -1396,6 +1431,7 @@ async function main() {
     return {
       terms,
       corrections: aliasSettings(),
+      learning: problem ? null : vocabulary.learning(),
       problem,
       file: PATHS.vocabularyFile,
       limits: { maxTerms: MAX_TERMS, maxTermLength: MAX_TERM_LENGTH },
@@ -1427,6 +1463,10 @@ async function main() {
       vocabulary.add(textArg(term, "要添加的词"), position === "end" ? "end" : "start"),
     ),
   );
+  handle("vocabulary:enable-learning", (_event, enabled) => {
+    vocabulary.enableLearning(enabled);
+    vocabularyWatch.stop();
+  });
   handle(
     "vocabulary:confirm-alias",
     logged("confirm-alias", (event, from, to) => {
@@ -1464,12 +1504,40 @@ async function main() {
       vocabulary.update(textArg(previous, "原来的词"), textArg(term, "改成的词")),
     ),
   );
+  // 撤销只持有最近一次删除的条目，页面只收到一次性标识。关窗或过期即释放。
+  let lastRemoval = null;
+  function forgetRemoval() {
+    clearTimeout(lastRemoval?.timer);
+    lastRemoval = null;
+  }
   handle(
     "vocabulary:remove",
     logged(
       "remove",
-      (_event, terms) => vocabulary.remove(textsArg(terms, "要删除的词")).removed,
-      (removed) => removed,
+      (_event, terms, undoable) => {
+        const { removed, undo } = vocabulary.remove(textsArg(terms, "要删除的词"), { undoable: undoable === true });
+        if (removed) forgetRemoval();
+        if (!undoable) return removed;
+        if (!undo) return { removed, token: null };
+        const token = crypto.randomUUID();
+        lastRemoval = { token, undo, timer: setTimeout(forgetRemoval, 60_000) };
+        return { removed, token };
+      },
+      (result) => result.removed ?? result,
+    ),
+  );
+  handle(
+    "vocabulary:undo-remove",
+    logged(
+      "undo-remove",
+      (_event, token) => {
+        if (!lastRemoval || lastRemoval.token !== token) throw new LocalizedError(msg("vocabulary.undoExpired"));
+        const count = lastRemoval.undo();
+        forgetRemoval();
+        historyChanged("vocabulary");
+        return count;
+      },
+      (count) => count,
     ),
   );
   // 导入分两步，同原版：先选文件、看一眼能加几个（预览），确认了再加
@@ -1504,6 +1572,7 @@ async function main() {
       barHint: currentBarHint(),
       // 录音时在悬浮条上预览暂定文字：只有本机识别有，云端没有
       livePreview: currentLivePreview(),
+      saveRecordings: saveRecordings(),
       windowContext: currentWindowContext(),
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
@@ -1805,6 +1874,12 @@ async function main() {
     const variable = overridingEnv("livePreview", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
+  handle("setup:set-save-recordings", (_event, wanted) => {
+    saveSetting(PATHS.settingsFile, "saveRecordings", wanted === true ? "on" : "off");
+    setupChanged();
+    const variable = overridingEnv("saveRecordings", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
   // 设置 › 通用：程序坞里显示不显示，当场换
   handle("setup:set-dock-icon", async (_event, wanted) => {
     saveSetting(PATHS.settingsFile, "dockIcon", wanted ? "on" : "off");
@@ -1909,7 +1984,7 @@ async function main() {
       helperHotkeyProblems = [];
       sendHotkeys();
       tellBar("bar:hotkeys", hotkeys.chords);
-      historyChanged();
+      historyChanged("bindings");
     }
     setupChanged();
     const env = {};
@@ -2013,6 +2088,8 @@ async function main() {
     window.on("blur", () => recording.stop(contents, "blur"));
     window.on("closed", () => {
       hubWindow = null;
+      forgetRemoval();
+      reader.close();
       recording.stop(contents, "closed");
     });
     return window;
@@ -2134,6 +2211,7 @@ async function main() {
     // 先让小帮手的事件作废：它接下来的退出是我们自己关的，不该再报"按键监听停了"
     helperGeneration++;
     helper.stop();
+    reader.close();
     history.close();
     localModels.close();
     // 应用正在退出，这两样关不干净也不拦着；记一笔方便排查
@@ -2295,6 +2373,7 @@ async function main() {
       throw new Error(`端到端测试需要能用的 key：${t.text(loaded.problem) || loaded.state}`);
     await e2e.run({
       bar,
+      reader,
       history,
       localModel: () => service?.localModel,
       localModelMemory: () => localModelMemory,

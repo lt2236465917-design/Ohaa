@@ -113,7 +113,7 @@ export function createLocalRefiner({
      *   task：这一次的任务（../tasks 的 bind 回的）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], deadline }) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], deadline, onTranscript }) {
       const startedAt = performance.now();
       let samples;
       try {
@@ -166,6 +166,8 @@ export function createLocalRefiner({
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
+      // 只给主动请求恢复的听写客户端。沿用输出字形，不混入屏幕摘录、词表、个人纠错或预览片段。
+      if (onTranscript && task.id === "dictate") onTranscript(task.transcribe.finish(transcript).text);
       const refined = await polisher.polish(transcript, { task, signal, audioId, vocabulary });
       signal?.throwIfAborted();
       // 只记长度和耗时：原文和成品都是用户说的话

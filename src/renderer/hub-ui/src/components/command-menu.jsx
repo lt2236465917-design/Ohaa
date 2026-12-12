@@ -1,18 +1,11 @@
 import { Command } from "cmdk";
-import { BookOpen, Check, History, House, Plus, Search, Settings, Sliders, Workflow } from "lucide-react";
-import { useEffect } from "react";
+import { Check, Clipboard, ListRestart, Plus, Search, Settings, Sliders } from "lucide-react";
 import { ThemeDot } from "@/components/theme-swatch";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
+import { PAGES } from "@/shell";
 import { modeName } from "../../../hub/engine/plaza-view.mjs";
-
-const PAGES = [
-  ["home", House, "hub.home"],
-  ["models", Workflow, "hub.models"],
-  ["history", History, "hub.history"],
-  ["vocabulary", BookOpen, "hub.vocabulary"],
-];
 
 const SETTINGS_PANES = [
   ["general", "preferences.general"],
@@ -34,20 +27,9 @@ export function CommandMenu({
   setup,
   refreshSetup,
   say,
-  hotkeyEvent,
+  onCopy,
 }) {
-  useEffect(() => {
-    const onKeyDown = (event) => {
-      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== "k") return;
-      if (hotkeyEvent?.recording || hotkeyEvent?.state === "recording") return;
-      event.preventDefault();
-      onOpenChange(!open);
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, onOpenChange, hotkeyEvent]);
-
-  const modes = setup?.plaza?.ways ? Object.keys(setup.plaza.ways) : [];
+  const modes = setup?.switchable && setup?.plaza?.ways ? Object.keys(setup.plaza.ways) : [];
   const activeMode = setup?.plaza?.mode;
   const themes = setup?.theme?.choices ?? [];
   const activeTheme = setup?.theme?.value;
@@ -178,9 +160,21 @@ export function CommandMenu({
               heading={t("command.groups.actions")}
               className="mt-1.5 border-t border-border pt-1.5 [&_[cmdk-group-heading]]:px-3 [&_[cmdk-group-heading]]:py-1.5 [&_[cmdk-group-heading]]:text-xs [&_[cmdk-group-heading]]:font-medium [&_[cmdk-group-heading]]:text-muted-foreground"
             >
+              <Command.Item value={t("home.copyLast")} onSelect={() => closeAndRun(onCopy)} className={ITEM_CLASS}>
+                <Clipboard className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>{t("home.copyLast")}</span>
+              </Command.Item>
+              <Command.Item
+                value={t("history.issues")}
+                onSelect={() => closeAndRun(() => onNavigate("history", { outcome: "issues" }))}
+                className={ITEM_CLASS}
+              >
+                <ListRestart className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>{t("history.issues")}</span>
+              </Command.Item>
               <Command.Item
                 value={`${t("command.actions.addTerm")} vocabulary`}
-                onSelect={() => closeAndRun(() => onNavigate("vocabulary"))}
+                onSelect={() => closeAndRun(() => onNavigate("vocabulary", { add: true }))}
                 className={ITEM_CLASS}
               >
                 <Plus className="size-4 text-muted-foreground" aria-hidden="true" />

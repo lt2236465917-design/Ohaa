@@ -2,6 +2,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LocalizedError, msg } from "../i18n/index.mjs";
+import { dayKey } from "../usage/insights.mjs";
 
 // 历史记录和记账。history 表记听写记录，model_calls 表记每次调模型的账。
 // 用 Node 自带的 SQLite：少一个要随 Electron 重新编译的原生模块。
@@ -167,6 +168,9 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
   // 另一个进程正好在写的时候等一下，不立刻报"库被锁住"
   db.exec("PRAGMA busy_timeout = 2000");
 
+  // 当前连接自己的写入和其他连接提交的更改分别计数。只读刷新和切回主窗口不让首页缓存失效。
+  const changes = db.prepare("SELECT total_changes() AS own");
+  const external = db.prepare("PRAGMA data_version");
   const insert = db.prepare(
     `INSERT INTO history (id, kind, status, refined_text, source_text, output_language, error, duration,
                          audio_local_path, rerun_of, created_at)
@@ -181,19 +185,8 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
   );
   // 先取最近的几条再去对账，账再多也只按 audio_id 的索引查这几条的。
   // 一条里有一笔不知道价，这一条的钱就是 null：拿一半当全部会少算。
-  // query 是搜索的字，按成品、原文、失败原因找；kinds 是只数这几个功能的；id 是只要这一条（都是 NULL 时不过滤）。
-  // models 是这一条用到的型号，重跑时看得出是哪个模型出的
-  const select = db.prepare(
-    `WITH recent AS (
-       SELECT * FROM history
-       WHERE (:id IS NULL OR id = :id)
-         AND (:query IS NULL OR refined_text LIKE :query ESCAPE '\\'
-              OR source_text LIKE :query ESCAPE '\\'
-              OR error LIKE :query ESCAPE '\\')
-         AND (:kinds IS NULL OR kind IN (SELECT value FROM json_each(:kinds)))
-       ORDER BY created_at DESC LIMIT :limit
-     )
-     SELECT recent.id, recent.kind, recent.status, recent.refined_text AS refinedText, recent.source_text AS sourceText,
+  // 按主键和分页查询分别编译，回放、重跑单条时无需按日期扫描整张表。
+  const withUsage = `SELECT recent.id, recent.kind, recent.status, recent.refined_text AS refinedText, recent.source_text AS sourceText,
             recent.output_language AS outputLanguage, recent.error, recent.duration,
             recent.audio_local_path AS audioFile, recent.rerun_of AS rerunOf, recent.created_at AS createdAt,
             group_concat(DISTINCT call.model) AS models,
@@ -204,7 +197,28 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
             sum(call.latency_ms) AS latencyMs
      FROM recent LEFT JOIN model_calls AS call ON call.audio_id = recent.id
      GROUP BY recent.id
-     ORDER BY recent.created_at DESC`,
+     ORDER BY recent.created_at DESC, recent.id DESC`;
+  const one = db.prepare(`WITH recent AS (SELECT * FROM history WHERE id = :id) ${withUsage}`);
+  const select = db.prepare(
+    `WITH recent AS (
+       SELECT * FROM history
+       WHERE created_at >= :since AND created_at < :until
+         AND (created_at, id) < (:beforeTime, :beforeId)
+         AND (:query IS NULL OR refined_text LIKE :query ESCAPE '\\'
+              OR source_text LIKE :query ESCAPE '\\'
+              OR error LIKE :query ESCAPE '\\')
+         AND (:kinds IS NULL OR kind IN (SELECT value FROM json_each(:kinds)))
+         AND (:outcome = 'all'
+              OR (:outcome = 'issues' AND (status = 'failed' OR refined_text = ''))
+              OR (:outcome = 'rerun' AND rerun_of IS NOT NULL)
+              OR (:outcome = 'text' AND status = 'completed' AND refined_text <> ''))
+       ORDER BY created_at DESC, id DESC LIMIT :limit
+     ) ${withUsage}`,
+  );
+  const lastDictation = db.prepare(
+    `SELECT refined_text AS text FROM history
+     WHERE kind = 'dictate' AND status = 'completed' AND refined_text <> '' AND rerun_of IS NULL
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
   );
   // kinds 是 JSON 数组，只数这几个功能的；为空时全数。entries 不管功能，是这段时间里所有记录的条数。
   // 字数按他说的那段数（翻译的是原文），和下面的 dictations() 一个口径：译成英文按字母数，语速会虚高三倍。
@@ -247,10 +261,19 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
     `SELECT provider, model, ${USAGE_COLUMNS} FROM model_calls WHERE created_at >= :since
      GROUP BY provider, model ORDER BY costUsd DESC, calls DESC`,
   );
-  // 花费随时间怎么走：按本机日历的哪一天（或哪个钟头）、哪个型号分开加。'localtime' 用的是这台机器的时区，
-  // 和同一个进程里 Date 认的一致；在库里先分好组，不把每一笔都搬出来
+  // macOS 上 SQLite 逐行执行 localtime 很慢。用与热力图相同的本机日历分桶，
+  // 夏令时按每条记录自己的偏移量处理。旧运行时不支持自定义函数时保留原查询。
+  const localSlot = typeof db.function === "function";
+  if (localSlot) {
+    db.function("ohaa_slot", (iso, format) => {
+      const date = new Date(iso);
+      const day = dayKey(date);
+      return format === "%Y-%m-%d" ? day : `${day} ${String(date.getHours()).padStart(2, "0")}`;
+    });
+  }
   const usageSlots = db.prepare(
-    `SELECT strftime(:format, created_at, 'localtime') AS slot, provider, model, coalesce(sum(cost_usd), 0) AS costUsd
+    `SELECT ${localSlot ? "ohaa_slot(created_at, :format)" : "strftime(:format, created_at, 'localtime')"} AS slot,
+            provider, model, coalesce(sum(cost_usd), 0) AS costUsd
      FROM model_calls WHERE created_at >= :since
      GROUP BY slot, provider, model ORDER BY slot, provider, model`,
   );
@@ -290,12 +313,30 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
      * 最近的记录，新的在前。每一条带上它的用量 usage：{ calls, inputTokens, outputTokens, costUsd, latencyMs, models }，
      * 夹着时间戳重来过的几次加在一起；没记过账的（没调到模型就失败了，或者记账之前的版本存的）是 null。
      * 录音是 audioFile：录音目录里的文件名；重跑出来的带 rerunOf
-     * @param {{ limit?: number | null, query?: string | null, kinds?: readonly string[] | null }} [options]
+     * @param {{ limit?: number | null, query?: string | null, kinds?: readonly string[] | null, outcome?: string,
+     *   since?: string, until?: string, before?: { createdAt: string, id: string } | null }} [options]
      *   limit 是 null 时不限条数；query：搜索的字，按成品、原文、失败原因找；kinds：只看这几个功能的。都是 null 时不过滤
      */
-    list({ limit = 200, query = null, kinds = null } = {}) {
+    list({
+      limit = 200,
+      query = null,
+      kinds = null,
+      outcome = "all",
+      since = "",
+      until = "\uffff",
+      before = null,
+    } = {}) {
       return select
-        .all({ id: null, limit: limit ?? -1, query: likePatternOf(query), kinds: kindsParam(kinds) })
+        .all({
+          limit: limit ?? -1,
+          query: likePatternOf(query),
+          kinds: kindsParam(kinds),
+          outcome,
+          since,
+          until,
+          beforeTime: before?.createdAt ?? until,
+          beforeId: before?.id ?? "",
+        })
         .map(rowOf);
     },
     /**
@@ -303,7 +344,12 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
      * @param {string} id
      */
     get(id) {
-      return select.all({ id: String(id), limit: 1, query: null, kinds: null }).map(rowOf)[0] ?? null;
+      const row = one.get({ id: String(id) });
+      return row ? rowOf(row) : null;
+    },
+    /** 只在用户明确选择复制时读取，首页不预载口述正文。 */
+    latestDictation() {
+      return lastDictation.get()?.text ?? null;
     },
     /**
      * 说了多少次、多少字、多长时间（只数完成的），失败了几次，以及花了多少美元（验证 key 的也算）。
@@ -373,6 +419,9 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
       const format = SLOT_FORMATS[unit];
       if (!format) throw new Error(`usageOverTime 的 unit 只能是 day 或 hour，现在是 ${JSON.stringify(unit)}`);
       return usageSlots.all({ format, since }).map((row) => ({ ...row }));
+    },
+    revision() {
+      return `${changes.get().own}/${external.get().data_version}`;
     },
     close() {
       db.close();

@@ -22,6 +22,8 @@ export const ServerType = Object.freeze({
   CHUNK_RECEIVED: "received_audio_chunk_count",
   /** 录音时的暂定文字（本机识别才有）：同一段录音会来好几条，后一条整个取代前一条，不是接着往下拼 */
   AUDIO_TRANSCRIPT_PARTIAL: "audio_transcript_partial",
+  // 仅在客户端请求时，混合听写在整理前发一次完整转文字，供超时或断线时手动恢复。
+  TRANSCRIPT_READY: "audio_transcript_ready",
   ENDING: "audio_session_ending",
   COMPLETED: "audio_processing_completed",
   PROCESSING_ERROR: "audio_processing_error",
@@ -102,7 +104,14 @@ const PARSERS = new Map([
       size: positiveInteger(message, "size", MAX_CHUNK_BYTES),
     }),
   ],
-  [ClientType.END, (message) => ({ type: ClientType.END, audioId: audioIdOf(message) })],
+  [
+    ClientType.END,
+    (message) => ({
+      type: ClientType.END,
+      audioId: audioIdOf(message),
+      ...(message.recover_transcript === true ? { recoverTranscript: true } : {}),
+    }),
+  ],
 ]);
 
 /** 解析并校验一条文本消息，只留下服务端用得到的字段 */

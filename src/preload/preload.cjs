@@ -16,6 +16,15 @@ ipcRenderer.on("theme:changed", (_event, css) => {
 // 主窗口和首次引导整页重新加载；悬浮条不重新加载（可能正在听写），收到新的语言换掉翻译
 const locale = ipcRenderer.sendSync("locale:get");
 
+// 不把 Electron 事件对象暴露给页面，组件卸载时只退订自己的监听。
+function subscribe(channel, callback) {
+  const listener = (_event, payload) => callback(payload);
+  ipcRenderer.on(channel, listener);
+  return () => {
+    ipcRenderer.removeListener(channel, listener);
+  };
+}
+
 contextBridge.exposeInMainWorld("ohaa", {
   locale,
   // 哪个系统：按系统说法不同的文案（src/i18n）、按系统摆的窗口元素（html 上的 data-platform）用它
@@ -51,6 +60,9 @@ contextBridge.exposeInMainWorld("ohaa", {
   onBarHint: (callback) => ipcRenderer.on("bar:hint", (_event, value) => callback(value)),
 
   // 主窗口：首页、历史记录
+  dashboard: () => ipcRenderer.invoke("home:dashboard"),
+  historyPage: (filter) => ipcRenderer.invoke("history:page", filter),
+  copyLatestDictation: () => ipcRenderer.invoke("history:copy-latest"),
   appInfo: () => ipcRenderer.invoke("app:info"),
   // 历史的筛选是可选的 { query, kinds }：搜索的字、只看哪几个功能。导出的是筛出来的全部，回 { count }，取消了是 null
   listHistory: (filter) => ipcRenderer.invoke("history:list", filter),
@@ -63,8 +75,8 @@ contextBridge.exposeInMainWorld("ohaa", {
   usageReport: () => ipcRenderer.invoke("usage:report"),
   insights: () => ipcRenderer.invoke("insights:get"),
   copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
-  onHistoryChanged: (callback) => ipcRenderer.on("history:changed", () => callback()),
-  onNavigate: (callback) => ipcRenderer.on("hub:navigate", (_event, target) => callback(target)),
+  onHistoryChanged: (callback) => subscribe("history:changed", callback),
+  onNavigate: (callback) => subscribe("hub:navigate", callback),
   openHomepage: () => ipcRenderer.invoke("app:open-homepage"),
   // 设置 › 通用的软件更新：检查一次（真去问下载地址）、开始更新（另起进程，App 会退出再打开）
   checkForUpdate: () => ipcRenderer.invoke("update:check"),
@@ -79,18 +91,20 @@ contextBridge.exposeInMainWorld("ohaa", {
   // 主窗口：词典（只存在本机）。改完由页面自己重读
   getVocabulary: () => ipcRenderer.invoke("vocabulary:get"),
   confirmAlias: (from, to) => ipcRenderer.invoke("vocabulary:confirm-alias", from, to),
+  enableVocabularyLearning: (enabled) => ipcRenderer.invoke("vocabulary:enable-learning", enabled),
   enableAliases: (enabled) => ipcRenderer.invoke("vocabulary:enable-aliases", enabled),
   changeAlias: (from, to, enabled) => ipcRenderer.invoke("vocabulary:change-alias", from, to, enabled),
   addTerm: (term, position) => ipcRenderer.invoke("vocabulary:add", term, position),
   updateTerm: (previous, term) => ipcRenderer.invoke("vocabulary:update", previous, term),
-  removeTerms: (terms) => ipcRenderer.invoke("vocabulary:remove", terms),
+  removeTerms: (terms, undoable = false) => ipcRenderer.invoke("vocabulary:remove", terms, undoable),
+  undoRemoveTerms: (token) => ipcRenderer.invoke("vocabulary:undo-remove", token),
   // 导入：先选文件、预览（没选是 null），确认了再把预览里的词交回来
   previewImport: () => ipcRenderer.invoke("vocabulary:preview-import"),
   importTerms: (terms) => ipcRenderer.invoke("vocabulary:import", terms),
 
   // 主窗口：设置
   getSetup: () => ipcRenderer.invoke("setup:get"),
-  onSetupChanged: (callback) => ipcRenderer.on("setup:changed", () => callback()),
+  onSetupChanged: (callback) => subscribe("setup:changed", callback),
   // provider 不写是正在用的那家；给别家存时 changes 是要一起换成的设置，拿它们验证
   saveKey: (key, provider, changes) => ipcRenderer.invoke("setup:save-key", key, provider, changes),
   forgetKey: (provider) => ipcRenderer.invoke("setup:forget-key", provider),
@@ -107,6 +121,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   setLocalModelMemory: (id) => ipcRenderer.invoke("setup:set-local-model-memory", id),
   // 录音时在悬浮条上预览暂定文字：开 / 关
   setLivePreview: (on) => ipcRenderer.invoke("setup:set-live-preview", on),
+  setSaveRecordings: (on) => ipcRenderer.invoke("setup:set-save-recordings", on),
   // Mac 的程序坞里显示不显示：开 / 关
   setDockIcon: (on) => ipcRenderer.invoke("setup:set-dock-icon", on),
   // 本机模型：用户点了才下载；取消、删除（正在用的删不了）
@@ -122,7 +137,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   // 录键（docs/hotkey-research.md 5.6）：index 是换掉第几个组合，null 是加一个；结果经 onHotkeyRecording 报回来
   recordHotkey: (action, index, token) => ipcRenderer.invoke("hotkey:record", action, index, token),
   stopRecordingHotkey: (reason) => ipcRenderer.invoke("hotkey:record-stop", reason),
-  onHotkeyRecording: (callback) => ipcRenderer.on("hotkey:recording", (_event, payload) => callback(payload)),
+  onHotkeyRecording: (callback) => subscribe("hotkey:recording", callback),
   removeHotkey: (action, index) => ipcRenderer.invoke("setup:remove-hotkey", action, index),
   resetHotkey: (action) => ipcRenderer.invoke("setup:reset-hotkey", action),
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),

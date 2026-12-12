@@ -27,6 +27,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   statSync,
@@ -127,7 +128,12 @@ child.on("exit", (code) => {
       }
       // 历史里只记录音的文件名，录音在家目录的 data/Recordings 下（storage/paths.mjs 的 recordingsDir）
       const recording = row.audioFile && join(home, "data", "Recordings", row.audioFile);
-      if (!recording || !existsSync(recording) || statSync(recording).size === 0) {
+      if (process.env.OHAA_SAVE_RECORDINGS === "off") {
+        const folder = join(home, "data", "Recordings");
+        if (row.audioFile || (existsSync(folder) && readdirSync(folder).length > 0)) {
+          problems.push(`${round}已关闭保留录音，但仍有录音文件或路径`);
+        } else console.log(`${round}未保留录音，文字保留`);
+      } else if (!recording || !existsSync(recording) || statSync(recording).size === 0) {
         problems.push(`${round}录音文件没有存下来`);
       } else {
         console.log(`${round}录音 ${row.duration.toFixed(1)} 秒，文件 ${statSync(recording).size} 字节`);

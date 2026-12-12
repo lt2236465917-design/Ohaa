@@ -113,7 +113,7 @@ async function waitForRelease(localModel) {
  * @param {object} options
  * @param {() => string} options.localModelMemory 本机模型常驻还是按需装载（main.mjs 里正在用的那个）
  */
-export async function run({ bar, history, localModel, localModelMemory, downloadModel, quit }) {
+export async function run({ bar, reader, history, localModel, localModelMemory, downloadModel, quit }) {
   const rounds = [];
   const done = (result, code) => {
     writeFileSync(OUT_PATH, JSON.stringify({ ...result, rounds, pasted, history: history.list() }, null, 2));
@@ -173,5 +173,15 @@ export async function run({ bar, history, localModel, localModelMemory, download
   }
   // 最后一条的 invoke 要先回到悬浮条，才能记到完成交付的时间点。
   if (process.env.OHAA_CAPTURE_DIAGNOSTICS === "1") await sleep(100);
+  // 用真正打包的 Worker 验证新历史立即可见，而不只测主进程的写连接。
+  try {
+    const { rows } = await reader.page({});
+    const { insights } = await reader.dashboard();
+    if (rows[0]?.refinedText !== rounds.at(-1).delivered || insights.dictations !== ROUNDS)
+      return done({ failed: "历史只读线程的结果与交付不符" }, 1);
+    console.log("历史分页和首页统计与成品一致");
+  } catch (error) {
+    return done({ failed: String(error) }, 1);
+  }
   done({ ...rounds.at(-1), ...(local ? { localModel: local } : {}) }, 0);
 }

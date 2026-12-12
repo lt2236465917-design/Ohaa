@@ -120,3 +120,10 @@ test("设置图标上标点：有新版本、上一次没成；正在更新时�
   assert.equal(updateFlagged(IDLE), false);
   assert.equal(updateFlagged(undefined), false);
 });
+
+test("本机缺模型、模型名无效均定位至引擎，不引导去修改密钥", () => {
+  for (const state of ["missing", "failed"]) {
+    assert.deepEqual(fixTarget({ ...setup("ready"), localModel: { state } }), { route: "models" });
+  }
+  assert.deepEqual(fixTarget({ ...setup("ready"), key: { state: "rejected", cause: "other" } }), { route: "models" });
+});

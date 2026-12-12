@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   createReadStream,
   existsSync,
@@ -35,6 +36,8 @@ import {
 // 撞上的窗口只有几毫秒，一个人用的词典碰不上。
 
 /** Windows 上目标文件正被别的程序开着（杀毒软件扫描、搜索索引）时换不上，报的是这几种，过一会儿就好 */
+const dismissedId = (key) => createHash("sha256").update(key).digest("hex");
+
 const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
 /** 被拒后隔多久再试（毫秒），合计约半秒：写词典是在主进程里同步做的，等太久界面会卡 */
 const RETRY_WAITS = [10, 20, 40, 80, 160, 250];
@@ -155,7 +158,8 @@ export function openCorrections(file, { vocabulary, defaultEnabled = false }) {
 export function openVocabulary(file) {
   /** 上次读到的：文件没变（修改时间和大小都一样）就不再读。自己写过之后记下写进去的 */
   let cached = null;
-  const empty = { terms: Object.freeze([]), legacy: null };
+  const defaultLearning = { enabled: true, learned: [], dismissed: [], pending: [] };
+  const empty = { terms: Object.freeze([]), legacy: null, learning: defaultLearning };
 
   /** @param {{ fresh?: boolean }} [options] fresh：不看缓存，改词典之前用，免得基于旧的内容写回去 */
   function read({ fresh = false } = {}) {
@@ -194,13 +198,26 @@ export function openVocabulary(file) {
       Object.hasOwn(stored, "aliases") || Object.hasOwn(stored, "aliasEnabled")
         ? { aliases: stored.aliases, enabled: stored.aliasEnabled === true }
         : null;
-    cached = { version, terms: Object.freeze(terms), legacy };
+    const state = stored.learning;
+    const strings = (values) => (Array.isArray(values) ? values.filter((v) => typeof v === "string") : []);
+    const learning = state
+      ? {
+          enabled: state.enabled !== false,
+          learned: strings(state.learned).filter((term) => seen.has(termKey(term))),
+          dismissed: strings(state.dismissed),
+          pending: Array.isArray(state.pending)
+            ? state.pending.filter((item) => typeof item?.term === "string" && [1, 2].includes(item.score)).slice(-128)
+            : [],
+        }
+      : defaultLearning;
+    cached = { version, terms: Object.freeze(terms), legacy, learning };
     return cached;
   }
 
-  function write(terms, legacy = cached?.legacy ?? null) {
+  function write(terms, legacy = cached?.legacy ?? null, learning = cached?.learning ?? defaultLearning) {
     writeVocabularyFile(file, {
       terms,
+      ...(learning !== defaultLearning && { learning }),
       ...(legacy && { aliases: legacy.aliases, aliasEnabled: legacy.enabled }),
     });
     cached = null;
@@ -218,9 +235,86 @@ export function openVocabulary(file) {
   /** 还能加几个。手改文件可能超过上限：那就是 0，不是负数 */
   const roomOf = (terms) => Math.max(0, MAX_TERMS - terms.length);
 
+  // 撤销时只恢复此次被删的词。期间新加入、改写的词和学习开关都以当前文件为准。
+  function restoreRemoved(entries) {
+    const { terms, legacy, learning } = read({ fresh: true });
+    const ordered = [...terms];
+    const learned = new Set(learning.learned.map(termKey));
+    const dismissed = new Set(learning.dismissed);
+    const present = new Set(terms.map(termKey));
+    const fresh = entries.filter(({ term }) => !present.has(termKey(term)));
+    if (fresh.length > roomOf(terms)) {
+      throw new LocalizedError(msg("vocabulary.tooMany", { max: MAX_TERMS, room: roomOf(terms), count: fresh.length }));
+    }
+    // 从后向前恢复，连续删掉的词也能以原来紧随其后的词为锚点。
+    for (const { term, next, automatic, suppressed } of fresh.toReversed()) {
+      const key = termKey(term);
+      const at = next === undefined ? -1 : indexOf(ordered, next);
+      ordered.splice(at === -1 ? ordered.length : at, 0, term);
+      if (automatic) learned.add(key);
+      if (!suppressed) dismissed.delete(dismissedId(key));
+    }
+    if (fresh.length)
+      write(ordered, legacy, {
+        ...learning,
+        learned: ordered.filter((term) => learned.has(termKey(term))),
+        dismissed: [...dismissed],
+      });
+    return fresh.length;
+  }
+
   return {
     /** 词典里的词，按先后。文件坏了抛 LocalizedError，不当成空词典 */
     terms: () => read().terms,
+    learning() {
+      const { enabled, learned } = read().learning;
+      return { enabled, learned: [...learned] };
+    },
+    enableLearning(enabled) {
+      if (typeof enabled !== "boolean") throw new TypeError("Expected boolean");
+      const { terms, legacy, learning } = read({ fresh: true });
+      write(terms, legacy, { ...learning, enabled, pending: enabled ? learning.pending : [] });
+    },
+    // 普通听写计 1 分，可能的中文纠正计 2 分，核实过的名称纠正计 3 分。达到 3 分入词典。
+    observe(list, score = 1) {
+      if (!list.length) return 0;
+      const { terms, legacy, learning } = read({ fresh: true });
+      if (!learning.enabled) return 0;
+      if (score === 3 && list.length === 1) {
+        const term = checked(list[0]);
+        const previous = learning.learned.find((item) => termKey(item) === termKey(term));
+        if (previous && term !== previous && terms.includes(previous)) {
+          const respell = (items) => items.map((item) => (item === previous ? term : item));
+          write(respell(terms), legacy, { ...learning, learned: respell(learning.learned) });
+          return 1;
+        }
+      }
+      if (roomOf(terms) === 0) return 0;
+      const skip = new Set(terms.map(termKey));
+      const dismissed = new Set(learning.dismissed);
+      const pending = new Map(learning.pending.map((item) => [termKey(item.term), item]));
+      const added = [];
+      let changed = false;
+      for (const raw of list) {
+        const term = checked(raw);
+        const key = termKey(term);
+        if (skip.has(key) || dismissed.has(dismissedId(key))) continue;
+        skip.add(key);
+        changed = true;
+        const total = (pending.get(key)?.score ?? 0) + score;
+        pending.delete(key);
+        if (total < 3) pending.set(key, { term, score: total });
+        else added.push(term);
+        if (added.length === roomOf(terms)) break;
+      }
+      if (changed)
+        write([...terms, ...added], legacy, {
+          ...learning,
+          learned: [...learning.learned, ...added],
+          pending: [...pending.values()].slice(-128),
+        });
+      return added.length;
+    },
     legacyCorrections: () => read().legacy,
     removeLegacyCorrections() {
       const { legacy, terms } = read({ fresh: true });
@@ -252,22 +346,62 @@ export function openVocabulary(file) {
       const term = checked(raw);
       const clash = indexOf(terms, term);
       if (clash !== -1 && clash !== at) throw new LocalizedError(msg("vocabulary.duplicate", { term: terms[clash] }));
-      write(terms.map((existing, i) => (i === at ? term : existing)));
+      const { learning, legacy } = cached;
+      const oldKey = termKey(terms[at]);
+      const next = terms.map((existing, i) => (i === at ? term : existing));
+      write(next, legacy, {
+        ...learning,
+        learned: learning.learned.filter((item) => termKey(item) !== oldKey),
+        dismissed:
+          oldKey === termKey(term) ? learning.dismissed : [...new Set([...learning.dismissed, dismissedId(oldKey)])],
+      });
       return term;
     },
 
     /**
      * 删掉这几个词（大小写不论）
-     * @returns {{ removed: number, missing: string[] }} 删了几个；哪些本来就不在词典里（原样）
+     * @returns {{ removed: number, missing: string[], undo?: () => number }} 页面可额外保留短时撤销动作
      */
-    remove(list) {
-      const { terms } = read({ fresh: true });
+    remove(list, { undoable = false } = {}) {
+      const { terms, learning, legacy } = read({ fresh: true });
       const present = new Set(terms.map(termKey));
       const missing = list.filter((term) => !present.has(termKey(normalizeTerm(term))));
       const gone = new Set(list.map((term) => termKey(normalizeTerm(term))));
       const kept = terms.filter((term) => !gone.has(termKey(term)));
-      if (kept.length !== terms.length) write(kept);
-      return { removed: terms.length - kept.length, missing };
+      let undo;
+      if (kept.length !== terms.length) {
+        if (undoable) {
+          const learned = new Set(learning.learned.map(termKey));
+          const suppressed = new Set(learning.dismissed);
+          const entries = [];
+          for (const [index, term] of terms.entries()) {
+            const key = termKey(term);
+            if (gone.has(key))
+              entries.push({
+                term,
+                next: terms[index + 1],
+                automatic: learned.has(key),
+                suppressed: suppressed.has(dismissedId(key)),
+              });
+          }
+          undo = () => restoreRemoved(entries);
+        }
+        write(kept, legacy, {
+          ...learning,
+          learned: learning.learned.filter((item) => !gone.has(termKey(item))),
+          dismissed: [
+            ...new Set([
+              ...learning.dismissed,
+              ...terms
+                .map(termKey)
+                .filter((key) => gone.has(key))
+                .map(dismissedId),
+            ]),
+          ],
+          pending: learning.pending.filter((item) => !gone.has(termKey(item.term))),
+        });
+      }
+      return { removed: terms.length - kept.length, missing, ...(undo && { undo }) };
     },
 
     /**

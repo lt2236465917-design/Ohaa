@@ -47,6 +47,18 @@ function dismissRecovery() {
   recovery = null;
   clearTimeout(recoveryTimer);
 }
+
+function offerRecovery(audioId, reason) {
+  if (!controls) return;
+  dismissRecovery();
+  recovery = { audioId, reason };
+  ui.show(View.LEARN, t("bar.recover", { reason: t.text(reason) }));
+  recoveryTimer = setTimeout(() => {
+    dismissRecovery();
+    ui.show(View.HIDDEN);
+  }, 8_000);
+}
+
 const ui = createBarUi({
   document,
   host: { setVisible: window.ohaa.setBarVisible, capture: window.ohaa.captureBarInput },
@@ -92,7 +104,7 @@ window.ohaa.onHotkeysChanged((next) => {
 window.ohaa.onLocaleChanged((locale) => {
   setLocale(locale);
   ui.setKeys(hintKeys());
-  ui.setTranslator(t, t.text(state.message));
+  ui.setTranslator(t, recovery ? t("bar.recover", { reason: t.text(recovery.reason) }) : t.text(state.message));
 });
 
 /**
@@ -305,6 +317,7 @@ async function stop() {
   clearTimeout(maxDurationTimer);
   const current = session;
   let recorded = null;
+  let fallback = null;
   try {
     captureMark(current, "stopRequested");
     recorded = await current.recording.stop();
@@ -315,7 +328,15 @@ async function stop() {
     }
     if (current.feature.id === "dictate") await current.contextReady;
     if (session !== current || current.cancelled) return;
-    const result = await voice.finish({ durationSeconds: recorded.durationSeconds });
+    const result = await voice.finish({
+      durationSeconds: recorded.durationSeconds,
+      onFallback:
+        controls && current.feature.id === "dictate"
+          ? (text) => {
+              fallback = text;
+            }
+          : undefined,
+    });
     const audio = await recorded.blob.arrayBuffer();
     if (session !== current) return;
     const { notice, canRecover } = await window.ohaa.deliver({
@@ -331,34 +352,32 @@ async function stop() {
     if (session !== current) return;
     captureMark(current, "deliveryComplete");
     dispatch({ type: "RESULT", message: notice });
-    if (controls && canRecover) {
-      recovery = { audioId: current.audioId };
-      ui.show(View.LEARN, t("bar.recover", { reason: t.text(notice) }));
-      recoveryTimer = setTimeout(() => {
-        dismissRecovery();
-        ui.show(View.HIDDEN);
-      }, 8_000);
-    }
+    if (canRecover) offerRecovery(current.audioId, notice);
   } catch (error) {
     if (session !== current) return;
-    console.error("这次听写失败", error);
+    console.error("这次听写失败", error?.problem?.key ?? error?.name);
     const message = describe(error);
+    let report;
     // 录音还在的话交给主进程存下来，失败了话也不会白说。历史里记的是这一刻界面上的那句话
     if (recorded) {
       const audio = await recorded.blob.arrayBuffer();
       if (session !== current) return;
-      await window.ohaa
+      report = await window.ohaa
         .reportFailure({
           audioId: current.audioId,
           kind: current.feature.id,
           ...current.feature.delivered(current.state, { text: "", source: null }),
           error: t.text(message),
+          ...(fallback ? { recovery: fallback } : {}),
           durationSeconds: recorded.durationSeconds,
           audio,
         })
         .catch((saveError) => console.error("失败记录没有存上", saveError));
     }
-    if (session === current) dispatch({ type: "FAILED", message });
+    if (session === current) {
+      dispatch({ type: "FAILED", message });
+      if (report?.canRecover) offerRecovery(current.audioId, msg("bar.polishFailed"));
+    }
   } finally {
     if (session === current) {
       reportCapture(current);
@@ -380,12 +399,12 @@ window.ohaa.onInput((input) => {
       dismissRecovery();
       ui.show(View.HIDDEN);
       if (pending === "USER_CONFIRM") {
-        const failed = () => {
-          if (!session && state.phase === Phase.IDLE) ui.show(View.ERROR, t("bar.copyFailed"));
+        const feedback = (copied) => {
+          if (!session && !recovery && !offered && [Phase.IDLE, Phase.ERROR].includes(state.phase)) {
+            ui.show(copied ? View.NOTICE : View.ERROR, t(copied ? "history.copied" : "bar.copyFailed"));
+          }
         };
-        window.ohaa.copyRecovery(audioId).then((copied) => {
-          if (!copied) failed();
-        }, failed);
+        window.ohaa.copyRecovery(audioId).then(feedback, () => feedback(false));
       } else {
         window.ohaa.cancelDictation?.(audioId);
       }

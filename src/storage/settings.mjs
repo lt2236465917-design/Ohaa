@@ -296,6 +296,8 @@ export const SETTINGS = {
   // 录音时在悬浮条上显示暂定的听写文字（服务端每来一块跑一次本机转写）。只有本机识别能预览，云端没有
   windowContext: { ...shownSetting("OHAA_WINDOW_CONTEXT"), default: "off" },
   livePreview: shownSetting("OHAA_LIVE_PREVIEW"),
+  // 只控制新录音附件。历史文字、用量及以前的文件保持原样。
+  saveRecordings: { ...shownSetting("OHAA_SAVE_RECORDINGS"), label: (value) => msg(`recordingStorage.${value}`) },
   // Mac 的程序坞里显示不显示：显示时和别的应用一样，有启动动画、运行中的小点，⌘Tab 切得过去；关掉就只待在菜单栏。
   // 别的系统没有程序坞，这项不起作用
   dockIcon: shownSetting("OHAA_DOCK_ICON"),

@@ -69,7 +69,10 @@ const listening = new Promise((done) => {
         send({ K: "audio_session_started", V: { audio_id: audioId } });
       } else if (frame.type === "end_audio") {
         if (finishMode === "hold") pendingFinish = () => complete(frame.audio_id);
-        else if (finishMode === "error") {
+        else if (finishMode === "recover" && frame.recover_transcript === true) {
+          send({ K: "audio_transcript_ready", V: { audio_id: frame.audio_id, text: "仅测试原文" } });
+          send({ K: "audio_processing_error", V: { audio_id: frame.audio_id, problem: { key: "bar.polishFailed" } } });
+        } else if (finishMode === "error") {
           send({
             K: "audio_processing_error",
             V: { audio_id: frame.audio_id, problem: { key: "bar.noMicPermission" } },

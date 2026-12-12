@@ -61,6 +61,7 @@ export const settings = {
   outputScript: { value: "simplified", source: "default" },
   windowContext: { value: "off", source: "default" },
   livePreview: { value: "on", source: "default" },
+  saveRecordings: { value: "on", source: "default" },
   dockIcon: { value: "on", source: "default" },
   theme: { value: "ink", source: "default" },
   language: { value: "system", source: "default" },

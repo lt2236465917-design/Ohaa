@@ -1,20 +1,24 @@
-import { Copy, Download, Play, RotateCw, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { BookPlus, Copy, Download, Play, RotateCw, Square } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai/conversation";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai/reasoning";
-import { Source, SourceContent, SourceTrigger } from "@/components/prompt-kit/source";
+import { Loading, Retry } from "@/components/load-state";
+import { SearchField } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, Input } from "@/components/ui/form";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
+import { routeSummary } from "@/lib/route-summary";
 import { attempt, problemText } from "@/lib/talk";
+import { useHistoryData } from "@/lib/use-history-data";
+import { usePlayback } from "@/lib/use-playback";
 import { PageHeader } from "@/shell";
 import { ACTIONS, SPOKEN_ACTIONS } from "../../../../hotkeys/actions.mjs";
 import { formatSeconds, formatTokens, formatUsd } from "../../../../usage/format.mjs";
+import { MAX_TERM_LENGTH, termLength } from "../../../../vocabulary/terms.mjs";
 import { modeName, roleName } from "../../../hub/engine/plaza-view.mjs";
 import { needText } from "../../../hub/route-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
-import { describeError } from "../../../shared/setup-text.mjs";
 
 const FEATURES = ACTIONS.filter((action) => action.when === "always").map(({ id }) => id);
 
@@ -57,73 +61,59 @@ function dayTitle(day, now) {
   }).format(day);
 }
 
-export function History({ active, tick, setup, say }) {
-  const [rows, setRows] = useState([]);
+// 只标出命中文本，保留原有大小写和换行。搜索内容不作为正则或 HTML 执行。
+function Highlight({ text, query }) {
+  const needle = query.trim();
+  if (!needle || !text) return text;
+  const source = text.toLowerCase();
+  const search = needle.toLowerCase();
+  const parts = [];
+  let start = 0;
+  let index = source.indexOf(search);
+  while (index >= 0 && parts.length < 100) {
+    parts.push(text.slice(start, index), <mark key={index}>{text.slice(index, index + needle.length)}</mark>);
+    start = index + needle.length;
+    index = source.indexOf(search, start);
+  }
+  return (
+    <>
+      {parts}
+      {text.slice(start)}
+    </>
+  );
+}
+
+export function History({ initial, setup, say, onNavigate }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
-  const [error, setError] = useState("");
-  const [playing, setPlaying] = useState(null);
+  const [outcome, setOutcome] = useState(initial?.outcome ?? "all");
+  const [day, setDay] = useState(initial?.day ?? "");
+  const [pages, setPages] = useState([null]);
+  const [exporting, setExporting] = useState(false);
+  const [pending, setPending] = useState(null);
   const [rerun, setRerun] = useState(null);
-  const audio = useRef(null);
+  const { playing, togglePlay, stop } = usePlayback(say);
+  const top = useRef(null);
+  const search = useMemo(
+    () => ({ query, kinds: filter === "all" ? null : [filter], day, outcome }),
+    [query, filter, day, outcome],
+  );
+  const request = useMemo(() => ({ ...search, before: pages.at(-1) }), [search, pages]);
+  const filtered = query.trim() !== "" || filter !== "all" || outcome !== "all" || day !== "";
+  const { rows = [], next, error, loading, retry } = useHistoryData(request);
 
-  useEffect(() => {
-    if (!active) return undefined;
-    let gone = false;
-    const generation = tick;
-    (async () => {
-      const result = await attempt(() =>
-        window.ohaa.listHistory({
-          query,
-          kinds: filter === "all" ? null : [filter],
-        }),
-      );
-      if (gone || generation !== tick) return;
-      if (!result.ok) {
-        setError(t("history.loadError", { reason: problemText(result.problem) }));
-        return;
-      }
-      setError("");
-      setRows(result.result ?? []);
-    })();
-    return () => {
-      gone = true;
-    };
-  }, [active, tick, query, filter]);
+  function changePage(stack) {
+    stop();
+    setPages(stack);
+    top.current?.closest("main")?.scrollTo(0, 0);
+  }
 
-  useEffect(() => {
-    const player = new Audio();
-    audio.current = player;
-    player.addEventListener("ended", () => setPlaying(null));
-    return () => {
-      player.pause();
-      if (player.src) URL.revokeObjectURL(player.src);
-    };
-  }, []);
-
-  async function togglePlay(row) {
-    const player = audio.current;
-    if (!player) return;
-    if (playing === row.id) {
-      player.pause();
-      setPlaying(null);
-      return;
-    }
-    player.pause();
-    if (player.src) URL.revokeObjectURL(player.src);
-    const result = await attempt(() => window.ohaa.historyAudio(row.id));
-    if (!result.ok) {
-      say(t("history.playFailed", { reason: problemText(result.problem) }));
-      return;
-    }
-    const url = URL.createObjectURL(new Blob([result.result], { type: "audio/webm" }));
-    player.src = url;
-    setPlaying(row.id);
-    try {
-      await player.play();
-    } catch (error) {
-      setPlaying(null);
-      say(t("history.playFailed", { reason: describeError(error) }));
-    }
+  function reset() {
+    setQuery("");
+    setDay("");
+    setFilter("all");
+    setOutcome("all");
+    changePage([null]);
   }
 
   async function copy(text) {
@@ -132,28 +122,35 @@ export function History({ active, tick, setup, say }) {
   }
 
   async function exportRows() {
-    const result = await attempt(() =>
-      window.ohaa.exportHistory({
-        query,
-        kinds: filter === "all" ? null : [filter],
-      }),
-    );
+    if (exporting || loading || error) return;
+    setExporting(true);
+    const result = await attempt(() => window.ohaa.exportHistory(search));
+    setExporting(false);
     if (!result.ok) say(t("history.exportFailed", { reason: problemText(result.problem) }));
     else if (result.result) say(t("history.exportDone", { count: result.result.count }));
   }
 
   async function openRerun(id) {
+    if (pending) return;
+    stop();
+    setPending(id);
     const result = await attempt(() => window.ohaa.rerunOptions(id));
+    setPending(null);
     if (!result.ok) {
       say(t("rerun.optionsFailed", { reason: problemText(result.problem) }));
       return;
     }
     const options = result.result;
-    const usable = (mode) => options.modes[mode].problem === null;
+    const usable = (mode) => options.modes[mode]?.problem === null;
+    const selected = usable(options.mode) ? options.mode : Object.keys(options.modes).find(usable);
+    if (!selected) {
+      say(t("history.unavailable"), { action: { label: t("hub.models"), onClick: () => onNavigate("models") } });
+      return;
+    }
     setRerun({
       id,
       options,
-      mode: usable(options.mode) ? options.mode : Object.keys(options.modes).find(usable),
+      mode: selected,
       picked: Object.fromEntries(
         Object.values(options.modes).flatMap(({ settings }) => settings.map(({ name, current }) => [name, current])),
       ),
@@ -166,12 +163,17 @@ export function History({ active, tick, setup, say }) {
     const { id, mode, picked, options } = rerun;
     const settings = Object.fromEntries(options.modes[mode].settings.map(({ name }) => [name, picked[name]]));
     setRerun(null);
+    setPending(id);
     const toastId = say(t("rerun.running"), { tone: "loading" });
     const result = await attempt(() => window.ohaa.rerunHistory({ id, mode, settings }));
+    setPending(null);
     const ok = result.ok && result.result?.ok !== false;
     say(ok ? t("rerun.done") : t("rerun.failed", { reason: problemText(result.problem ?? result.result?.problem) }), {
       id: toastId,
       tone: ok ? "success" : "error",
+      action: ok
+        ? { label: t("history.viewReruns"), onClick: () => onNavigate("history", { outcome: "rerun" }) }
+        : undefined,
     });
   }
 
@@ -187,7 +189,7 @@ export function History({ active, tick, setup, say }) {
   const clock = new Intl.DateTimeFormat(t.locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 
   return (
-    <section aria-labelledby="history-title">
+    <section ref={top} aria-labelledby="history-title">
       <PageHeader
         id="history-title"
         title={t("history.title")}
@@ -200,7 +202,10 @@ export function History({ active, tick, setup, say }) {
                 type="button"
                 className="segment"
                 aria-pressed={filter === id}
-                onClick={() => setFilter(id)}
+                onClick={() => {
+                  setFilter(id);
+                  changePage([null]);
+                }}
               >
                 {id === "all" ? t("history.all") : t(`actions.${id}.name`)}
               </button>
@@ -208,28 +213,75 @@ export function History({ active, tick, setup, say }) {
           </fieldset>
         }
       />
-      <div className="mb-3.5 flex gap-2">
-        <Input
-          type="search"
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        <SearchField
+          label={t("history.searchAll")}
           value={query}
-          placeholder={t("history.search")}
-          aria-label={t("history.search")}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(value) => {
+            setQuery(value);
+            changePage([null]);
+          }}
         />
-        <Button variant="secondary" onClick={exportRows}>
+        <ChoiceSelect
+          label={t("history.outcome")}
+          value={outcome}
+          options={[
+            ["all", t("history.allOutcomes")],
+            ["text", t("history.text")],
+            ["issues", t("history.issues")],
+            ["rerun", t("history.reruns")],
+          ]}
+          onValueChange={(value) => {
+            setOutcome(value);
+            changePage([null]);
+          }}
+        />
+        <Input
+          className="w-auto"
+          type="date"
+          aria-label={t("history.day")}
+          value={day}
+          onChange={(event) => {
+            setDay(event.target.value);
+            changePage([null]);
+          }}
+        />
+        <Button
+          variant="secondary"
+          onClick={exportRows}
+          title={t("history.exportHint")}
+          disabled={exporting || rows.length === 0}
+        >
           <Download className="size-4" aria-hidden="true" />
           {t("history.export")}
         </Button>
       </div>
-      {error ? <p className="mb-3.5 text-sm text-destructive">{error}</p> : null}
-      {rows.length === 0 && !error ? (
-        <ConversationEmptyState title={query.trim() ? t("history.noResults") : t("history.empty")} />
+      {filtered || pages.length > 1 ? (
+        <div className="mb-3 flex items-center justify-end gap-2">
+          {pages.length > 1 ? (
+            <Button size="sm" variant="ghost" onClick={() => changePage([null])}>
+              {t("history.first")}
+            </Button>
+          ) : null}
+          {filtered ? (
+            <Button size="sm" variant="secondary" onClick={reset}>
+              {t("history.reset")}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {error ? (
+        <Retry message={error} onRetry={retry} />
+      ) : loading ? (
+        <Loading />
+      ) : rows.length === 0 ? (
+        <ConversationEmptyState title={filtered ? t("history.noResults") : t("history.empty")} />
       ) : (
-        <Conversation className="gap-3.5">
+        <Conversation className="gap-3.5" aria-live="off">
           {groups.map((group) => (
             <section key={group.start.toISOString()}>
               <h2 className="mb-2 text-xs font-medium text-muted-foreground">{dayTitle(group.start, now)}</h2>
-              <ConversationContent className="card gap-1 py-3!">
+              <ConversationContent className="card history-list gap-1 py-2!">
                 {group.rows.map((row) => {
                   const failed = row.status === "failed";
                   const silent = !failed && row.refinedText === "";
@@ -245,7 +297,7 @@ export function History({ active, tick, setup, say }) {
                           <span className="tag">{t(`actions.${row.kind}.name`)}</span>
                           {row.rerunOf ? <span>· {t("history.rerun")}</span> : null}
                         </div>
-                        <div className="flex items-center gap-1 opacity-55 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                        <div className="flex items-center gap-1 opacity-80 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
                           {row.audioFile ? (
                             <Button
                               size="icon-sm"
@@ -272,12 +324,36 @@ export function History({ active, tick, setup, say }) {
                               <Copy className="size-3.5" aria-hidden="true" />
                             </Button>
                           )}
+                          {!failed && !silent ? (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              aria-label={t("history.addTerm")}
+                              title={t("history.addTerm")}
+                              onMouseDown={(event) => event.preventDefault()}
+                              onClick={(event) => {
+                                const selection = window.getSelection();
+                                const article = event.currentTarget.closest("article");
+                                const term =
+                                  article.contains(selection?.anchorNode) && article.contains(selection?.focusNode)
+                                    ? selection.toString().trim()
+                                    : "";
+                                onNavigate("vocabulary", {
+                                  add: true,
+                                  term: termLength(term) <= MAX_TERM_LENGTH && !term.includes("\n") ? term : "",
+                                });
+                              }}
+                            >
+                              <BookPlus className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          ) : null}
                           {row.audioFile ? (
                             <Button
                               size="icon-sm"
                               variant="ghost"
                               aria-label={t("history.rerun")}
                               title={t("history.rerun")}
+                              disabled={Boolean(pending)}
                               onClick={() => openRerun(row.id)}
                             >
                               <RotateCw className="size-3.5" aria-hidden="true" />
@@ -288,7 +364,10 @@ export function History({ active, tick, setup, say }) {
                       {failed ? (
                         <p className="text-sm leading-relaxed">
                           <span className="text-destructive">{t("history.failedLabel")}</span>
-                          <span className="text-muted-foreground"> · {row.error}</span>
+                          <span className="text-muted-foreground">
+                            {" "}
+                            · <Highlight text={row.error} query={query} />
+                          </span>
                         </p>
                       ) : silent ? (
                         <p className="text-sm leading-relaxed text-muted-foreground">{t("history.silent")}</p>
@@ -296,21 +375,35 @@ export function History({ active, tick, setup, say }) {
                         <button
                           type="button"
                           title={t("history.clickToCopy")}
-                          onClick={() => copy(row.refinedText)}
-                          className="block w-full cursor-pointer text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
+                          onClick={(event) => {
+                            if (event.detail === 0 || window.getSelection()?.isCollapsed) copy(row.refinedText);
+                          }}
+                          className="block w-full cursor-pointer select-text whitespace-pre-wrap wrap-anywhere text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
                         >
-                          {row.refinedText}
+                          <Highlight text={row.refinedText} query={query} />
                         </button>
                       )}
                       {row.sourceText || detail ? (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           {row.sourceText ? (
-                            <Source title={t(`actions.${row.kind}.name`)} description={row.sourceText}>
-                              <SourceTrigger
-                                label={row.outputLanguage ? t(`languages.${row.outputLanguage}`) : t("history.rerun")}
-                              />
-                              <SourceContent />
-                            </Source>
+                            <Reasoning
+                              className="contents"
+                              defaultOpen={
+                                Boolean(query.trim()) &&
+                                row.sourceText.toLowerCase().includes(query.trim().toLowerCase())
+                              }
+                            >
+                              <ReasoningTrigger>
+                                {t("history.source")}
+                                {row.outputLanguage ? ` · ${t(`languages.${row.outputLanguage}`)}` : ""}
+                              </ReasoningTrigger>
+                              <ReasoningContent className="basis-full select-text wrap-anywhere border-l-2 border-border pl-3">
+                                <Highlight text={row.sourceText} query={query} />
+                                <Button size="sm" variant="ghost" className="ml-2" onClick={() => copy(row.sourceText)}>
+                                  {t("history.copySource")}
+                                </Button>
+                              </ReasoningContent>
+                            </Reasoning>
                           ) : null}
                           {detail ? (
                             <Reasoning className="contents">
@@ -328,6 +421,24 @@ export function History({ active, tick, setup, say }) {
           ))}
         </Conversation>
       )}
+      {!loading && (pages.length > 1 || next) ? (
+        <div className="mt-5 flex items-center justify-center gap-4">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={pages.length === 1}
+            onClick={() => changePage(pages.slice(0, -1))}
+          >
+            {t("history.previous")}
+          </Button>
+          <span className="text-xs text-muted-foreground" role="status">
+            {t("history.page", { page: pages.length })}
+          </span>
+          <Button size="sm" variant="secondary" disabled={!next} onClick={() => changePage([...pages, next])}>
+            {t("history.next")}
+          </Button>
+        </div>
+      ) : null}
       <RerunDialog rerun={rerun} setup={setup} onClose={() => setRerun(null)} onChange={setRerun} onSubmit={runRerun} />
     </section>
   );
@@ -352,7 +463,12 @@ function RerunDialog({ rerun, setup, onClose, onChange, onSubmit }) {
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent aria-labelledby="rerun-title">
         <DialogTitle id="rerun-title">{t("history.rerun")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("history.rerun")}</DialogDescription>
+        <DialogDescription className="mt-2 text-sm text-muted-foreground">
+          {routeSummary(
+            pickedChoices.map(({ hop }) => hop),
+            setup?.plaza?.platforms,
+          ) || t("history.rerun")}
+        </DialogDescription>
         <form className="mt-4 space-y-4" onSubmit={onSubmit}>
           <div className="flex gap-1" role="radiogroup" aria-label={t("plaza.columns.modes")}>
             {Object.entries(rerun.options.modes).map(([mode, info]) => (

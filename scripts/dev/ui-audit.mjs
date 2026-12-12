@@ -102,6 +102,14 @@ try {
   await page.locator("h1", { hasText: "词典" }).waitFor();
   await page.getByText("Antigravity").waitFor();
   await auditView("vocabulary");
+  const learning = page.getByRole("checkbox", { name: "自动学习词汇" });
+  assert.equal(await learning.isChecked(), true);
+  await page.getByText("自动学到", { exact: true }).waitFor();
+  await learning.uncheck();
+  await page.getByRole("button", { name: "历史", exact: true }).click();
+  await page.getByRole("button", { name: "词典", exact: true }).click();
+  assert.equal(await learning.isChecked(), false);
+  await learning.check();
 
   await page.getByRole("button", { name: "删除 Antigravity" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "删除" }).click();

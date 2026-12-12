@@ -418,6 +418,7 @@ export default {
       "outputScript": "聽寫出來的中文字用簡體還是繁體；英文、數字、粵語用字不動",
       "windowContext": "說到螢幕上的人名或產品名時，Ohaa 會參考窗口裡的寫法。使用雲端模型時，參考文字會發給模型。",
       "livePreview": "開口說話時在懸浮條上顯示暫定的文字，每隔幾秒更新一次：只有本機識別才有，最終結果照舊交出去",
+      "saveRecordings": "是否保留新錄音檔案。關閉後仍儲存文字和用量，已有錄音不變",
       "dockIcon": "Mac 的程式塢裡顯示不顯示 Ohaa：on 顯示，off 只待在選單欄",
       "translate": {
         "to": "語音翻譯譯成什麼：一種或幾種語言（en、ja，逗號隔開），第一種是預設，懸浮條上能臨時換成別的幾種"
@@ -490,6 +491,10 @@ export default {
   "shown": {
     "on": "顯示",
     "off": "不顯示"
+  },
+  "recordingStorage": {
+    "on": "保留",
+    "off": "不保留"
   },
   "outputScripts": {
     "simplified": "簡體",
@@ -636,6 +641,7 @@ export default {
     }
   },
   "delivery": {
+    "audioNotSaved": "文字已交付，錄音未儲存",
     "silent": "沒有聽到聲音",
     "unrecognized": "未識別出文字",
     "polisherNoContent": "整理判斷無可輸入內容",
@@ -659,7 +665,8 @@ export default {
     "helperStopped": "按鍵監聽停了，{hotkey}失效：重啟 Ohaa 試試",
     "secureInput": "有應用開著安全輸入，部分組合鍵暫時用不了",
     "learn": "要把「{term}」加入詞典？",
-    "recover": "點 ✓ 複製識別原文。{reason}",
+    "recover": "{reason} · 點 ✓ 複製原文",
+    "polishFailed": "整理失敗",
     "copyFailed": "無法複製識別原文",
     "elevatedForeground": "前臺是以管理員身份執行的視窗，在它上面快捷鍵用不了"
   },
@@ -697,6 +704,10 @@ export default {
     "envRemove": "環境變數 {variable} 優先 · 刪掉它才生效"
   },
   "hub": {
+    "loading": "正在載入…",
+    "find": "搜尋",
+    "retry": "重試",
+    "pageFailed": "頁面載入失敗",
     "pages": "頁面",
     "home": "首頁",
     "models": "引擎",
@@ -996,6 +1007,26 @@ export default {
     }
   },
   "home": {
+    "manualPaste": "聽寫就緒，需手動貼上",
+    "ready": "聽寫已就緒",
+    "notReady": "聽寫尚未就緒",
+    "checking": "正在準備聽寫",
+    "onDevice": "聽寫在本機完成 · 錄音和文字均不上傳",
+    "sendAudio": "錄音傳送至 {platform}",
+    "sendText": "文字傳送至 {platform}",
+    "sendContext": "包含螢幕參考內容",
+    "copyLast": "複製上次聽寫",
+    "noDictation": "暫無可複製的聽寫",
+    "firstHint": "在輸入框中輕按 {key} 開始說話，再按一次完成",
+    "unbound": "未繫結",
+    "firstTitle": "讓 Ohaa 認識你的常用詞",
+    "firstDetail": "新增人名、產品名和專業術語。完成首次聽寫後，這裡會顯示你的使用統計。",
+    "overview": "聽寫概覽",
+    "rangeLabel": "聽寫統計時段",
+    "week": "近 7 天",
+    "vsPrevious": "與此前 7 天相比",
+    "todayInput": "今日口述",
+    "dayHint": "選擇活躍日期檢視當天歷史",
     "title": "首頁",
     "words": "字數",
     "saved": "省時",
@@ -1073,6 +1104,25 @@ export default {
     }
   },
   "history": {
+    "unreadable": "無法讀取這段錄音",
+    "day": "按日期篩選",
+    "outcome": "按結果篩選",
+    "allOutcomes": "全部結果",
+    "text": "有文字",
+    "reruns": "重跑結果",
+    "reset": "清除篩選",
+    "previous": "上一頁",
+    "next": "下一頁",
+    "page": "第 {page} 頁",
+    "first": "回到最新",
+    "source": "檢視原文",
+    "copySource": "複製原文",
+    "addTerm": "新增到詞典",
+    "viewReruns": "檢視結果",
+    "unavailable": "暫無可用引擎，請先完成配置",
+    "exportHint": "匯出所有匹配的記錄，包含其他頁",
+    "searchAll": "搜尋正文、原文或失敗原因",
+    "issues": "失敗或未出字",
     "title": "歷史",
     "lede": "語音輸入、翻譯和劃詞的記錄",
     "filter": "按功能篩選",
@@ -1081,7 +1131,7 @@ export default {
     "loadError": "讀不出歷史：{reason}",
     "today": "今天",
     "yesterday": "昨天",
-    "silent": "音訊無聲",
+    "silent": "未識別出文字",
     "failed": "失敗 · ",
     "failedLabel": "失敗",
     "copy": "複製",
@@ -1115,6 +1165,18 @@ export default {
     "optionsFailed": "無法重跑：{reason}"
   },
   "vocabulary": {
+    "undoExpired": "這次刪除已無法撤銷",
+    "unchanged": "詞典已經改變，請重新選擇",
+    "sources": "按來源篩選",
+    "all": "全部",
+    "automatic": "自動學習",
+    "manual": "手動新增",
+    "fromSelection": "請核對選中的文字，確認後再新增",
+    "learning": {
+      "enable": "自動學習詞彙",
+      "description": "多次聽寫中反覆出現的專名會自動加入詞典。在 Mac 上，Ohaa 也會學習你在粘貼後改正的寫法。",
+      "learned": "自動學到"
+    },
     "aliases": {
       "title": "個人英文糾錯",
       "enable": "啟用本機拼寫糾錯",
@@ -1272,10 +1334,13 @@ export default {
     "barHintDesc": "在懸浮條上方提示怎樣完成",
     "outputScript": "輸出字形",
     "windowContext": "看屏聽寫",
-    "windowContextDesc": "聽寫時，更容易寫對螢幕上出現的人名、產品名和專業術語。",
+    "windowContextDesc": "參考視窗中的名稱和術語。使用雲端模型時，參考內容會發給模型。",
     "windowContextFailed": "看屏聽寫設定未能更改：{reason}",
     "livePreview": "即時預覽",
-    "livePreviewDesc": "說話時在懸浮條上顯示識別中的文字",
+    "livePreviewDesc": "本機轉文字時，在懸浮條顯示識別中的文字",
+    "saveRecordings": "保留錄音",
+    "saveRecordingsDesc": "關閉後仍儲存文字和用量。新錄音無法回放或重跑，已有錄音不變。",
+    "saveRecordingsFailed": "錄音儲存設定未能更改 · {reason}",
     "livePreviewFailed": "預覽設定未能更換：{reason}",
     "openAtLogin": "開機啟動",
     "dockIcon": "在程式塢中顯示",

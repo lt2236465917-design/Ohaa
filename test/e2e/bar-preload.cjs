@@ -4,6 +4,9 @@
 
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
 const { mockHotkeys } = require("./mock-data.cjs");
+const { createTranscriptRecovery } = require("../../src/app/transcript-recovery.mjs");
+const recovery = createTranscriptRecovery();
+let copied = null;
 
 const themeKey = webFrame.insertCSS(ipcRenderer.sendSync("theme:get"));
 const locale = ipcRenderer.sendSync("locale:get");
@@ -35,7 +38,13 @@ contextBridge.exposeInMainWorld("ohaa", {
     return { translateTo: ["en", "ja"], outputScript: "simplified" };
   },
   deliver: async () => ({ notice: null }),
-  reportFailure: async () => ({}),
+  reportFailure: async (payload) => ({ canRecover: recovery.offer(payload, true) }),
+  copyRecovery: async (audioId) => {
+    copied = recovery.take(audioId);
+    return Boolean(copied);
+  },
+  cancelDictation: (audioId) => recovery.clear(audioId),
+  __copied: () => copied,
   addTerm: async (term) => term,
   setBarVisible: () => {},
   captureBarInput: (regions) => {
