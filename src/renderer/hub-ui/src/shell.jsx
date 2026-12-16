@@ -20,7 +20,7 @@ export function Shell({ route, onNavigate, onSettings, onCommand, settingsOpen, 
       <aside className="drag shell-rail">
         <div className="rail-brand">
           <img src={icon} alt="" width="36" height="36" />
-          Ohaa
+          <span>Ohaa</span>
         </div>
         <button
           type="button"
@@ -69,6 +69,8 @@ export function Shell({ route, onNavigate, onSettings, onCommand, settingsOpen, 
             aria-haspopup="dialog"
             aria-expanded={settingsOpen}
             data-selected={settingsOpen || undefined}
+            title={`${t("hub.settings")} · ${mod},`}
+            aria-keyshortcuts={window.ohaa.platform === "darwin" ? "Meta+," : "Control+,"}
             onClick={onSettings}
           >
             {settingsOpen ? (

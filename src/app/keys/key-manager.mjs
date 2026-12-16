@@ -85,7 +85,7 @@ export function createKeyManager({
    * 服务报上来的错。不是模型层分好类的（多半是 bug）也照样能说，key 先抹掉。
    * 路线要两家的 key 时，报错的可能是另一家（第一跳交给的云端）：vendor 写着是哪家，原因前面点名它，
    * 免得用户以为是正在验的这把不对、一遍遍重填
-   * @returns {{ cause: string, problem: object | string, detail: string, vendor: { id: string, name: string } | null }}
+   * @returns {{ cause: string, problem: object | string, vendor: { id: string, name: string } | null }}
    */
   const described = (error, apiKey, who = provider, route = service?.route) => {
     const modelError = toModelError(error, { provider: who, apiKey });
@@ -97,12 +97,12 @@ export function createKeyManager({
     const problem = vendor
       ? msg("key.failedFor", { provider: vendor.name, reason: modelError.problem })
       : modelError.problem;
-    return { cause: modelError.kind, problem, detail: modelError.detail, vendor };
+    return { cause: modelError.kind, problem, vendor };
   };
 
-  function reject(source, cause, problem, detail, vendor = null) {
-    // detail 是抹掉 key 之后的报错原文
-    log.error("key_rejected", { provider: vendor?.id ?? provider?.id, source, cause, error: detail.slice(0, 300) });
+  function reject(source, cause, problem, vendor = null) {
+    // 拒绝原因可能回显请求正文或部分凭据。诊断只记分类与来源。
+    log.error("key_rejected", { provider: vendor?.id ?? provider?.id, source, cause });
     return become({ state: "rejected", source, problem, cause, ...(vendor ? { vendor } : {}) });
   }
 
@@ -128,7 +128,7 @@ export function createKeyManager({
       try {
         key = keyFor(found, store);
       } catch (error) {
-        log.error("key_unreadable", { provider: found.id, error: String(error?.message ?? error) });
+        log.error("key_unreadable", { provider: found.id, error: error?.name });
         const problem = msg("key.unreadableFor", { provider: found.name });
         return { keys, failure: { vendor: who, state: "unreadable", cause: "unreadable", problem } };
       }
@@ -180,14 +180,13 @@ export function createKeyManager({
         return null;
       } catch (error) {
         if (version !== routeVersion) return stale();
-        const { cause, problem, detail, vendor } = described(error, apiKey);
-        if (atStartup) reject(source, cause, problem, detail, vendor);
+        const { cause, problem, vendor } = described(error, apiKey);
+        if (atStartup) reject(source, cause, problem, vendor);
         else {
           log.error("key_rejected", {
             provider: vendor?.id ?? provider.id,
             source,
             cause,
-            error: detail.slice(0, 300),
           });
           become(previous);
         }
@@ -206,8 +205,8 @@ export function createKeyManager({
       } catch (error) {
         if (version !== routeVersion) return;
         // 不用 key 的路线装不上，多半是 bug：照实说
-        const { cause, problem, detail } = described(error, null, { id: null, name: "Ohaa" });
-        log.error("route_failed", { route: service.route.mode, cause, error: detail.slice(0, 300) });
+        const { cause, problem } = described(error, null, { id: null, name: "Ohaa" });
+        log.error("route_failed", { route: service.route.mode, cause });
         become({ state: "rejected", source: "none", problem, cause });
         return;
       }
@@ -232,13 +231,13 @@ export function createKeyManager({
       found = inUse ?? keyFor(provider, keyStores[provider.id]);
     } catch (error) {
       // 换了签名或钥匙串里的密钥没了都会这样，只能请用户重新填
-      log.error("key_unreadable", { provider: provider.id, error: String(error?.message ?? error) });
+      log.error("key_unreadable", { provider: provider.id, error: error?.name });
       return become({ state: "unreadable", source: "stored", problem: msg("key.unreadable") });
     }
     if (!found) return current.state === "missing" && !current.vendor ? current : become(MISSING);
     const { apiKey, source } = found;
     const shape = apiKeyProblem(apiKey);
-    if (shape) return reject(source, "key", shape, "样子不对，没有拿去验证");
+    if (shape) return reject(source, "key", shape);
     await adopt(apiKey, source, { atStartup: true });
     return current;
   }
@@ -250,10 +249,14 @@ export function createKeyManager({
       let tried = null;
       try {
         tried = route ?? routeFor(found.id);
+        // 两跳的 apiKey 只交给最后一家。若这次填的是第一家的密钥，用它自己的路线单独验证。
+        if (keyVendorOf(tried)?.id !== found.id && keyVendorsOf(tried).some(({ id }) => id === found.id))
+          tried = routeFor(found.id);
+        if (keyVendorOf(tried)?.id !== found.id) return { ok: false, problem: stale().problem };
         await service.probe({ route: tried, apiKey });
       } catch (error) {
-        const { cause, problem, detail } = described(error, apiKey, found, tried ?? undefined);
-        log.error("key_rejected", { provider: found.id, source: "stored", cause, error: detail.slice(0, 300) });
+        const { cause, problem } = described(error, apiKey, found, tried ?? undefined);
+        log.error("key_rejected", { provider: found.id, source: "stored", cause });
         return { ok: false, problem };
       }
       return storeKey(store, apiKey);
@@ -265,7 +268,7 @@ export function createKeyManager({
       store.save(apiKey);
     } catch (error) {
       // 验证过了但存不下来：正在用的话这次运行照样能用，下次启动要重填，如实告诉用户
-      log.error("key_save_failed", { error: String(error?.message ?? error) });
+      log.error("key_save_failed", { error: error?.name });
       return { ok: false, problem: msg("key.notSaved", { reason: problemOf(error) }) };
     }
     return { ok: true };
@@ -281,7 +284,7 @@ export function createKeyManager({
     try {
       found = inUse ?? keyFor(provider, keyStores[provider.id]);
     } catch (error) {
-      log.error("key_unreadable", { provider: provider.id, error: String(error?.message ?? error) });
+      log.error("key_unreadable", { provider: provider.id, error: error?.name });
       service.forgetKey();
       return become({ state: "unreadable", source: "stored", problem: msg("key.unreadable") });
     }
@@ -328,6 +331,51 @@ export function createKeyManager({
       return resolveKey();
     },
 
+    // 表单中换自定义地址时不能拿新密钥验证旧路线，也不能将旧密钥拿去验证新地址。
+    // 验证、同步保存和切换作为一个队列任务。已验证的客户端直接复用，不发第二个探测请求。
+    configureCustom(value, route, persist) {
+      const version = routeVersion;
+      return enqueue(async () => {
+        if (!service || version !== routeVersion) return { ok: false, problem: stale().problem };
+        const { found, store } = lookup("custom");
+        if (env[found.keyEnv]?.trim()) return { ok: false, problem: msg("plaza.keyForm.environment") };
+        let candidate;
+        try {
+          candidate = typed(value?.trim() || store.load());
+        } catch {
+          return { ok: false, problem: msg("key.unreadable") };
+        }
+        if (candidate.problem) return { ok: false, problem: candidate.problem };
+        const { apiKey } = candidate;
+        const others = othersFor(route, found.id);
+        if (others.failure) return { ok: false, problem: others.failure.problem };
+        let checked;
+        try {
+          checked = await service.probe({ route, apiKey, keys: others.keys });
+        } catch (error) {
+          const { cause, problem } = described(error, apiKey, found, route);
+          log.warn("custom_check_failed", { cause });
+          return { ok: false, problem };
+        }
+        if (version !== routeVersion) return { ok: false, problem: stale().problem };
+        try {
+          if (value?.trim()) store.save(apiKey, persist);
+          else persist();
+        } catch (error) {
+          log.error("custom_not_saved", { code: error?.code ?? error?.name });
+          return { ok: false, problem: msg("key.notSaved", { reason: problemOf(error) }) };
+        }
+        if (service.route.mode === "local") {
+          routeVersion++;
+          provider = found;
+          inUse = { apiKey, source: "stored" };
+          service.setRoute(route, checked);
+          become({ state: "ready", source: "stored", problem: null, verified: true });
+        } else onChange();
+        return { ok: true };
+      });
+    },
+
     /**
      * 验证并保存一把新的 key。没通过时原因在返回值里，原来的状态不变。
      * @param {unknown} value
@@ -355,6 +403,8 @@ export function createKeyManager({
         if (saved.ok && current.vendor?.id === target.found.id) await settle();
         return saved;
       }
+      if (target.found.id === "custom" && route && route.customUrl !== service.route.customUrl)
+        return { ok: false, problem: msg("plaza.keyForm.otherAddress") };
       const failure = await adopt(apiKey, "stored", { atStartup: false });
       if (failure) return { ok: false, problem: failure.problem };
       return storeKey(target.store, apiKey);
@@ -442,7 +492,7 @@ export function createKeyManager({
         // 正在用的那家：查这次运行实际在用的那把（中途存过新的，就不是环境变量里那把了）
         key = found.id === provider?.id && inUse ? inUse : keyFor(found, store);
       } catch (error) {
-        log.error("key_unreadable", { provider: found.id, error: String(error?.message ?? error) });
+        log.error("key_unreadable", { provider: found.id, error: error?.name });
         return { ok: false, cause: "unreadable", problem: msg("key.unreadableFor", { provider: found.name }) };
       }
       if (!key) {
@@ -467,8 +517,8 @@ export function createKeyManager({
           ...(Object.keys(others.keys).length > 0 ? { keys: others.keys } : {}),
         });
       } catch (error) {
-        const { cause, problem, detail } = described(error, key.apiKey);
-        log.warn("model_check_failed", { provider: found.id, cause, error: detail.slice(0, 300) });
+        const { cause, problem } = described(error, key.apiKey);
+        log.warn("model_check_failed", { provider: found.id, cause });
         return { ok: false, cause, problem };
       }
       const ms = Math.round(performance.now() - startedAt);
@@ -513,13 +563,13 @@ export function createKeyManager({
         log.info("key_ready", { provider: provider.id, source: checked.source, verified: true });
         become({ ...checked, verified: true });
       } catch (error) {
-        const { cause, problem, detail, vendor } = described(error);
+        const { cause, problem, vendor } = described(error);
         // 还是够不着就继续先用着；期间状态被别处换过（比如存了一把新的）也不再插手
         if (cause === "unavailable" || current !== checked) return;
         service.forgetKey(vendor ? { missing: vendor } : {});
         // 是另一家的 key 不对时，正在用的这把没问题，留着：那一家存好后 settle 接着用
         if (!vendor) inUse = null;
-        reject(checked.source, cause, problem, detail, vendor);
+        reject(checked.source, cause, problem, vendor);
       } finally {
         reverifying = false;
       }

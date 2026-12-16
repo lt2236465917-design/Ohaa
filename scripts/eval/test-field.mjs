@@ -14,11 +14,21 @@ export async function openTestField() {
     );
     await page.goto(url);
     const field = page.locator("textarea");
+    await field.evaluate((el) => {
+      el.dataset.pastes = "0";
+      el.addEventListener("paste", () => {
+        el.dataset.pastes = String(Number(el.dataset.pastes) + 1);
+      });
+    });
     const cdp = await context.newCDPSession(page);
     return {
       async clear() {
         await field.fill("");
+        await field.evaluate((el) => {
+          el.dataset.pastes = "0";
+        });
       },
+      pasteCount: () => field.evaluate((el) => Number(el.dataset.pastes)),
       async paste(text) {
         await field.focus();
         await page.evaluate((value) => navigator.clipboard.writeText(value), text);

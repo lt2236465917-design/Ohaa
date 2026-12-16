@@ -9,7 +9,7 @@ const timeOf = (iso) => new Date(iso).toTimeString().slice(0, 5);
 /** 正文：失败的写原因，没听到声音的写那句，其余写成品 */
 function bodyOf(row, t) {
   if (row.status === "failed") return `${t("history.failed")}${row.error ?? ""}`;
-  if (row.refinedText === "") return t("history.silent");
+  if (row.refinedText === "") return t(row.emptyNotice ?? "history.silent");
   return row.refinedText;
 }
 

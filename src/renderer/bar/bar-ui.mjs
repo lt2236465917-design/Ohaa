@@ -57,6 +57,9 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   let view = View.HIDDEN;
   /** 两个按钮点不点得动 */
   let controls = false;
+  let original = false;
+  let confirmLabel = null;
+  const originalOffered = () => original && controls && view === View.FINISHING;
   /** 条上方的操作提示显示不显示（设置里的 barHint） */
   let hintShown = true;
   const wave = createWave({ bars: WAVE_BARS });
@@ -108,7 +111,21 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   }
 
   function drawHint() {
-    processing.textContent = view === View.FINISHING ? (finishing ? t.text(finishing) : t("bar.finishing")) : "";
+    const canUseOriginal = originalOffered();
+    body.toggleAttribute("data-original", canUseOriginal);
+    buttons.confirm.ariaDisabled = String(!canUseOriginal && !controlsIn(view).includes("confirm"));
+    buttons.confirm.ariaLabel = t(
+      canUseOriginal ? "bar.original" : (confirmLabel ?? (view === View.LEARN ? "bar.accept" : "bar.finish")),
+    );
+    buttons.cancel.ariaLabel = t("actions.cancel.name");
+    processing.textContent =
+      view === View.FINISHING
+        ? canUseOriginal
+          ? t("bar.slow")
+          : finishing
+            ? t.text(finishing)
+            : t("bar.finishing")
+        : "";
     const parts = hintFor(view, { ...keys, shown: hintShown }, t);
     hint.replaceChildren(
       ...parts.map((part) => {
@@ -140,6 +157,9 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     const button = document.createElement("span");
     button.className = "chip";
     button.dataset.region = "chip";
+    button.setAttribute("role", "button");
+    button.setAttribute("aria-disabled", String(!choosable()));
+    button.setAttribute("aria-expanded", String(chipOpen));
     button.append(Object.assign(document.createElement("span"), { textContent: t.text(chip.text) }));
     if (choosable()) {
       button.append(Object.assign(document.createElement("span"), { className: "caret", textContent: "⌄" }));
@@ -147,6 +167,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     const menu = document.createElement("div");
     menu.className = "menu";
     menu.setAttribute("role", "listbox");
+    menu.setAttribute("aria-label", t("bar.language"));
     for (const option of chip.options) {
       const item = document.createElement("span");
       item.className = "option";
@@ -181,6 +202,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     if (next === chipOpen) return;
     chipOpen = next;
     chipHost.toggleAttribute("data-open", chipOpen);
+    chipHost.querySelector(".chip")?.setAttribute("aria-expanded", String(chipOpen));
     syncCapture();
   }
 
@@ -212,18 +234,22 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   }
 
   /** 这个样子下该截什么就让宿主截什么。和上一次一样就不重复说 */
-  function syncCapture() {
+  function syncCapture(force = false) {
     const ids = controls ? [...controlsIn(view)] : [];
     // 胶囊点一下也展开（悬停没转过来时还有这条路）；展开着时每个选项都截
     if (choosable()) ids.push("chip", ...(chipOpen ? chip.options.map(({ id }) => `chip:${id}`) : []));
     const regions = ids.length > 0 ? ids.map(regionOf) : null;
-    if (controls && view === View.FINISHING) regions.push({ ...regionOf("confirm"), id: DISABLED_CONFIRM });
+    if (controls && view === View.FINISHING)
+      regions.push({ ...regionOf("confirm"), id: originalOffered() ? "use-transcript" : DISABLED_CONFIRM });
     const next = regions && JSON.stringify(regions);
-    if (next === captured) return;
+    if (next === captured && !force) return;
     captured = next;
     host.capture(regions);
   }
 
+  window.addEventListener("resize", () => {
+    if (captured) syncCapture(true);
+  });
   shell.addEventListener("transitionend", (event) => {
     if (event.propertyName !== "width" && event.propertyName !== "height") return;
     // 壳的宽高、按钮的宽度（finishing/done 收成 0 再长回来）动完再量一遍要截的几块：动画途中量到的是半路的位置
@@ -247,6 +273,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   for (const row of shell.children) rowsObserver.observe(row);
 
   function hide() {
+    original = false;
     view = View.HIDDEN;
     chipOpen = false;
     // 收起来时暂定文字一并丢掉：下一次开口不许先闪出上一次的字
@@ -268,10 +295,12 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
      * 换成这种样子。
      * @param {string} next bar-view.mjs 的 View 之一
      * @param {string | null} text 提示或者出错时的那句话
+     * @param {string | null} label 确认按钮的文案键
      */
-    show(next, text = null) {
+    show(next, text = null, label = null) {
       // 还是这个样子、这句话：不重画，免得把正在放的动画和"过几秒收起来"的定时器重新开始
-      if (next === view && (text ?? "") === message.textContent) return;
+      if (next === view && (text ?? "") === message.textContent && label === confirmLabel) return;
+      confirmLabel = label;
       clearTimeout(hideTimer);
       if (next === View.HIDDEN) {
         hide();
@@ -279,7 +308,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
       }
       view = next;
       body.dataset.view = next;
-      buttons.confirm.ariaDisabled = String(!controlsIn(next).includes("confirm"));
+      if (view !== View.FINISHING) original = false;
       message.textContent = text ?? "";
       drawHint();
       drawChip();
@@ -289,8 +318,8 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
         host.setVisible(true);
         body.dataset.shown = "true";
       }
-      // 排版定了才量得出按钮在哪
-      syncCapture();
+      // 即使两个状态的按钮同大小，仍要作废旧操作（例如上一句的完成和下一次的接受学习）。
+      syncCapture(true);
       if (LINGER_MS[next] !== undefined) hideTimer = setTimeout(hide, LINGER_MS[next]);
     },
 
@@ -319,6 +348,7 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
         return true;
       }
       if (typeof id !== "string" || !id.startsWith("chip:")) return false;
+      if (!choosable() || !chipOpen || !chip.options.some((option) => id === `chip:${option.id}`)) return true;
       setChipOpen(false);
       onPick(id.slice("chip:".length));
       return true;
@@ -343,7 +373,16 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     },
 
     /** 两个按钮点不点得动、esc 截不截得住（要辅助功能权限）。点不动时不画按钮 */
+    originalOffered,
+    setOriginal(available) {
+      if (view !== View.FINISHING || original === available) return;
+      original = available;
+      drawHint();
+      syncCapture();
+    },
+
     setControls(enabled) {
+      if (!enabled) original = false;
       controls = enabled;
       body.dataset.controls = String(enabled);
       if (view !== View.HIDDEN) {

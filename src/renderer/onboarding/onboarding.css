@@ -203,9 +203,11 @@ body[data-step="welcome"] .steps {
   margin-bottom: 0.75rem;
 }
 
-/* 三个功能一排：上沿一条线跟着正在放的那一遍走完；名字，下面写着它的键（只是告诉人，按了没反应） */
+/* 三个按钮切换功能演示，保留正在播放的进度。 */
 .key-tests {
   display: grid;
+  border: 0;
+  min-width: 0;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 1.5rem;
   margin: 0.75rem 0 0;
@@ -218,6 +220,8 @@ body[data-step="welcome"] .steps {
   --dur: 8s;
   position: relative;
   display: grid;
+  justify-items: start;
+  text-align: left;
   gap: 0.375rem;
   padding: 0.85rem 0.25rem 0.25rem;
   cursor: pointer;
@@ -344,11 +348,11 @@ body[data-step="welcome"] .steps {
 
 .grants li {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto var(--col-status);
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(var(--col-status), max-content);
   align-items: center;
   gap: 0.75rem;
   min-height: 3.5rem;
-  padding: 0.5rem 0;
+  padding: 0.85rem 0;
 }
 
 /* 行首的图标：不垫方块，淡一点 */
@@ -364,6 +368,7 @@ body[data-step="welcome"] .steps {
 }
 
 .grants .button {
+  min-width: var(--col-status);
   justify-self: stretch;
 }
 
@@ -389,8 +394,8 @@ body[data-step="welcome"] .steps {
 
 /* 隐私说明：一句小字 */
 .privacy-line {
-  margin: 2.5rem 0 0;
-  font-size: var(--text-micro);
+  margin: 1rem 0 0;
+  font-size: var(--text-body);
   color: var(--ink-2);
 }
 
@@ -486,5 +491,122 @@ body[data-step="welcome"] .steps {
   .key-test[data-playing] .key-test-line::after {
     animation: none;
     transform: scaleX(1);
+  }
+}
+
+.step-note,
+.grant-detail {
+  color: var(--ink-2);
+  line-height: 1.55;
+  font-size: var(--text-body);
+}
+.step-note {
+  margin: 0 0 1rem;
+}
+.grant-detail {
+  display: block;
+  margin-top: 0.2rem;
+}
+.permission-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  margin-top: 0.5rem;
+}
+.permission-actions p {
+  margin: 0;
+}
+.key-test:is(:hover, :focus-visible) .key-test-name {
+  color: var(--primary);
+}
+.key-test:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+  border-radius: var(--radius-control);
+}
+.engine-actions {
+  flex-wrap: wrap;
+}
+#setup-error {
+  color: var(--problem);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 50rem) {
+  .stage {
+    padding: 1.25rem 1.5rem;
+  }
+  .step-title {
+    font-size: clamp(1.5rem, 5vw, var(--text-display));
+  }
+  .where {
+    display: none;
+  }
+  .nav {
+    padding: 1rem 1.25rem;
+  }
+  .nav > .button {
+    min-width: 0;
+  }
+  #back {
+    margin-right: auto;
+  }
+  .step-groups button {
+    min-width: 0;
+    padding-inline: 0.625rem;
+  }
+  .key-tests {
+    gap: 0.625rem;
+  }
+  .key-rows li {
+    column-gap: 0.5rem;
+  }
+}
+@media (max-width: 34rem) {
+  .key-rows {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .key-rows li > :nth-child(even) {
+    justify-self: end;
+  }
+  .key-row-state {
+    justify-self: start;
+  }
+  .nav {
+    flex-wrap: wrap;
+  }
+}
+
+@media (max-height: 40rem) {
+  .stage {
+    padding-block: 0.875rem;
+  }
+  .welcome-icon {
+    width: 2rem;
+    height: 2rem;
+    margin: 0;
+    position: absolute;
+    align-self: flex-start;
+    top: 0;
+  }
+  .step.stacked.welcome {
+    position: relative;
+    justify-content: flex-start;
+  }
+  .welcome .step-title {
+    font-size: clamp(1.375rem, 4.5vw, 2rem);
+    padding-inline-start: 2.625rem;
+    min-height: 2rem;
+    margin-bottom: 0.35rem;
+  }
+  .welcome .stage-scene {
+    width: min(100%, max(18rem, calc(210vh - 35rem)));
+    align-self: center;
+  }
+  .welcome .key-tests {
+    margin-top: 0.25rem;
+  }
+  .welcome .key-test-name {
+    white-space: normal;
   }
 }

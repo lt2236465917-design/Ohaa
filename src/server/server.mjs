@@ -58,7 +58,7 @@ export function startServer({
       try {
         return vocabulary();
       } catch (error) {
-        log.warn("vocabulary_unavailable", { audio_id: audioId, error: String(error?.message ?? error) });
+        log.warn("vocabulary_unavailable", { audio_id: audioId, error: error?.problem?.key ?? error?.name });
         return [];
       }
     };
@@ -114,6 +114,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     switch (message.type) {
       case ClientType.START: {
         if (session) {
+          session.previewStream?.close();
           // 客户端取消录音时不发 end_audio，直接开始下一次
           log.info("session_abandoned", { audio_id: session.audioId, chunks: session.chunkCount });
         }
@@ -122,7 +123,11 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
           session = null;
           throw new ProtocolError("unknown_mode", `不认识的模式：${message.mode}`);
         }
-        session = new RecordingSession(message.audioId, { maxTotalBytes: maxAudioBytes, definition });
+        session = new RecordingSession(message.audioId, {
+          maxTotalBytes: maxAudioBytes,
+          definition,
+          routeSignal: refiner.routeSignal?.(message.audioId),
+        });
         // 新的一次录音：上一次的预览已经过时，别让它在跑完之后冒出来
         previewPending = null;
         // 不要参数的任务开口就定下来；要参数的（翻译要目标语言）等紧跟着的 set_mode_config
@@ -150,7 +155,9 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         // 不再排新的预览；正在跑的那一眼让它跑完，正式整理要排在它后面
         previewPending = null;
         // 整理要等上游一两秒，不能卡住这条连接上后面的消息
-        finish(finished, message.recoverTranscript).catch((error) => failConnection(error));
+        finish(finished, message.recoverTranscript)
+          .finally(() => finished.previewStream?.close())
+          .catch(failConnection);
         break;
       }
     }
@@ -162,14 +169,20 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
    */
   const settle = (current, parameters) => {
     try {
-      current.task = current.definition.bind(parameters);
+      const allowContext = refiner.allowWindowContext?.bind(refiner, current.audioId);
+      current.task = current.definition.bind(parameters, allowContext);
     } catch (error) {
       throw new ProtocolError("invalid_parameters", String(error?.message ?? error));
     }
     const { task } = current;
+    const initial = !current.prepared;
+    current.prepared = true;
     Promise.resolve()
-      .then(() => refiner.prepare?.({ task, vocabulary: vocabularyFor(current.audioId) }))
-      .catch((error) => log.warn("prepare_failed", { audio_id: current.audioId, error: String(error?.message) }));
+      .then(() => {
+        if (current.routeSignal?.aborted) return;
+        return refiner.prepare?.({ task, vocabulary: vocabularyFor(current.audioId), initial });
+      })
+      .catch((error) => log.warn("prepare_failed", { audio_id: current.audioId, error: error?.name }));
   };
 
   /**
@@ -177,7 +190,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
    * 排队用一条链：来新块时只把最新的快照放进去，前面排着的链跑起来发现没活就立刻让开
    */
   const schedulePreview = (current) => {
-    if (typeof refiner.preview !== "function") return;
+    if (current.routeSignal?.aborted || typeof refiner.preview !== "function") return;
     if (current.definition.id !== "dictate") return;
     if (current.chunkCount === 0) return;
     // 词典一次录音读一次：每块都读没必要，文件坏了还会每块记一条警告
@@ -198,15 +211,33 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     const job = previewPending;
     if (!job) return;
     previewPending = null;
+    if (
+      job.current !== session ||
+      job.current.routeSignal?.aborted ||
+      job.task !== job.current.task ||
+      typeof refiner.preview !== "function"
+    )
+      return;
     try {
-      const { text } = await refiner.preview(job.audio, {
+      // 每条录音独立持有一个按序追加的解码器。只在实际开始预览时分配。
+      job.current.previewStream ??= refiner.createPreviewStream?.(job.mimeType);
+      const result = await refiner.preview(job.audio, {
+        ...(job.current.previewStream ? { stream: job.current.previewStream } : {}),
         mimeType: job.mimeType,
         audioId: job.current.audioId,
         vocabulary: job.vocabulary,
         task: job.task,
+        signal: job.current.routeSignal,
       });
+      const text = result?.text;
       // 跑这段时间里录音结束了、换了新的一次、或者切成了语音翻译：这份文字已经过时，不发
-      if (job.current !== session || session.definition.id !== "dictate") return;
+      if (
+        job.current !== session ||
+        session.routeSignal?.aborted ||
+        job.task !== session.task ||
+        session.definition.id !== "dictate"
+      )
+        return;
       if (typeof text === "string" && text.length > 0) {
         send(ServerType.AUDIO_TRANSCRIPT_PARTIAL, { audio_id: session.audioId, text });
       }
@@ -214,16 +245,17 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
       // 同一次录音只记第一条，免得每三秒刷一条
       if (!job.current.previewFailed) {
         job.current.previewFailed = true;
-        log.warn("preview_failed", { audio_id: job.current.audioId, error: String(error?.message ?? error) });
+        log.warn("preview_failed", { audio_id: job.current.audioId, error: error?.name });
       }
     }
   };
 
   const onChunk = (data) => {
     const current = requireSession();
-    const { index, size } = current.addChunk(data);
+    const { index, size, final } = current.addChunk(data);
     send(ServerType.CHUNK_RECEIVED, { index, server_t: Date.now(), size });
-    schedulePreview(current);
+    // 最后一帧马上就要整段识别，不重复排一次预览。旧客户端不带 final 时照旧。
+    if (!final) schedulePreview(current);
   };
 
   const finish = async (finished, recoverTranscript) => {
@@ -263,29 +295,31 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
     // 预览还在跑就先等它跑完：同一个本机模型不能同时跑两份推理，正式整理排队跟在后面
     const abort = new AbortController();
     refining.add(abort);
+    const signal = finished.routeSignal ? AbortSignal.any([abort.signal, finished.routeSignal]) : abort.signal;
     const startedAt = performance.now();
     try {
       await previewChain;
-      abort.signal.throwIfAborted();
+      signal.throwIfAborted();
       const vocabulary = vocabularyFor(finished.audioId);
       const result = await refiner.refine(finished.merge(), {
+        ...(finished.previewStream ? { stream: finished.previewStream } : {}),
         task: finished.task,
         mimeType: finished.mimeType,
-        signal: abort.signal,
+        signal,
         audioId: finished.audioId,
         vocabulary,
         deadline: startedAt + 20_000,
         ...(recoverTranscript && finished.definition.id === "dictate"
           ? {
               onTranscript(text) {
-                if (!abort.signal.aborted && text) {
+                if (!signal.aborted && text) {
                   send(ServerType.TRANSCRIPT_READY, { audio_id: finished.audioId, text });
                 }
               },
             }
           : {}),
       });
-      abort.signal.throwIfAborted();
+      signal.throwIfAborted();
       // 日志只记长度：成品是用户说的话，不该留在日志里
       log.info("refined", {
         ...context,
@@ -312,11 +346,12 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         user_prompt: null,
         external_action: null,
       });
-    } catch (error) {
+    } catch (cause) {
       if (abort.signal.aborted) {
         log.info("refine_cancelled", { ...context, reason: "连接已断开" });
         return;
       }
+      const error = finished.routeSignal?.aborted ? finished.routeSignal.reason : cause;
       log.error("refine_failed", {
         ...context,
         refine_ms: Math.round(performance.now() - startedAt),
@@ -338,7 +373,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
 
   /** 协议之外的错误说明服务端自己有 bug：记下来并断开，不带着坏状态继续 */
   const failConnection = (error) => {
-    log.error("connection_failed", { audio_id: session?.audioId, error: String(error?.stack ?? error) });
+    log.error("connection_failed", { audio_id: session?.audioId, error: error?.name });
     socket.close(1011, "internal error");
   };
 
@@ -352,7 +387,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
         failConnection(error);
         return;
       }
-      log.warn("protocol_error", { audio_id: session?.audioId, code: error.code, detail: error.detail });
+      log.warn("protocol_error", { audio_id: session?.audioId, code: error.code });
       send(ServerType.ERROR, { audio_id: session?.audioId ?? null, code: error.code, detail: error.detail });
     }
   });
@@ -361,6 +396,7 @@ function handleConnection(socket, { refiner, log, maxAudioBytes, vocabularyFor, 
 
   socket.on("close", (code) => {
     if (session) log.info("session_abandoned", { audio_id: session.audioId, chunks: session.chunkCount, code });
+    session?.previewStream?.close();
     session = null;
     previewPending = null;
     for (const abort of refining) abort.abort();

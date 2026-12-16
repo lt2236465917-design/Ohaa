@@ -45,21 +45,38 @@ const receiptOf = (model) => ({
 export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAULT_SOURCE, stallMs = STALL_MS }) {
   const dirOf = (model) => join(dir, model.id);
 
+  function whole(path, file) {
+    const stat = statSync(path, { throwIfNoEntry: false });
+    return stat?.isFile() && stat.size === file.size;
+  }
+
   function isInstalled(model) {
     const path = join(dirOf(model), RECEIPT);
     if (!existsSync(path)) return false;
-    return JSON.stringify(JSON.parse(readFileSync(path, "utf8"))) === JSON.stringify(receiptOf(model));
+    // 收据损坏或清理工具移走了某个文件时，仍应能打开窗口并重新下载。
+    // 常规查询只查尺寸，补装时才读取整份模型校验散列。
+    try {
+      const receipt = JSON.parse(readFileSync(path, "utf8"));
+      return (
+        JSON.stringify(receipt) === JSON.stringify(receiptOf(model)) &&
+        Object.values(model.files).every((file) => whole(join(dirOf(model), file.path), file))
+      );
+    } catch {
+      return false;
+    }
   }
 
   /** 已经在那儿、内容也对的文件不再下：断了重来时只补缺的 */
-  async function alreadyThere(path, file) {
-    if (!existsSync(path)) return false;
-    return (await sha256Of(createReadStream(path))) === file.sha256;
+  async function alreadyThere(path, file, signal) {
+    if (!whole(path, file)) return false;
+    return (await sha256Of(createReadStream(path, { signal }))) === file.sha256;
   }
 
   async function download(model, file, { signal, onProgress }) {
     const target = join(dirOf(model), file.path);
-    if (await alreadyThere(target, file)) {
+    const verified = await alreadyThere(target, file, signal);
+    signal?.throwIfAborted();
+    if (verified) {
       onProgress?.(file.size);
       return;
     }
@@ -69,6 +86,7 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
       // 网络断在半路、但这一次多下了一些的：同一个地址接着续（续的成本只有没下的那部分）。
       // 一点进展都没有、或者卡住了（这个源慢）才换地址，下好的那截带到下一个地址接着续
       for (let attempt = 1; ; attempt += 1) {
+        signal?.throwIfAborted();
         const before = partSize(target);
         try {
           await fetchTo(url, target, file, { signal, onProgress });
@@ -111,7 +129,8 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
     }
     // 先把已经下好的那截算进校验（大文件要几秒，算在卡住的计时外面）
     let hash = createHash("sha256");
-    if (have > 0) for await (const chunk of createReadStream(partial)) hash.update(chunk);
+    if (have > 0) for await (const chunk of createReadStream(partial, { signal })) hash.update(chunk);
+    aborted.throwIfAborted();
     if (have === file.size) {
       // 上次其实下完了、只是没来得及改名：对得上直接用，对不上从头下
       if (hash.digest("hex") === file.sha256) return renameSync(partial, target);
@@ -126,7 +145,11 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
         redirect: "follow",
         headers: have > 0 ? { range: `bytes=${have}-` } : {},
       });
-      if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
+      if (aborted.aborted || !response.ok || !response.body) {
+        await response.body?.cancel?.().catch(() => {});
+        aborted.throwIfAborted();
+        throw new Error(`HTTP ${response.status}`);
+      }
       if (have > 0 && response.status === 206) {
         const start = Number(/^bytes (\d+)-/.exec(response.headers.get("content-range") ?? "")?.[1]);
         if (start !== have) {
@@ -140,22 +163,28 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
       }
       let received = have;
       onProgress?.(received);
+      aborted.throwIfAborted();
       // 一块一块写、写完一块再要下一块：断在哪里，盘上就有到哪里，下次从那里续
       const out = await open(partial, have > 0 ? "a" : "w");
       try {
         for await (const chunk of response.body) {
+          // 迭代器可能在预取下一块时触发取消，已经到手的这块仍可安全保留在断点文件中。
           kick();
           if (received + chunk.length > file.size) {
             throw corrupt(`${file.path} 下载到的超过了配置表里的 ${file.size} 字节`);
           }
-          await out.write(chunk);
+          // write 允许短写。每一字节都真正落到文件后才计入下载进度和校验。
+          await out.writeFile(chunk);
+          aborted.throwIfAborted();
           hash.update(chunk);
           received += chunk.length;
           onProgress?.(received);
+          aborted.throwIfAborted();
         }
       } finally {
         await out.close();
       }
+      aborted.throwIfAborted();
       if (received !== file.size) {
         throw corrupt(`${file.path} 下载到 ${received} 字节，配置表里是 ${file.size} 字节`);
       }
@@ -165,7 +194,7 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
       }
       renameSync(partial, target);
     } catch (error) {
-      if (error.corrupt) rmSync(partial, { force: true });
+      if (error.corrupt && !signal?.aborted) rmSync(partial, { force: true });
       // 卡住时 fetch 报的是"被取消了"，换成卡住的原因
       throw stall.signal.aborted && !signal?.aborted ? stall.signal.reason : error;
     } finally {
@@ -184,6 +213,7 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
      * @returns {Promise<string>} 模型目录
      */
     async install(model, { signal, onProgress } = {}) {
+      signal?.throwIfAborted();
       if (isInstalled(model)) return dirOf(model);
       // 收据最后写：中途失败、被打断时没有收据，下次还会接着补
       rmSync(join(dirOf(model), RECEIPT), { force: true });
@@ -194,6 +224,7 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
           signal,
           onProgress: (received) => onProgress?.({ received: done + received, total }),
         });
+        signal?.throwIfAborted();
         done += file.size;
       }
       writeFileSync(join(dirOf(model), RECEIPT), JSON.stringify(receiptOf(model), null, 2));
@@ -208,7 +239,10 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
       let missing = 0;
       for (const file of Object.values(model.files)) {
         const path = join(dirOf(model), file.path);
-        if (!existsSync(path)) missing += file.size - Math.min(partSize(path), file.size);
+        if (!whole(path, file)) {
+          const partial = partSize(path);
+          missing += partial > file.size ? file.size : file.size - partial;
+        }
       }
       return missing;
     },

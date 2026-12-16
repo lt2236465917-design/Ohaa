@@ -30,6 +30,7 @@ export const incidentActions = [
   "incident-delete",
   "build-id",
   "regress",
+  "regress-vocabulary",
 ];
 const load = (file) => JSON.parse(readFileSync(file, "utf8"));
 const evidenceSources = ["observed", "synthetic", "historical", "replay"];
@@ -151,7 +152,14 @@ export async function incidentCli({ action, name, other, opts, home, path, runPa
     console.log(JSON.stringify(await identifyBuild(opts.app), null, 2));
     return;
   }
-  if (action === "regress") return runRegress({ opts, home, privateDir });
+  if (action === "regress-vocabulary") {
+    const { vocabularyRegression } = await import("./vocabulary-regression.mjs");
+    return vocabularyRegression({ opts, home, privateDir });
+  }
+  if (action === "regress") {
+    if (opts.snapshot) throw Error("对照词典快照请使用 regress-vocabulary");
+    return runRegress({ opts, home, privateDir });
+  }
   const db = incidentStore(privateDir, action === "feedback");
   try {
     if (action === "incident-list") {
@@ -250,8 +258,11 @@ export async function incidentCli({ action, name, other, opts, home, path, runPa
     }
     if (action === "incident-archive") {
       const assert = load(other);
-      const failure = observation(runFor(opts.failure), dataset, item.clip.sampleId, opts["failure-build"], provenance);
-      const fix = observation(runFor(opts.fix), dataset, item.clip.sampleId, opts["fix-build"], provenance);
+      const [failedRun, fixedRun] = [opts.failure, opts.fix].map(runFor);
+      if ([failedRun, fixedRun].some((run) => run.strategy?.echoProbe))
+        throw Error("离线复听试算不能作为应用的固定回归证据");
+      const failure = observation(failedRun, dataset, item.clip.sampleId, opts["failure-build"], provenance);
+      const fix = observation(fixedRun, dataset, item.clip.sampleId, opts["fix-build"], provenance);
       const reference = assert.phase === "asr" ? answer : answer?.intended;
       const configSnapshot = opts.snapshot
         ? load(opts.snapshot)

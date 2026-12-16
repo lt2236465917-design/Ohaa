@@ -1,4 +1,4 @@
-import { msg, problemOf } from "../i18n/index.mjs";
+import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { DEFAULT_TRANSCRIBER, downloadSize, findModel } from "../models/catalog.mjs";
 import { sizeText } from "../models/describe.mjs";
 import { cloudTranscriberOf } from "../server/asr/cloud/vendors.mjs";
@@ -12,7 +12,7 @@ import {
   patchSettings,
   resolveSettings,
   routeOf,
-  saveSetting,
+  saveSettings,
 } from "../storage/settings.mjs";
 
 // 识别模式的状态机。状态是"正在用哪种模式"（service.route.mode），和那种模式里选的模型：
@@ -63,6 +63,19 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
   };
 
   const read = () => resolveSettings({ file: settingsFile, env });
+  function changedReceiver(settings, route) {
+    const previous = service.route?.polish?.vendor === "custom" ? service.route.customUrl : settings.customUrl.value;
+    return route.polish?.vendor === "custom" && previous !== route.customUrl && Boolean(keys.sources?.().custom);
+  }
+
+  // CLI 和引擎界面均可能直接切路线。只有单独验证了新凭据的 configureCustom 才能带着密钥换地址。
+  function switchedRoute(mode, changes) {
+    const settings = read();
+    const route = routeOf(patchSettings(settings, changes), mode);
+    if (changedReceiver(settings, route) || ("customUrl" in changes && route.polish?.vendor !== "custom"))
+      throw new LocalizedError(msg("plaza.keyForm.otherAddress"));
+    return route;
+  }
 
   /**
    * 写进设置文件。写不下去时这次运行照样换了，如实说下次启动不会记得；
@@ -70,12 +83,12 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
    * @returns {{ note?: object }}
    */
   function save(changes) {
-    for (const [name, value] of Object.entries(changes)) {
-      try {
-        saveSetting(settingsFile, name, value);
-      } catch (error) {
-        return { note: msg("notes.settingNotSaved", { name, reason: problemOf(error) }) };
-      }
+    try {
+      saveSettings(settingsFile, changes);
+    } catch (error) {
+      return {
+        note: msg("notes.settingNotSaved", { name: Object.keys(changes).join(", "), reason: problemOf(error) }),
+      };
     }
     const variable = Object.keys(changes)
       .map((name) => overridingEnv(name, env))
@@ -99,7 +112,7 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
       }
       let route;
       try {
-        route = routeOf(patchSettings(read(), changes), mode);
+        route = switchedRoute(mode, changes);
       } catch (error) {
         return { ok: false, problem: problemOf(error) };
       }
@@ -146,7 +159,7 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
               }),
             };
           }
-          route = routeOf(patchSettings(read(), { mode: wanted, ...changes }), wanted);
+          route = switchedRoute(wanted, { mode: wanted, ...changes });
         } catch (error) {
           return { ok: false, problem: problemOf(error) };
         }
@@ -213,6 +226,40 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
     },
 
     /**
+     * 引擎页明确保存自定义整理服务。验证的是表单这次填的地址和模型。即使当前是纯本机或云端，
+     * 也能保存为下次混合识别的选择，不切换识别方式。
+     */
+    configureCustom(value, { polish, customUrl, customParams }) {
+      return serial(async () => {
+        try {
+          const settings = read();
+          const changes = polishChanges(polish ?? settings.polish.value, { customUrl, customParams });
+          const next = patchSettings(settings, changes);
+          const route = routeOf(next, "local");
+          if (route.polish.vendor !== "custom" || !route.customUrl)
+            return { ok: false, problem: msg("plaza.keyForm.address") };
+          if (["polish", "customUrl", "customParams"].some((name) => overridingEnv(name, env)))
+            return { ok: false, problem: msg("plaza.keyForm.environment") };
+          if (!value?.trim() && changedReceiver(settings, route))
+            return { ok: false, problem: msg("plaza.keyForm.otherAddress") };
+          const stamp = (config) =>
+            JSON.stringify(
+              ["mode", "transcriber", "polish", "customUrl", "customParams"].map((name) => config[name].value),
+            );
+          const initial = stamp(settings);
+          // 非混合模式只验证整理服务，不请求另一个云端转写服务。
+          if (service.route.mode !== "local") route.transcriber = DEFAULT_TRANSCRIBER;
+          return await keys.configureCustom(value, route, () => {
+            if (stamp(read()) !== initial) throw new LocalizedError(msg("plaza.keyForm.changed"));
+            saveSettings(settingsFile, changes);
+          });
+        } catch (error) {
+          return { ok: false, problem: problemOf(error) };
+        }
+      });
+    },
+
+    /**
      * 第二跳的某个润色模型能不能用，写法同 setPolish：只是试一下，不换掉正在用的（见 check）
      * @param {string} polish
      * @param {{ customUrl?: string, customParams?: string }} [options]
@@ -273,6 +320,8 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
             ? { transcriber: localFirstHop(settings) }
             : {};
         route = routeOf(patchSettings(settings, { ...changes, ...isolated }), mode);
+        if (changedReceiver(settings, route))
+          return { ok: false, cause: "setup", problem: msg("plaza.keyForm.otherAddress") };
       } catch (error) {
         return { ok: false, cause: "other", problem: problemOf(error) };
       }

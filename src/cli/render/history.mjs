@@ -72,7 +72,7 @@ export function renderHistory({ rows, total }, { color, now, timeZone, t }) {
     }
     const body =
       entry.status === "completed"
-        ? entry.refinedText.split("\n")
+        ? (entry.emptyNotice ? t(entry.emptyNotice) : entry.refinedText).split("\n")
         : [
             c.red(t("cli.history.failed", { reason: entry.error ?? t("common.unknownReason") })),
             c.dim(

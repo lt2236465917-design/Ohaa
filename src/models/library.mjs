@@ -45,6 +45,8 @@ export function createLocalModels({
   let store = createStore({ dir, source });
   /** 正在下的：id → { abort, received, total } */
   const downloads = new Map();
+  // 取消、换源后先等旧文件句柄关闭。同一模型不能同时往同一个 .part 写入。
+  const pending = new Map();
   /** 上一次没下下来的原因（msg）：id → problem。再下、删掉时清掉 */
   const problems = new Map();
 
@@ -69,40 +71,50 @@ export function createLocalModels({
   }
 
   function start(model) {
-    const job = { abort: new AbortController(), received: 0, total: downloadSize(model) };
+    const owner = store;
+    const total = downloadSize(model);
+    const job = { abort: new AbortController(), received: total - owner.missingBytes(model), total };
     downloads.set(model.id, job);
     problems.delete(model.id);
     let reportedAt = Number.NEGATIVE_INFINITY;
     const startedAt = performance.now();
     log.info("model_downloading", { model: model.id, bytes: job.total, source });
     onChange(model.id);
-    store
-      .install(model, {
+    const install = async () => {
+      job.abort.signal.throwIfAborted();
+      return owner.install(model, {
         signal: job.abort.signal,
         onProgress: ({ received }) => {
+          if (downloads.get(model.id) !== job) return;
           job.received = received;
           const now = performance.now();
           if (now - reportedAt < PROGRESS_EVERY_MS) return;
           reportedAt = now;
           onChange(model.id);
         },
-      })
-      .then(
-        () => {
-          if (downloads.get(model.id) !== job) return;
-          downloads.delete(model.id);
-          log.info("model_downloaded", { model: model.id, ms: Math.round(performance.now() - startedAt), source });
-          onChange(model.id);
-        },
-        (error) => {
-          // 被停下的（取消、删除、换源）由 stop 交代过了
-          if (downloads.get(model.id) !== job) return;
-          downloads.delete(model.id);
-          log.error("model_download_failed", { model: model.id, source, error: String(error?.stack ?? error) });
-          problems.set(model.id, msg("localModels.downloadFailed", { model: model.name, reason: problemOf(error) }));
-          onChange(model.id);
-        },
-      );
+      });
+    };
+    const previous = pending.get(model.id);
+    const work = previous ? previous.then(install, install) : install();
+    pending.set(model.id, work);
+    work.then(
+      () => {
+        if (pending.get(model.id) === work) pending.delete(model.id);
+        if (downloads.get(model.id) !== job) return;
+        downloads.delete(model.id);
+        log.info("model_downloaded", { model: model.id, ms: Math.round(performance.now() - startedAt), source });
+        onChange(model.id);
+      },
+      (error) => {
+        if (pending.get(model.id) === work) pending.delete(model.id);
+        // 被停下的（取消、删除、换源）由 stop 交代过了
+        if (downloads.get(model.id) !== job) return;
+        downloads.delete(model.id);
+        log.error("model_download_failed", { model: model.id, source, code: error?.code ?? error?.name });
+        problems.set(model.id, msg("localModels.downloadFailed", { model: model.name, reason: problemOf(error) }));
+        onChange(model.id);
+      },
+    );
   }
 
   /** 停下某个正在下的，不算失败；reason 是为什么停（cancelled：用户取消、删除、退出；restart：换了源接着下） */
@@ -154,7 +166,7 @@ export function createLocalModels({
       return { ok: true };
     },
 
-    /** 取消正在下的：停下来，不算失败。下完、校验过的文件留着；下到一半的那个不留（store.mjs 不续传），下次从头来 */
+    /** 取消正在下的：停下来，不算失败。文件和已下的片段留着，下次从断点续传 */
     cancel(id) {
       if (stop(id, "cancelled")) onChange(id);
     },

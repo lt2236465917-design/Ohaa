@@ -1,7 +1,7 @@
 // 粘贴后观察短改字，按次累计听写中出现的专名。
 // 读到的输入框内容不进日志。新的一次听写会停掉上一次还没看完的，避免把上一句的修改算到这一句上。
 
-import { discoverTerms } from "../vocabulary/discover.mjs";
+import { discoverTerms, sensitiveText } from "../vocabulary/discover.mjs";
 import { beginWatch, MAX_INSERTED, watchStep } from "../vocabulary/learn.mjs";
 import { termKey } from "../vocabulary/terms.mjs";
 
@@ -33,6 +33,8 @@ export function createVocabularyWatch({
 }) {
   let generation = 0;
   let unchanged = null;
+  // 同一个交付回执即使重发也只能计一次。只保留编号，不记文本，也不影响用户下次说同一个词。
+  const recent = new Set();
   function learnUnchanged() {
     const text = unchanged;
     unchanged = null;
@@ -41,12 +43,18 @@ export function createVocabularyWatch({
 
   return {
     /** 这一次贴进去的原文。空的、没有字的、长过上限的不跟踪 */
-    pasted(text, anchor = null, { learn = true } = {}) {
+    pasted(text, anchor = null, { learn = true, audioId = null, diagnosticId = null } = {}) {
       if (typeof readField !== "function") return;
-      if (typeof text !== "string" || !HAS_WORD.test(text) || [...text].length > MAX_INSERTED) return;
+      if (typeof text !== "string" || !HAS_WORD.test(text) || [...text].length > MAX_INSERTED || sensitiveText(text))
+        return;
+      if (audioId) {
+        if (recent.has(audioId)) return;
+        recent.add(audioId);
+        if (recent.size > 128) recent.delete(recent.values().next().value);
+      }
       unchanged = null;
       const id = ++generation;
-      watch(id, text, anchor, learn).catch((error) => {
+      watch(id, text, anchor, learn, diagnosticId).catch((error) => {
         log.error("vocabulary_watch_failed", { reason: error?.name });
       });
     },
@@ -60,7 +68,7 @@ export function createVocabularyWatch({
     },
   };
 
-  async function watch(id, text, anchor, learn) {
+  async function watch(id, text, anchor, learn, diagnosticId) {
     if (secure()) {
       log.info("vocabulary_watch", { result: "skipped", reason: "secure" });
       return;
@@ -81,11 +89,23 @@ export function createVocabularyWatch({
         sample = { reason: "unread" };
       }
       if (id !== generation) return;
+      if (secure() || sensitiveText(sample?.text)) {
+        unchanged = null;
+        return;
+      }
+      const previouslyVerified = state.verified;
       state = watchStep(state, normalizeSample(sample), waited === 0 ? 0 : POLL_MS);
+      // 只复用已有的选区与回读匹配结果。诊断不额外读取输入框，不记录正文、词和应用名。
+      if (diagnosticId && !previouslyVerified && state.verified && !secure())
+        log.info("field_verified", { audio_id: diagnosticId });
       // 只累计 Ohaa 自己交付的原文。编辑过的整段、目标应用里的其他文字都不拿来挖词。
-      const originalIntact = state.middle === null || state.middle.startsWith(text) || state.middle.endsWith(text);
-      const excluded = ["secure", "skipped", "ambiguous", "reject"].includes(state.reason);
-      unchanged = learn && originalIntact && !excluded ? text : null;
+      // 只有确定不支持读框的平台才退到“只计已交付的原文”。失去焦点、读取失败或超时未定位均无证据。
+      const unsupported = state.reason === "unsupported" && !state.verified && state.middle === null;
+      const intact =
+        state.verified &&
+        state.middle === text &&
+        (state.reason === null || state.reason === "cleared" || state.reason === "timeout");
+      unchanged = learn && (unsupported || intact) ? text : null;
       if (state.done || id !== generation) break;
       await sleep(POLL_MS);
       waited += POLL_MS;
@@ -96,6 +116,13 @@ export function createVocabularyWatch({
       return;
     }
     learnUnchanged();
+    if (
+      diagnosticId &&
+      state.verified &&
+      ["cleared", "idle"].includes(state.reason) &&
+      (state.name || state.chinese || state.alias || state.candidate)
+    )
+      log.info("field_edit_observed", { audio_id: diagnosticId });
     let learnedCorrection = false;
     if (learn && state.verified && (state.reason === "cleared" || state.reason === "idle")) {
       const term = state.name ?? state.chinese;
@@ -106,7 +133,7 @@ export function createVocabularyWatch({
       if (offerAlias(state.alias) !== false) return;
     }
     const candidate = state.candidate;
-    if (learnedCorrection || !candidate || known(candidate)) {
+    if (!learn || learnedCorrection || !candidate || known(candidate)) {
       log.info("vocabulary_watch", { result: "skipped", reason: state.reason ?? "none" });
       return;
     }

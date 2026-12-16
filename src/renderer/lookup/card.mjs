@@ -1,7 +1,7 @@
 // 划词卡片的页面：主进程交来这一次的样子（app/lookup/controller.mjs 的 view），这里画出来，量好卡片多高、
 // 每个按钮在窗口里的哪一块，报回去（app/lookup/card-window.mjs 摆窗口、交给小帮手截）。
 // 窗口点不到：点击是小帮手截下来、经主进程转过来的（onLookupClick）。展开语言选单这种只在页面里的事这里自己办，
-// 别的（复制、换语言、固定、关闭、重试、配置密钥）报给主进程。画面在 card-ui.mjs。
+// 别的动作由主进程直接处理，成功后才给出反馈。画面在 card-ui.mjs。
 
 import { $ } from "../shared/dom.mjs";
 import { localize, setLocale, t } from "../shared/i18n.mjs";
@@ -35,27 +35,42 @@ function report() {
   if (!view) return;
   const buttons = [...card.querySelectorAll("[data-region]")].filter((node) => node.getClientRects().length > 0);
   const regions = [...buttons.map(regionOf), { ...regionOf(card), id: "card" }];
-  window.ohaa.lookupLayout({ height: card.offsetHeight, regions });
+  window.ohaa.lookupLayout({
+    revision: view.revision,
+    height: Math.ceil(card.getBoundingClientRect().height),
+    regions,
+  });
 }
 
-function showCopied() {
+function resetCopy() {
   clearTimeout(copiedTimer);
-  $("copy-label").textContent = t("lookup.card.copied");
-  $("copy").querySelector("use").setAttribute("href", "#i-check");
-  copiedTimer = setTimeout(() => {
-    $("copy-label").textContent = t("lookup.card.copy");
-    $("copy").querySelector("use").setAttribute("href", "#i-copy");
-  }, COPIED_MS);
+  $("copy-label").textContent = t("lookup.card.copy");
+  $("copy").querySelector("use").setAttribute("href", "#i-copy");
 }
 
 window.ohaa.onLookupView((next) => {
   if (!next || next.id !== view?.id) menuOpen = false;
+  if (!next || next.id !== view?.id || next.phase !== "done" || next.text !== view?.text) {
+    resetCopy();
+    $("text").scrollTop = 0;
+  }
   view = next;
   render();
 });
 
-window.ohaa.onLookupClick((id) => {
-  if (!view) return;
+window.ohaa.onLookupClick(({ revision, id, copied }) => {
+  if (!view || view.revision !== revision) return;
+  if (id === "copy") {
+    resetCopy();
+    $("copy-label").textContent = t(copied ? "lookup.card.copied" : "lookup.card.copyFailed");
+    if (copied) $("copy").querySelector("use").setAttribute("href", "#i-check");
+    report();
+    copiedTimer = setTimeout(() => {
+      resetCopy();
+      report();
+    }, COPIED_MS);
+    return;
+  }
   if (id === "language") {
     menuOpen = !menuOpen;
     render();
@@ -73,22 +88,24 @@ window.ohaa.onLookupClick((id) => {
     menuOpen = false;
     render();
   }
-  if (id === "copy") showCopied();
-  window.ohaa.lookupAct(id);
 });
 
 // 卡片变高变矮（译文回来、展开选单、换了界面语言）都重报一次
 new ResizeObserver(() => report()).observe(card);
+window.addEventListener("resize", report);
 
 // 译文长到要滚动时：指针停在译文上，让窗口收鼠标（滚轮才滚得动）；离开就还给下面的应用
 const text = $("text");
 text.addEventListener("pointerenter", () => {
-  if (text.scrollHeight > text.clientHeight) window.ohaa.lookupScroll(true);
+  if (view && text.scrollHeight > text.clientHeight) window.ohaa.lookupScroll({ revision: view.revision, on: true });
 });
-text.addEventListener("pointerleave", () => window.ohaa.lookupScroll(false));
+text.addEventListener("pointerleave", () => {
+  if (view) window.ohaa.lookupScroll({ revision: view.revision, on: false });
+});
 
 window.ohaa.onLocaleChanged((locale) => {
   setLocale(locale);
+  resetCopy();
   localize();
   render();
 });

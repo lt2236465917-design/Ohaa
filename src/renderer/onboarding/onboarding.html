@@ -32,10 +32,10 @@
       <section class="step stacked welcome" data-step="welcome" aria-labelledby="welcome-title" hidden>
         <img class="welcome-icon" src="../../../assets/icon.svg" alt="" width="48" height="48" />
         <h1 class="step-title" id="welcome-title">
-          <span class="soft" data-i18n="onboarding.intro.soft">Speak it written. </span><span data-i18n="onboarding.intro.title">Select to translate.</span>
+          <span class="soft" data-i18n="onboarding.intro.soft">Speak to type. </span><span data-i18n="onboarding.intro.title">Select to translate.</span>
         </h1>
-        <div class="stage-scene" id="scene"></div>
-        <ol class="key-tests" id="key-tests"></ol>
+        <div class="stage-scene" id="scene" aria-hidden="true" inert></div>
+        <fieldset class="key-tests" id="key-tests" aria-labelledby="welcome-title"></fieldset>
       </section>
 
       <!-- 快捷键：三个功能各一行，按一下那个组合，按到了写"检测通过"；按不出来（被别的软件占了）点"更换"重录 -->
@@ -43,6 +43,7 @@
         <h1 class="step-title" id="keys-title">
           <span class="soft" data-i18n="onboarding.keys.soft">Check the </span><span data-i18n="onboarding.keys.title">shortcuts</span>
         </h1>
+        <p class="step-note" data-i18n="onboarding.keys.hint">Try your dictation shortcut. This checks the keys without recording audio.</p>
         <ul class="key-rows" id="key-rows"></ul>
       </section>
 
@@ -53,15 +54,20 @@
           <span class="soft" data-i18n="onboarding.permissions.soft">Turn on three </span><span data-i18n="onboarding.permissions.title">permissions</span>
         </h1>
         <ul class="grants" id="grants"></ul>
+        <div class="permission-actions">
+          <p role="status" id="permission-message" class="hint-text"></p>
+          <button type="button" class="button ghost" id="recheck" data-i18n="preferences.recheck">Check again</button>
+        </div>
         <p class="privacy-line" data-i18n="onboarding.permissions.privacy">Audio goes only to the model you choose. History and keys stay on this Mac.</p>
       </section>
 
       <!-- 引擎：引导里不填密钥。列一下哪些齐了，去主窗口的引擎页配（打开时弹出推荐组合） -->
       <section class="step single" data-step="engine" aria-labelledby="engine-title" hidden>
         <h1 class="step-title" id="engine-title">
-          <span class="soft" data-i18n="onboarding.engine.soft">Last, </span><span data-i18n="onboarding.engine.title">set up the engine</span>
+          <span class="soft" data-i18n="onboarding.engine.soft">Last, </span><span data-i18n="onboarding.engine.title">choose how to dictate</span>
         </h1>
         <!-- 还没做完的项：快捷键没按全、权限没开全，各行一个回去的链接；全做完就不列了 -->
+        <p class="step-note" id="engine-note"></p>
         <ul class="summary" id="summary"></ul>
         <div class="engine-actions">
           <button type="button" class="button primary big" id="go-engine" data-i18n="onboarding.engine.go">Open Engine</button>
@@ -72,6 +78,7 @@
     </main>
 
     <footer class="nav">
+      <p role="alert" id="setup-error" hidden></p>
       <button type="button" class="button ghost" id="back" data-i18n="onboarding.back">Back</button>
       <!-- 角落一行：这一步配的东西在主窗口哪里随时能改，图标和主窗口里那个入口一样 -->
       <p class="where" id="where"></p>

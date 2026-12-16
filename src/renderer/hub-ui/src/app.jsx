@@ -48,12 +48,14 @@ export function App() {
   // 普通提示和带动作的提示（如撤销）各占一个槽，互不冲掉；同槽内新的顶掉旧的
   const plainToast = useRef(null);
   const actionToast = useRef(null);
+  const rerunToast = useRef(null);
 
   const say = useCallback((text, options = {}) => {
     if (!text) return undefined;
     const { tone = "default", action, id, duration } = options;
     // 同槽换了一条就收掉上一条，不留着排队（带 id 的是同一件事的后续，原地更新）
-    const slot = action ? actionToast : plainToast;
+    // 重跑时保留取消操作，不让普通提示或撤销将它替换。
+    const slot = options.rerun ? rerunToast : action ? actionToast : plainToast;
     // 重跑完成后同一条提示从等待变成带“查看结果”的操作，旧槽不能再关掉它。
     const other = action ? plainToast : actionToast;
     if (id != null && other.current === id) other.current = null;
@@ -79,7 +81,7 @@ export function App() {
     setRoute(name);
     const url = new URL(location.href);
     url.searchParams.set("route", name);
-    for (const key of ["pane", "engine", "presets"]) url.searchParams.delete(key);
+    for (const key of ["pane", "engine", "presets", "practice"]) url.searchParams.delete(key);
     history.replaceState(null, "", `${url.pathname}${url.search}`);
   }, []);
 
@@ -153,7 +155,7 @@ export function App() {
   const applyTarget = useCallback(
     (target, current) => {
       if (!target) return;
-      if (target.route) navigate(target.route);
+      if (target.route) navigate(target.route, target.practice ? { practice: true } : null);
       if (target.engine || target.presets) {
         if (!target.route) navigate("models");
         setEngineCue({
@@ -183,6 +185,7 @@ export function App() {
           pane: params.get("pane"),
           engine: params.get("engine"),
           presets: params.get("presets"),
+          practice: params.get("practice") === "true",
         },
         next,
       );
@@ -204,7 +207,10 @@ export function App() {
         return;
       if (!commandOpen && (settingsOpen || document.querySelector('[role="dialog"], [role="listbox"]'))) return;
       const key = event.key.toLowerCase();
-      if (key === "k") {
+      if (key === "," && !commandOpen) {
+        event.preventDefault();
+        openSettings("last");
+      } else if (key === "k") {
         event.preventDefault();
         setCommandOpen((value) => !value);
       } else if (!commandOpen && /^[1-4]$/.test(key)) {
@@ -214,7 +220,7 @@ export function App() {
     }
     window.addEventListener("keydown", shortcut);
     return () => window.removeEventListener("keydown", shortcut);
-  }, [navigate, commandOpen, settingsOpen]);
+  }, [navigate, commandOpen, settingsOpen, openSettings]);
 
   return (
     <TooltipProvider>
@@ -238,13 +244,27 @@ export function App() {
           <Suspense fallback={<Loading />}>
             <div key={route} className="page-enter">
               {route === "home" ? (
-                <Home setup={setup} onNavigate={navigate} onSettings={openSettings} onFix={() => openFix(setup)} />
+                <Home
+                  practice={cue?.practice ? cue.key : null}
+                  setup={setup}
+                  onNavigate={navigate}
+                  onSettings={openSettings}
+                  onEngine={openEngine}
+                  onFix={() => openFix(setup)}
+                />
               ) : null}
               {route === "models" ? (
                 <Engine setup={setup} say={say} refresh={refreshSetup} engineCue={engineCue} />
               ) : null}
               {route === "history" ? (
-                <History key={cue?.key} initial={cue} setup={setup} say={say} onNavigate={navigate} />
+                <History
+                  key={cue?.key}
+                  initial={cue}
+                  setup={setup}
+                  say={say}
+                  onNavigate={navigate}
+                  onEngine={openEngine}
+                />
               ) : null}
               {route === "vocabulary" ? <Vocabulary key={cue?.key} initial={cue} say={say} /> : null}
             </div>

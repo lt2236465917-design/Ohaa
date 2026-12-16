@@ -1,6 +1,6 @@
 import { msg, problemOf } from "../../i18n/index.mjs";
 import { apiKeyProblem } from "../../server/providers/index.mjs";
-import { overridingEnv } from "../../storage/settings.mjs";
+import { overridingEnv, patchSettings } from "../../storage/settings.mjs";
 
 // 主窗口改划词翻译的设置：设置里的"译成"，引擎页"划词"那一段的换模型、检测、配自定义服务。
 // 只碰划词自己的几项（lookup.*）和它自己的那把 key（lookupcustom-key.bin），和语音那边的设置、key 不相干（他定的）。
@@ -12,12 +12,14 @@ import { overridingEnv } from "../../storage/settings.mjs";
  * @param {{ check(changes?: object, options?: { apiKey?: string }): Promise<object> }} deps.engine app/lookup/engine.mjs
  * @param {() => object} deps.readSettings 现读设置（resolveSettings 的结果）
  * @param {(name: string, value: string) => { value: string }} deps.save 存一项（storage/settings.mjs 的 saveSetting）；写错了会抛错
- * @param {{ exists(): boolean, save(key: string): void, clear(): void }} deps.customKeys 划词自定义服务的 key（app/keys/key-store.mjs）
+ * @param {(changes: object) => void} [deps.saveMany] 将同一个服务的设置一起写入文件
+ * @param {{ exists(): boolean, save(key: string, persist?: () => void): void, clear(): void }} deps.customKeys 划词自定义服务的 key（app/keys/key-store.mjs）
  * @param {string} deps.customKeyEnv 那把 key 的环境变量：有它时优先，存着的不用
  * @param {Record<string, string | undefined>} deps.env
  * @param {{ info: Function, warn: Function, error: Function }} deps.log
  */
-export function createLookupSetup({ engine, readSettings, save, customKeys, customKeyEnv, env, log }) {
+export function createLookupSetup({ engine, readSettings, save, saveMany, customKeys, customKeyEnv, env, log }) {
+  let revision = 0;
   const customKeySource = () => (env[customKeyEnv]?.trim() ? "env" : customKeys.exists() ? "stored" : null);
 
   /** 存好了：被环境变量盖着的说一句，去掉它才生效 */
@@ -32,9 +34,10 @@ export function createLookupSetup({ engine, readSettings, save, customKeys, cust
   function saveOne(name, value) {
     try {
       const { value: stored } = save(name, value);
+      revision++;
       log.info("lookup_setting_changed", { name, value: stored });
     } catch (error) {
-      log.warn("lookup_setting_rejected", { name, error: String(error?.message ?? error) });
+      log.warn("lookup_setting_rejected", { name });
       return { ok: false, problem: problemOf(error) };
     }
     return saved([name]);
@@ -79,23 +82,43 @@ export function createLookupSetup({ engine, readSettings, save, customKeys, cust
         "lookup.customUrl": String(url).trim(),
         "lookup.customParams": String(params).trim(),
       };
+      const stamp = (settings) => JSON.stringify(Object.keys(changes).map((key) => settings[key]?.value));
+      const initial = readSettings();
+      const before = stamp(initial);
+      if (Object.keys(changes).some((key) => overridingEnv(key, env)) || (typed && customKeySource() === "env"))
+        return { ok: false, problem: msg("plaza.keyForm.environment") };
+      try {
+        const next = patchSettings(initial, changes);
+        const address = initial["lookup.customUrl"].value;
+        if (!typed && address && address !== next["lookup.customUrl"].value)
+          return { ok: false, problem: msg("plaza.keyForm.otherAddress") };
+      } catch (error) {
+        return { ok: false, problem: problemOf(error) };
+      }
+      const at = ++revision;
       const checked = await engine.check(changes, typed ? { apiKey: typed } : {});
       if (!checked.ok) return { ok: false, problem: checked.problem };
-      if (typed) {
-        try {
-          customKeys.save(typed);
-        } catch (error) {
-          log.error("lookup_custom_key_save_failed", { error: String(error?.message ?? error) });
-          return { ok: false, problem: msg("key.notSaved", { reason: problemOf(error) }) };
+      if (revision !== at || before !== stamp(readSettings()))
+        return { ok: false, problem: msg("plaza.keyForm.changed") };
+      try {
+        if (saveMany) {
+          if (typed) customKeys.save(typed, () => saveMany(changes));
+          else saveMany(changes);
+        } else {
+          if (typed) customKeys.save(typed);
+          for (const [setting, value] of Object.entries(changes)) save(setting, value);
         }
+      } catch (error) {
+        log.error("lookup_custom_key_save_failed", { code: error?.code ?? error?.name });
+        return { ok: false, problem: msg("key.notSaved", { reason: problemOf(error) }) };
       }
-      for (const [setting, value] of Object.entries(changes)) save(setting, value);
-      log.info("lookup_custom_saved", { model: name, key_changed: typed !== "", ms: checked.ms });
+      log.info("lookup_custom_saved", { key_changed: typed !== "", ms: checked.ms });
       return saved(Object.keys(changes), { keyTyped: typed !== "" });
     },
 
     /** 删掉划词自定义服务存着的 key */
     forgetCustomKey() {
+      revision++;
       customKeys.clear();
       log.info("lookup_custom_key_removed", {});
       return { ok: true };

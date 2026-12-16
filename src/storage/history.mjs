@@ -3,6 +3,7 @@ import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { LocalizedError, msg } from "../i18n/index.mjs";
 import { dayKey } from "../usage/insights.mjs";
+import { emptyNoticeKey } from "./history-filter.mjs";
 
 // 历史记录和记账。history 表记听写记录，model_calls 表记每次调模型的账。
 // 用 Node 自带的 SQLite：少一个要随 Electron 重新编译的原生模块。
@@ -24,6 +25,8 @@ import { dayKey } from "../usage/insights.mjs";
  * 重跑出来的那几条还在，只是认不出是重跑，统计里会当成又说了一次。
  * 家目录搬过的照 ohaa status 里写的位置换路径。
  */
+// 复用 completed 行原先为空的 error 区分交付待确认、未出字原因。旧客户端仍能查看和复制成品。
+const UNCONFIRMED = "delivery.unconfirmed";
 const MIGRATIONS = [
   `CREATE TABLE history (
      id               TEXT PRIMARY KEY,   -- audio_id
@@ -177,6 +180,9 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
      VALUES (:id, :kind, :status, :refinedText, :sourceText, :outputLanguage, :error, :duration, :audioFile,
              :rerunOf, :createdAt)`,
   );
+  const confirmDelivery = db.prepare(
+    "UPDATE history SET error = NULL WHERE id = ? AND status = 'completed' AND error = ?",
+  );
   const insertCall = db.prepare(
     `INSERT INTO model_calls (audio_id, purpose, provider, model, input_tokens, audio_tokens, cached_tokens,
                               output_tokens, thinking_tokens, cost_usd, latency_ms, created_at)
@@ -206,14 +212,21 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
          AND (created_at, id) < (:beforeTime, :beforeId)
          AND (:query IS NULL OR refined_text LIKE :query ESCAPE '\\'
               OR source_text LIKE :query ESCAPE '\\'
-              OR error LIKE :query ESCAPE '\\')
+              OR (status = 'failed' AND error LIKE :query ESCAPE '\\'))
          AND (:kinds IS NULL OR kind IN (SELECT value FROM json_each(:kinds)))
          AND (:outcome = 'all'
               OR (:outcome = 'issues' AND (status = 'failed' OR refined_text = ''))
+              OR (:outcome = 'unconfirmed' AND status = 'completed' AND error = :unconfirmed)
               OR (:outcome = 'rerun' AND rerun_of IS NOT NULL)
               OR (:outcome = 'text' AND status = 'completed' AND refined_text <> ''))
        ORDER BY created_at DESC, id DESC LIMIT :limit
      ) ${withUsage}`,
+  );
+  // 首页只取最近一次交付是否待核对，不预载文字，划词和历史重跑都不会自动粘贴。
+  const lastDelivery = db.prepare(
+    `SELECT status = 'completed' AND error = ? AS unconfirmed FROM history
+     WHERE kind IN ('dictate', 'translate') AND rerun_of IS NULL
+     ORDER BY created_at DESC, id DESC LIMIT 1`,
   );
   const lastDictation = db.prepare(
     `SELECT refined_text AS text FROM history
@@ -280,8 +293,9 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
   const SLOT_FORMATS = { day: "%Y-%m-%d", hour: "%Y-%m-%d %H" };
   // 每次听写等了模型多久：夹着时间戳重来过的，几次加在一起才是用户等的；本机转写的两跳（local 那一笔加润色那一笔）
   // 也加在一起。按型号分开时各算各的。重跑的不算：没人在等它贴字，挑的又多是长的老录音
+  // 指定时间索引用于今天和本月的请求，避免 SQLite 为了按 audio_id 分组重扫全年调用。
   const totalLatencies = db.prepare(
-    `SELECT sum(latency_ms) AS ms FROM model_calls
+    `SELECT sum(latency_ms) AS ms FROM model_calls INDEXED BY model_calls_created_at
      WHERE purpose = 'dictation' AND audio_id IS NOT NULL AND ${NOT_RERUN} AND created_at >= :since
      GROUP BY audio_id ORDER BY ms`,
   );
@@ -294,6 +308,10 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
   /** 一行记录 → 对外的样子：录音只留文件名；用量没记账是 null，有就几项加在一起，models 是用到的型号 */
   const rowOf = ({ models, calls, inputTokens, outputTokens, costUsd, latencyMs, ...row }) => ({
     ...row,
+    ...(row.status === "completed" && row.error === UNCONFIRMED ? { unconfirmed: true, error: null } : {}),
+    ...(row.status === "completed" && !row.refinedText && emptyNoticeKey(row.error)
+      ? { emptyNotice: emptyNoticeKey(row.error), error: null }
+      : {}),
     audioFile: fileNameOf(row.audioFile),
     usage: calls === 0 ? null : { calls, inputTokens, outputTokens, costUsd, latencyMs, models: models.split(",") },
   });
@@ -302,12 +320,32 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
     /**
      * @param {{ id: string, kind?: string, status: "completed" | "failed", refinedText: string, sourceText?: string | null,
      *   outputLanguage?: string | null, error: string | null, duration: number, audioFile: string | null,
-     *   rerunOf?: string | null, createdAt: string }} entry
+     *   rerunOf?: string | null, pendingDelivery?: boolean, emptyReason?: string | null, createdAt: string }} entry
      *   kind：哪个功能（动作目录的 id），不写是语音输入；sourceText、outputLanguage：翻译的原文和目标语言，不是翻译的不写；
      *   audioFile：录音在录音目录（paths.recordingsDir）里的文件名，没存录音是 null；rerunOf：重跑的，原记录的 id
      */
-    add({ kind = "dictate", sourceText = null, outputLanguage = null, rerunOf = null, ...entry }) {
-      insert.run({ ...entry, kind, sourceText, outputLanguage, rerunOf });
+    add({
+      kind = "dictate",
+      sourceText = null,
+      outputLanguage = null,
+      rerunOf = null,
+      pendingDelivery = false,
+      emptyReason = null,
+      ...entry
+    }) {
+      const reason =
+        entry.status === "completed" && !entry.refinedText && emptyNoticeKey(emptyReason) ? emptyReason : null;
+      insert.run({
+        ...entry,
+        kind,
+        sourceText,
+        outputLanguage,
+        rerunOf,
+        error: pendingDelivery ? UNCONFIRMED : (reason ?? entry.error),
+      });
+    },
+    confirmDelivery(id) {
+      confirmDelivery.run(id, UNCONFIRMED);
     },
     /**
      * 最近的记录，新的在前。每一条带上它的用量 usage：{ calls, inputTokens, outputTokens, costUsd, latencyMs, models }，
@@ -332,6 +370,7 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
           query: likePatternOf(query),
           kinds: kindsParam(kinds),
           outcome,
+          unconfirmed: UNCONFIRMED,
           since,
           until,
           beforeTime: before?.createdAt ?? until,
@@ -346,6 +385,9 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
     get(id) {
       const row = one.get({ id: String(id) });
       return row ? rowOf(row) : null;
+    },
+    lastUnconfirmed() {
+      return Boolean(lastDelivery.get(UNCONFIRMED)?.unconfirmed);
     },
     /** 只在用户明确选择复制时读取，首页不预载口述正文。 */
     latestDictation() {
@@ -398,9 +440,15 @@ export function openHistory(dbPath, { readOnly = false } = {}) {
      * @param {{ since?: string }} [range] 只数这个时刻（ISO 8601）之后的
      */
     usage({ since = "" } = {}) {
-      const latencies = dictationLatencies.all({ since });
-      const latenciesOf = (provider, model) =>
-        latencies.filter((row) => row.provider === provider && row.model === model).map(({ ms }) => ms);
+      // 每种模型不必重新筛全表。查询已按延迟排序，直接归组即可。
+      const latencies = new Map();
+      for (const { provider, model, ms } of dictationLatencies.iterate({ since })) {
+        if (!latencies.has(provider)) latencies.set(provider, new Map());
+        const models = latencies.get(provider);
+        if (!models.has(model)) models.set(model, []);
+        models.get(model).push(ms);
+      }
+      const latenciesOf = (provider, model) => latencies.get(provider)?.get(model) ?? [];
       return {
         ...usageTotals.get({ since }),
         latenciesMs: totalLatencies.all({ since }).map(({ ms }) => ms),

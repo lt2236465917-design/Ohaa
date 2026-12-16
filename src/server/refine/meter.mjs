@@ -3,6 +3,27 @@
 // 回了话但用不了的（被截断、被拦下）也收了钱，照记。没回话的拿不到用量、记不了：连不上的本来就不收钱；
 // 发出去了却等不到回话（超时、断开）的对方可能照样收了钱，只记一条警告。
 
+// 只记固定的 SQLite 故障说明。其它错误可能带有输入或凭据，不把调用栈写进诊断。
+const DATABASE_ERRORS = new Set([
+  "database is locked",
+  "database table is locked",
+  "database or disk is full",
+  "attempt to write a readonly database",
+  "disk I/O error",
+  "unable to open database file",
+  "database disk image is malformed",
+]);
+
+export function recordCall(onCall, log, data) {
+  try {
+    onCall({ ...data, createdAt: new Date().toISOString() });
+  } catch (error) {
+    // 账没记上只是少一笔统计，不能因此把用户的这句话丢掉。
+    const issue = DATABASE_ERRORS.has(error?.message) ? error.message : (error?.code ?? error?.name);
+    log.error("model_call_not_recorded", { audio_id: data.audioId, error: issue });
+  }
+}
+
 /**
  * @param {object} options
  * @param {{ id: string }} options.provider 是哪一家
@@ -53,12 +74,7 @@ export function createMeter({ provider, log, onCall }) {
       cost_usd: usage.costUsd,
       latency_ms: latencyMs,
     });
-    try {
-      onCall({ purpose, audioId, provider: provider.id, ...usage, latencyMs, createdAt: new Date().toISOString() });
-    } catch (error) {
-      // 账没记上只是少一笔统计，不能因此把用户的这句话丢掉
-      log.error("model_call_not_recorded", { audio_id: audioId, error: String(error?.stack ?? error) });
-    }
+    recordCall(onCall, log, { purpose, audioId, provider: provider.id, ...usage, latencyMs });
     return reply;
   };
 }

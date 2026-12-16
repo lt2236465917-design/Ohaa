@@ -87,6 +87,16 @@ function StatCard({ label, value, unit, pct, note }) {
   );
 }
 
+function moveInChart(event) {
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
+  if (!step && event.key !== "Home" && event.key !== "End") return;
+  event.preventDefault();
+  const buttons = [...event.currentTarget.parentElement.querySelectorAll("button:not(:disabled)")];
+  const index =
+    event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1 : buttons.indexOf(event.currentTarget) + step;
+  buttons[index]?.focus();
+}
+
 function Heatmap({ insights, onDay }) {
   const [highlight, setHighlight] = useState(null);
   const [focused, setFocused] = useState(null);
@@ -156,19 +166,7 @@ function Heatmap({ insights, onDay }) {
                   setHighlight(title);
                 }}
                 onBlur={() => setHighlight(null)}
-                onKeyDown={(event) => {
-                  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -1, ArrowDown: 1 }[event.key];
-                  if (!step && event.key !== "Home" && event.key !== "End") return;
-                  event.preventDefault();
-                  const buttons = [...box.current.querySelectorAll("button")];
-                  const index =
-                    event.key === "Home"
-                      ? 0
-                      : event.key === "End"
-                        ? buttons.length - 1
-                        : buttons.indexOf(event.currentTarget) + step;
-                  buttons[index]?.focus();
-                }}
+                onKeyDown={moveInChart}
                 onClick={() => onDay(cell.day)}
               />
             );
@@ -302,6 +300,7 @@ function Spend({ usage }) {
   const [periodName, setPeriodName] = useState("month");
   const [focusKey, setFocusKey] = useState(null);
   const [tipIndex, setTipIndex] = useState(null);
+  const [cursor, setCursor] = useState(null);
   const cardRef = useRef(null);
   const tipRef = useRef(null);
   const period = usage?.[periodName];
@@ -344,6 +343,10 @@ function Spend({ usage }) {
           ? Array.from({ length: Math.ceil(buckets.length / 7) }, (_, week) => week * 7)
           : [...new Set([0, 1, 2, 3, 4].map((part) => Math.round((part * (buckets.length - 1)) / 4)))];
   const peakIndex = peak > 0 ? buckets.findIndex((bucket) => bucket.costUsd === peak) : -1;
+  const tabStop =
+    cursor != null && buckets[cursor] && !buckets[cursor].future
+      ? cursor
+      : buckets.findLastIndex((bucket) => !bucket.future);
   const blankKey = !period.calls
     ? "home.emptyPeriod"
     : period.models.every((row) => row.local)
@@ -396,6 +399,7 @@ function Spend({ usage }) {
               aria-pressed={periodName === id}
               onClick={() => {
                 setPeriodName(id);
+                setCursor(null);
                 setFocusKey(null);
                 setTipIndex(null);
               }}
@@ -406,8 +410,9 @@ function Spend({ usage }) {
         </fieldset>
       </div>
       <div className="spend-chart">
-        <div
-          className="spend-plot"
+        <fieldset
+          className="spend-plot m-0 min-w-0 border-0 p-0"
+          aria-label={t(`periods.${periodName}`)}
           data-focus={focusKey == null ? undefined : ""}
           onPointerMove={(event) => {
             const column = event.target.closest?.(".spend-col");
@@ -422,21 +427,31 @@ function Spend({ usage }) {
         >
           {buckets.map((bucket, index) => {
             const share = focusKey == null || bucket.costUsd <= 0 ? 1 : (bucket.models[focusKey] ?? 0) / bucket.costUsd;
-            const edge = index < 2 ? "start" : index > buckets.length - 3 ? "end" : undefined;
             return (
-              <div
+              <button
+                type="button"
                 key={bucket.start}
                 className="spend-col"
+                aria-label={[spanText(unit, new Date(bucket.start)), !bucket.future && formatUsd(bucket.costUsd)]
+                  .filter(Boolean)
+                  .join(" · ")}
+                disabled={bucket.future}
+                tabIndex={index === tabStop ? 0 : -1}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") setTipIndex(null);
+                  else moveInChart(event);
+                }}
+                onClick={() => setTipIndex(index)}
+                onFocus={() => {
+                  setCursor(index);
+                  setTipIndex(index);
+                }}
+                onBlur={() => setTipIndex(null)}
                 data-index={index}
                 data-active={tipIndex === index ? "" : undefined}
                 data-future={bucket.future ? "" : undefined}
                 data-zero={!bucket.future && bucket.costUsd === 0 ? "" : undefined}
               >
-                {index === peakIndex ? (
-                  <span className="spend-peak" data-edge={edge}>
-                    {formatUsd(peak)}
-                  </span>
-                ) : null}
                 <span
                   className="spend-bar"
                   style={
@@ -449,10 +464,20 @@ function Spend({ usage }) {
                     <span className="spend-bar-part" style={{ height: `${share * 100}%` }} />
                   ) : null}
                 </span>
-              </div>
+              </button>
             );
           })}
-        </div>
+        </fieldset>
+        {peakIndex >= 0 && focusKey == null && (
+          <span
+            className="spend-peak"
+            aria-hidden="true"
+            data-edge={peakIndex < 3 ? "start" : peakIndex >= buckets.length - 3 ? "end" : undefined}
+            style={{ left: `${((peakIndex + 0.5) / buckets.length) * 100}%` }}
+          >
+            {formatUsd(peak)}
+          </span>
+        )}
         {trend ? (
           <svg className="spend-trend" viewBox={`0 0 ${trend.width} 100`} preserveAspectRatio="none" aria-hidden="true">
             <path className="spend-trend-halo" d={trend.d} />
@@ -626,14 +651,32 @@ function Overview({ insights, onNavigate }) {
   );
 }
 
-export function Home({ setup, onNavigate, onSettings, onFix }) {
-  const { insights, usage, error, retry } = useHistoryData();
+export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice }) {
+  const { insights, usage, error, retry, unconfirmed } = useHistoryData();
   const first = insights?.activeDays === 0;
   return (
     <section aria-labelledby="home-title">
-      <PageHeader id="home-title" title={t("home.title")} />
+      <PageHeader
+        id="home-title"
+        title={t("home.title")}
+        tools={
+          unconfirmed ? (
+            <Button variant="outline" size="sm" onClick={() => onNavigate("history", { outcome: "unconfirmed" })}>
+              {t("history.findLast")}
+            </Button>
+          ) : null
+        }
+      />
       <div className="insights">
-        <DictationStatus setup={setup} first={first} onNavigate={onNavigate} onSettings={onSettings} onFix={onFix} />
+        <DictationStatus
+          practice={practice}
+          setup={setup}
+          first={first}
+          onNavigate={onNavigate}
+          onSettings={onSettings}
+          onEngine={onEngine}
+          onFix={onFix}
+        />
         {error ? <Retry message={error} onRetry={retry} /> : null}
         {!insights && !error ? <Loading /> : null}
         {first ? (

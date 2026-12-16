@@ -14,58 +14,99 @@ const MIME_TYPE = "audio/webm;codecs=opus";
  * @param {(level: number) => void} handlers.onLevel 0–1 的瞬时音量，每 50 ms 一次（悬浮条的声波按这个节奏起波）
  * @param {(error: Error) => void} handlers.onError 录音中途出错
  */
-export async function startRecording({ onChunk, onLevel, onError }) {
+export async function startRecording({ onChunk, onLevel, onError, signal }) {
+  signal?.throwIfAborted();
   const stream = await openMicrophone();
-  const recorder = new MediaRecorder(stream, { mimeType: MIME_TYPE, audioBitsPerSecond: 32_000 });
+  const tracks = stream.getTracks();
   const chunks = [];
-  let cancelled = false;
+  let meter;
+  let recorder;
+  let released = false;
+  let stopping = null;
+  let timeout;
 
-  recorder.addEventListener("dataavailable", (event) => {
-    if (cancelled || event.data.size === 0) return;
-    chunks.push(event.data);
-    onChunk(event.data);
-  });
-  recorder.addEventListener("error", (event) => {
-    if (!cancelled) {
-      const reason = event.error?.message ?? msg("common.unknownReason");
-      onError(new LocalizedError(msg("bar.recordError", { reason })));
+  function release() {
+    if (released) return;
+    released = true;
+    clearTimeout(timeout);
+    signal?.removeEventListener("abort", cancel);
+    meter?.stop();
+    for (const track of tracks) {
+      track.removeEventListener("ended", ended);
+      track.stop();
     }
-  });
+  }
 
-  // 音量：给界面一点反馈，也用来发现"麦克风完全没信号"（设备被静音、选错了输入）
-  const meter = meterLevels(stream, onLevel);
-  const release = () => {
-    meter.stop();
-    for (const track of stream.getTracks()) track.stop();
-  };
+  function cancel() {
+    if (released) return;
+    release();
+    stopping?.reject(new DOMException("Recording cancelled", "AbortError"));
+  }
+
+  function fail(error) {
+    if (released) return;
+    release();
+    if (stopping) stopping.reject(error);
+    else onError(error);
+  }
+
+  function ended() {
+    fail(new LocalizedError(msg("bar.micStopped")));
+  }
 
   const startedAt = performance.now();
-  recorder.start(CHUNK_MS);
+  try {
+    signal?.throwIfAborted();
+    recorder = new MediaRecorder(stream, { mimeType: MIME_TYPE, audioBitsPerSecond: 32_000 });
+    recorder.addEventListener("dataavailable", (event) => {
+      if (released || !event.data.size) return;
+      chunks.push(event.data);
+      try {
+        onChunk(event.data, { final: stopping !== null });
+      } catch (error) {
+        fail(error);
+      }
+    });
+    recorder.addEventListener("error", (event) => {
+      const reason = event.error?.name ?? msg("common.unknownReason");
+      fail(new LocalizedError(msg("bar.recordError", { reason })));
+    });
+    recorder.addEventListener(
+      "stop",
+      () => {
+        if (released) return;
+        if (!stopping) return ended();
+        release();
+        stopping.resolve({
+          blob: new Blob(chunks, { type: MIME_TYPE }),
+          durationSeconds: (performance.now() - startedAt) / 1000,
+          hadSignal: meter.hadSignal(),
+        });
+      },
+      { once: true },
+    );
+    for (const track of tracks) track.addEventListener("ended", ended, { once: true });
+    signal?.addEventListener("abort", cancel, { once: true });
+    meter = meterLevels(stream, onLevel);
+    recorder.start(CHUNK_MS);
+  } catch (error) {
+    release();
+    throw error;
+  }
 
   return {
-    /** 结束录音。最后一块会先经 onChunk 交出去，然后这里才返回 */
     stop() {
-      return new Promise((resolve) => {
-        recorder.addEventListener(
-          "stop",
-          () => {
-            release();
-            resolve({
-              blob: new Blob(chunks, { type: MIME_TYPE }),
-              durationSeconds: (performance.now() - startedAt) / 1000,
-              hadSignal: meter.hadSignal(),
-            });
-          },
-          { once: true },
-        );
-        recorder.stop();
+      if (released || stopping) return Promise.reject(new DOMException("Recording ended", "AbortError"));
+      return new Promise((resolve, reject) => {
+        stopping = { resolve, reject };
+        timeout = setTimeout(ended, 2500);
+        try {
+          recorder.stop();
+        } catch (error) {
+          fail(error);
+        }
       });
     },
-    /** 丢弃这次录音，已经录下的不再交出去 */
-    cancel() {
-      cancelled = true;
-      if (recorder.state !== "inactive") recorder.stop();
-      release();
-    },
+    cancel,
   };
 }

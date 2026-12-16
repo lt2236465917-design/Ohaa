@@ -1,5 +1,5 @@
 import { LocalizedError, msg } from "../../i18n/index.mjs";
-import { downsample, encodeWav, mixDown, SPEECH_SAMPLE_RATE } from "./pcm.mjs";
+import { createSpeechBuffer, downsample, encodeWav, mixDown, SPEECH_SAMPLE_RATE } from "./pcm.mjs";
 
 // 把录音换成别家模型收的格式。悬浮条录的 Opus 装在 WebM 里。
 // Gemini 直接收 WebM 和 Ogg，用不到这里；OpenAI 只收 wav 和 mp3（实测，别的格式回 400）。
@@ -52,4 +52,54 @@ export async function toSpeech(audio, mimeType, decoders = DECODERS) {
  */
 export async function toWav(audio, mimeType) {
   return { audio: encodeWav(await toSpeech(audio, mimeType), SPEECH_SAMPLE_RATE), mimeType: "audio/wav" };
+}
+
+// 只用于同一次录音不断追加的 WebM 快照，调用方把预览和正式解码排在同一队列。
+// 普通单块录音不创建它。任一步失败则停用缓存，完整音频仍由原来的解码路径处理。
+export function createSpeechStream(mimeType) {
+  if (mimeType !== "audio/webm") return null;
+  let cursor = 0;
+  let pcm = createSpeechBuffer();
+  let decoder = null;
+  let busy = false;
+  function close() {
+    pcm = null;
+    if (!busy && decoder) {
+      const current = decoder;
+      decoder = null;
+      try {
+        current.free();
+      } catch {
+        // 已断开的预览不能让连接关闭或已完成的整段识别再次失败。
+      }
+    }
+  }
+  return {
+    close,
+    async read(bytes, limit = Infinity) {
+      if (!pcm || busy) return null;
+      busy = true;
+      try {
+        if (!decoder) {
+          const { decoder: open } = await import("@audio/decode-webm");
+          decoder = await open();
+          if (!pcm) return null;
+        }
+        if (bytes.length < cursor) throw new Error("Audio snapshot is incomplete");
+        if (bytes.length > cursor) {
+          const data = await decoder.decode(bytes.subarray(cursor));
+          pcm?.append(data);
+          cursor = bytes.length;
+        }
+        if (limit === Infinity && pcm) pcm.append(await decoder.flush());
+        return pcm?.read(limit) ?? null;
+      } catch {
+        close();
+        return null;
+      } finally {
+        busy = false;
+        if (!pcm || limit === Infinity) close();
+      }
+    },
+  };
 }

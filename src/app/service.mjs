@@ -62,8 +62,14 @@ export async function startService({
     );
   /** 通过了验证、正在用的那一个；没有 key 时是 null */
   let refiner = null;
-  /** 换过几次路线（setRoute）：验 key 的途中换过，那一把是按旧路线验的，不装 */
-  let switches = 0;
+  // 录音从按键这一刻就属于当时的路线。换服务或凭据后，旧音频不能交给新的接收方。
+  let configuration = new AbortController();
+  let reservation = null;
+  let keyAttempt = 0;
+  function invalidate() {
+    configuration.abort(new LocalizedError(msg("voice.routeChanged")));
+    configuration = new AbortController();
+  }
   /** 录音时要不要在悬浮条上显示暂定文字（设置里的 livePreview）。改设置不用重启，下一次录音就按新的来 */
   let livePreview = initialLivePreview;
 
@@ -145,7 +151,7 @@ export async function startService({
       },
       (error) => {
         if (loading !== job) return;
-        log.error("local_model_failed", { model, error: String(error?.stack ?? error) });
+        log.error("local_model_failed", { model, error: error?.code ?? error?.name });
         setLocal({ state: "failed", model, problem: msg("local.modelFailed", { reason: problemOf(error) }) });
       },
     );
@@ -173,13 +179,19 @@ export async function startService({
 
   /** 交给本地转写链路的转写器：模型还没装好时说清是怎么回事，不让这次听写干等。用户词典随 options 原样转过去 */
   const transcriber = {
+    get modelId() {
+      return route.transcriber;
+    },
     async transcribe(samples, options) {
+      options?.signal?.throwIfAborted();
       // 按需装载的开口时就开始装了（prepare），这里等它装完；没装上的 loadLocal 已经记了日志、换成 failed，下面照常报。
-      // 说完时还没装着的（开口时还没下载完、开口时那次没装上）这时再装一次
+      // 录音途中才下载好或已经释放的，在停口时补装。开口装载失败则保留本次错误，
+      // 不因失败和最后一帧的先后次序不同而再次启动同一模型。
       if (releaseMs !== null) {
-        loadOnDemand();
+        if (local.state === "idle") loadOnDemand();
         if (loading && !loading.transcriber) await Promise.allSettled([loading.ready]);
       }
+      options?.signal?.throwIfAborted();
       if (loading?.transcriber) return loading.transcriber.transcribe(samples, options);
       const view = localView();
       if (view.state === "missing" && view.total) {
@@ -236,6 +248,16 @@ export async function startService({
     // 页面的每条消息都算动静：录音时每三秒一块音频，比最短的一分钟空闲短得多；取消了就不再有消息，到点自然释放
     onActivity: () => restartIdleTimer(),
     refiner: {
+      allowWindowContext(audioId) {
+        if (!reservation) return true;
+        return reservation.audioId === audioId && !reservation.signal.aborted && reservation.allowContext();
+      },
+      routeSignal(audioId) {
+        // 只有桌面端预先登记录音。上一轮的连接迟到时不能借用下一轮的路线。
+        if (!reservation) return configuration.signal;
+        if (reservation.audioId === audioId) return reservation.signal;
+        return AbortSignal.abort(new LocalizedError(msg("voice.superseded")));
+      },
       async refine(audio, options) {
         if (!refiner) throw noKey();
         // 整理里有本机转写，整理完才开始算空闲
@@ -252,11 +274,14 @@ export async function startService({
        * 开口时先做的准备：按需装载的本机模型这时开始装（不等它，说完整理时再等），Gemini 建提示词缓存（带着词典）。
        * 还没有 key 时只装模型
        */
-      async prepare(options) {
-        loadOnDemand();
+      async prepare({ initial, ...options }) {
+        if (initial) loadOnDemand();
         await refiner?.prepare?.(options);
       },
       // 服务端只看这个是不是函数：预览关着、或者这条路线做不了时，连排都不排
+      get createPreviewStream() {
+        return refiner?.createPreviewStream;
+      },
       get preview() {
         return livePreview && typeof refiner?.preview === "function" ? preview : null;
       },
@@ -265,6 +290,16 @@ export async function startService({
 
   return {
     url: `ws://127.0.0.1:${server.port}${WS_PATH}`,
+
+    reserveRecording(audioId, allowContext = () => false) {
+      reservation?.owner.abort();
+      const owner = new AbortController();
+      reservation = { audioId, owner, allowContext, signal: AbortSignal.any([configuration.signal, owner.signal]) };
+    },
+
+    releaseRecording(audioId) {
+      if (reservation?.audioId === audioId) reservation.owner.abort();
+    },
 
     get ready() {
       return refiner !== null;
@@ -321,7 +356,7 @@ export async function startService({
      * @returns {Promise<{ verified: boolean, stale?: true }>} verified 为 false 表示先用着、还没验证
      */
     async useKey(apiKey, { allowUnverified = false, keys } = {}) {
-      const at = switches;
+      const at = ++keyAttempt;
       const candidate = await build(route, apiKey, keys);
       let verified = true;
       try {
@@ -330,7 +365,8 @@ export async function startService({
         if (!allowUnverified || error.kind !== "unavailable") throw error;
         verified = false;
       }
-      if (switches !== at) return { verified, stale: true };
+      if (keyAttempt !== at) return { verified, stale: true };
+      invalidate();
       refiner = candidate;
       missing = null;
       return { verified };
@@ -341,10 +377,12 @@ export async function startService({
      * 新路线要的 key 由 key 管理去找、去装（useKey），装上之前听写时说缺什么，和启动时一样。
      * 本地模型跟着新路线走：没下载的停在 missing，下好了自己装上
      * @param {object} nextRoute
+     * @param {object | null} [checked] 同一条路线刚由 probe 验证通过的实例
      */
-    setRoute(nextRoute) {
-      switches += 1;
-      refiner = null;
+    setRoute(nextRoute, checked = null) {
+      keyAttempt++;
+      invalidate();
+      refiner = checked;
       missing = null;
       log.info("route_switched", { from: describeRoute(route), to: describeRoute(nextRoute) });
       route = nextRoute;
@@ -365,8 +403,15 @@ export async function startService({
         throw new Error(`第一跳 ${route.transcriber} → ${model} 涉及云端模型，要整条路线重换（setRoute）`);
       }
       // 同一个、也好好的：不用动。上次没装上的话照样往下走，再装一次
-      if (model === route.transcriber && local.state !== "failed") return;
+      if (model === route.transcriber) {
+        if (local.state !== "failed") return;
+        if (releaseMs !== null) {
+          loadOnDemand();
+          return;
+        }
+      }
       log.info("transcriber_switched", { from: route.transcriber, to: model, retry: model === route.transcriber });
+      invalidate();
       route = { ...route, transcriber: model };
       followRoute();
     },
@@ -382,11 +427,12 @@ export async function startService({
     async checkTranscriber(model, samples) {
       let transcriber;
       let loadMs = null;
+      if (loading?.model === model && local.state === "failed") loadLocal(model);
       if (loading?.model === model) {
         transcriber = loading.transcriber ?? (await loading.ready);
       } else {
         const startedAt = performance.now();
-        transcriber = await startLocal({ modelId: model, modelsDir, log });
+        transcriber = await startLocal({ modelId: model, modelsDir, log, acceleration });
         loadMs = Math.round(performance.now() - startedAt);
       }
       // 用的是装着的那个时，检查途中不能被空闲释放
@@ -420,7 +466,19 @@ export async function startService({
      *   audioId?: string | null, vocabulary?: readonly string[] }} options
      * @returns {Promise<{ text: string, source: string | null }>}
      */
-    async refineOnce({ route: tried, keys = {}, audio, task, mimeType, audioId = null, vocabulary = [] }) {
+    async refineOnce({
+      route: tried,
+      keys = {},
+      audio,
+      task,
+      mimeType,
+      audioId = null,
+      vocabulary = [],
+      signal: owner,
+    }) {
+      const routeSignal = configuration.signal;
+      const signal = owner ? AbortSignal.any([routeSignal, owner]) : routeSignal;
+      signal.throwIfAborted();
       const borrowed = usesLocalModel(route) && route.transcriber === tried.transcriber;
       const temporary =
         usesLocalModel(tried) && !borrowed
@@ -431,8 +489,20 @@ export async function startService({
         clearTimeout(idleTimer);
       }
       try {
+        signal.throwIfAborted();
+        // 重跑没有录音阶段。用户明确发起的一次重跑也可以重试装载。
+        if (borrowed) loadOnDemand();
         const refiner = await build(tried, keys[keyVendorOf(tried)?.id], keys, temporary ?? transcriber);
-        return await refiner.refine(audio, { task, mimeType, audioId, vocabulary });
+        signal.throwIfAborted();
+        const result = await refiner.refine(audio, {
+          task,
+          mimeType,
+          audioId,
+          vocabulary,
+          ...(owner || borrowed ? { signal } : {}),
+        });
+        signal.throwIfAborted();
+        return result;
       } finally {
         temporary?.dispose();
         if (borrowed) {
@@ -453,7 +523,9 @@ export async function startService({
      * @param {{ route: object, apiKey: string, keys?: Record<string, string> }} options keys 同 useKey
      */
     async probe({ route: tried, apiKey, keys }) {
-      await (await build(tried, apiKey, keys)).warmUp();
+      const candidate = await build(tried, apiKey, keys);
+      await candidate.warmUp();
+      return candidate;
     },
 
     /**
@@ -461,11 +533,15 @@ export async function startService({
      * @param {{ missing?: { id: string, name: string } }} [options]
      */
     forgetKey({ missing: vendor = null } = {}) {
+      keyAttempt++;
+      invalidate();
       refiner = null;
       missing = vendor;
     },
 
     async close() {
+      keyAttempt++;
+      invalidate();
       releaseLocal();
       await server.close();
     },

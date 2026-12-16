@@ -311,6 +311,17 @@ export function createScene(host, { platform, chords }) {
     async play(feature, { onPress = () => {} } = {}) {
       const ticket = ++run;
       show(feature);
+      if (reduced.matches) {
+        if (feature === "lookup") {
+          selection.style.backgroundSize = "100% 100%";
+          host.dataset.phase = "card";
+          toCard({ type: "show", phase: "done", language: HOME, text: t("onboarding.scene.lookup.wrote") });
+        } else {
+          host.dataset.phase = "written";
+          slot("typed").textContent = t(`onboarding.scene.${feature}.wrote`);
+        }
+        return true;
+      }
       try {
         if (feature === "lookup") await playLookup(ticket, onPress);
         else await playVoice(feature, ticket, onPress);

@@ -1,22 +1,25 @@
 import { Check, CircleCheck, CircleX, Cloud, Laptop, LoaderCircle, Workflow } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
-import AIModelSelector from "@/components/kokonut/ai-model-selector";
+import { EnginePicker } from "@/components/engine-picker";
 import { Loading } from "@/components/load-state";
+import { RemoveButton } from "@/components/remove-button";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/form";
+import { ChoiceSelect, Input, Label } from "@/components/ui/form";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
 import { localItems, locateLookup, locateRole, modelsForLookup, modelsForRole, voiceRoles } from "@/lib/engine-models";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
 import { useSubmission } from "@/lib/use-submission";
 import { PageHeader } from "@/shell";
+import { chordsText } from "../../../../hotkeys/chord.mjs";
+import { normalizeBaseUrl } from "../../../../server/chat/vendors.mjs";
 import { itemName, MODE_ORDER, modeName, roleName } from "../../../hub/engine/plaza-view.mjs";
 import { needText } from "../../../hub/route-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 
 const MODE_ICONS = { native: Cloud, private: Laptop, local: Workflow };
 
-function ModeCard({ mode, selected, disabled, onChoose }) {
+function ModeCard({ mode, selected, disabled, onChoose, custom }) {
   const Icon = MODE_ICONS[mode];
   return (
     <button type="button" className="mode-card" aria-pressed={selected} disabled={disabled} onClick={onChoose}>
@@ -30,7 +33,9 @@ function ModeCard({ mode, selected, disabled, onChoose }) {
         ) : null}
       </span>
       <span className="text-xs leading-relaxed">{t(`plaza.modeDesc.${mode}`)}</span>
-      <span className="text-xs leading-relaxed text-muted-foreground">{t(`plaza.modeFacts.${mode}`)}</span>
+      <span className="text-xs leading-relaxed text-muted-foreground">
+        {t(custom ? "plaza.modeFacts.custom" : `plaza.modeFacts.${mode}`)}
+      </span>
     </button>
   );
 }
@@ -45,9 +50,19 @@ function CheckModel({ check, disabled, local = false }) {
       setResult(null);
       setResult(await attempt(check));
     });
+  const checked = result?.ok ? result.result : null;
+  const metrics =
+    checked &&
+    [
+      checked.backend,
+      Number.isFinite(checked.transcribeMs ?? checked.ms) &&
+        t("plaza.files.measured", { ms: Math.round(checked.transcribeMs ?? checked.ms) }),
+    ]
+      .filter(Boolean)
+      .join(" · ");
   const label = busy ? "running" : !result ? "run" : result.ok ? "ok" : "again";
   return (
-    <div className="flex max-w-[46%] flex-col items-end gap-1">
+    <div className="engine-check flex min-w-0 flex-col items-end gap-1">
       <Button
         size="sm"
         variant="secondary"
@@ -63,11 +78,17 @@ function CheckModel({ check, disabled, local = false }) {
       </Button>
       <span
         role="status"
-        className={result && !result.ok ? "text-right text-xs wrap-anywhere text-destructive" : "sr-only"}
+        className={
+          result && !result.ok
+            ? "text-right text-xs wrap-anywhere text-destructive"
+            : metrics
+              ? "text-right text-xs wrap-anywhere text-muted-foreground"
+              : "sr-only"
+        }
       >
         {result
           ? result.ok
-            ? t("plaza.check.ok")
+            ? metrics || t("plaza.check.ok")
             : [t("plaza.check.fail"), problemText(result.problem)].filter(Boolean).join(" · ")
           : ""}
       </span>
@@ -77,9 +98,10 @@ function CheckModel({ check, disabled, local = false }) {
 
 export function Engine({ setup, say, refresh, engineCue }) {
   const [section, setSection] = useState("voice");
-  const [via, setVia] = useState({});
-  const [lookupVia, setLookupVia] = useState({});
+  const [credentials, setCredentials] = useState(0);
+  const credentialChanged = () => setCredentials((value) => value + 1);
   const [keysOpen, setKeysOpen] = useState(false);
+  const [returnAfterSave, setReturnAfterSave] = useState(false);
   const [openKey, setOpenKey] = useState(null);
   const [presetsOpen, setPresetsOpen] = useState(false);
   const [customOpen, setCustomOpen] = useState(false);
@@ -90,6 +112,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
     if (engineCue.section === "lookup" || engineCue.section === "voice") setSection(engineCue.section);
     if (engineCue.presets) setPresetsOpen(true);
     if (engineCue.keys) {
+      setReturnAfterSave(true);
       setKeysOpen(true);
       if (engineCue.platform) setOpenKey(engineCue.platform);
     }
@@ -134,20 +157,32 @@ export function Engine({ setup, say, refresh, engineCue }) {
     });
   }
 
+  function changeFile(item) {
+    return guard(async () => {
+      const result = await attempt(() =>
+        item.download ? window.ohaa.cancelDownload(item.choice) : window.ohaa.downloadModel(item.choice),
+      );
+      if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+      else if (item.download) say(t("plaza.toast.canceled"));
+      await refresh();
+    });
+  }
+
   async function applyRole(role, selection) {
-    const found = locateRole(plaza, role, selection.model, via, selection.effort);
+    const found = locateRole(plaza, role, selection.model, {}, selection.effort);
     if (!found) return;
-    setVia(found.via);
     const { group, item, view } = found;
     const blocker = view.blocker(role, group, item);
     if (group.kind === "custom" && blocker === "custom") {
       setOpenKey("custom");
+      setReturnAfterSave(true);
       setKeysOpen(true);
       return;
     }
     if (blocker === "downloading") return;
     if (blocker === "key") {
       setOpenKey(view.viaOf(role, group));
+      setReturnAfterSave(true);
       setKeysOpen(true);
       return;
     }
@@ -155,22 +190,11 @@ export function Engine({ setup, say, refresh, engineCue }) {
       say(t("plaza.detail.notOnChannel", { platform: view.channelName(group, view.viaOf(role, group)) }));
       return;
     }
-    if (blocker === "download") {
-      await guard(async () => {
-        const result = await attempt(() => window.ohaa.downloadModel(item.choice));
-        if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-        else say(t("plaza.actions.download", { size: `${Math.round((item.bytes ?? 0) / 1e6)} MB` }));
-        await refresh();
-      });
-      return;
-    }
+    if (blocker === "download") return changeFile(item);
     if (view.isChosen(role, group, item)) return;
     const choice = view.choiceOf(role, group, item);
     if (!choice) return;
-    const mode = view.modeFor(role, group);
-    const setting = view.settingFor(role, group);
-    const switching = plaza.mode !== mode;
-    if (switching && !setup.switchable) {
+    if (!setup.switchable || view.modeFor(role, group) !== plaza.mode) {
       say(t("home.mode.locked"));
       return;
     }
@@ -178,20 +202,22 @@ export function Engine({ setup, say, refresh, engineCue }) {
     const extra = group.kind === "custom" ? view.customExtra() : {};
     await guard(async () => {
       const result = await attempt(() => {
-        if (switching)
-          return window.ohaa.setMode(mode, { [setting === "native" ? "model" : setting]: choice, ...extra });
         if (role === "native") return window.ohaa.setModel(choice);
         if (role === "transcribe") return window.ohaa.setTranscriber(choice);
         return window.ohaa.setPolish(choice, extra);
       });
       if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
       else if (result.result?.note) say(t.text(result.result.note));
-      else
-        say(
-          switching
-            ? t("plaza.toast.switchedWith", { mode: modeName(mode), model: name })
-            : t("plaza.toast.enabled", { model: name }),
-        );
+      else say(t("plaza.toast.enabled", { model: name }));
+      await refresh();
+    });
+  }
+
+  async function setLookupTo(language) {
+    await guard(async () => {
+      const result = await attempt(() => window.ohaa.setLookupTo(language));
+      if (!result.ok) say(t("preferences.lookupFailed", { reason: problemText(result.problem) }));
+      else if (result.result?.note) say(t.text(result.result.note));
       await refresh();
     });
   }
@@ -201,13 +227,13 @@ export function Engine({ setup, say, refresh, engineCue }) {
       setCustomOpen(true);
       return;
     }
-    const found = locateLookup(setup, selection.model, lookupVia, selection.effort);
+    const found = locateLookup(setup, selection.model, {}, selection.effort);
     if (!found) return;
-    setLookupVia(found.via);
     const { group, item, view } = found;
     const blocker = view.blocker(group, item);
     if (blocker === "key") {
       setOpenKey(view.viaOf(group));
+      setReturnAfterSave(true);
       setKeysOpen(true);
       return;
     }
@@ -233,7 +259,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
   }
 
   function checkRole(role) {
-    const pack = modelsForRole(plaza, role, via);
+    const pack = modelsForRole(plaza, role);
     const spot = pack.view.chosenSpot(role);
     if (!spot) return;
     const choice = pack.view.choiceOf(role, spot.group, spot.item);
@@ -272,7 +298,14 @@ export function Engine({ setup, say, refresh, engineCue }) {
             <Button disabled={busy} variant="secondary" onClick={() => setPresetsOpen(true)}>
               {t("presets.trigger")}
             </Button>
-            <Button disabled={busy} variant="secondary" onClick={() => setKeysOpen(true)}>
+            <Button
+              disabled={busy}
+              variant="secondary"
+              onClick={() => {
+                setReturnAfterSave(false);
+                setKeysOpen(true);
+              }}
+            >
               {t("plaza.keys.trigger", { done: configured, total: plaza.platforms.length })}
             </Button>
           </>
@@ -280,12 +313,13 @@ export function Engine({ setup, say, refresh, engineCue }) {
       />
       {section === "voice" ? (
         <div className="flex flex-col gap-3.5">
-          <fieldset className="m-0 grid grid-cols-3 gap-3 border-0 p-0" aria-label={t("plaza.columns.modes")}>
+          <fieldset className="mode-list m-0 grid grid-cols-3 gap-3 border-0 p-0" aria-label={t("plaza.columns.modes")}>
             {MODE_ORDER.map((mode) => (
               <ModeCard
                 key={mode}
                 mode={mode}
                 selected={plaza.mode === mode}
+                custom={mode === "local" && plaza.chosen.polish.startsWith("custom/")}
                 disabled={busy || (!setup.switchable && plaza.mode !== mode)}
                 onChoose={() => switchMode(mode)}
               />
@@ -293,27 +327,24 @@ export function Engine({ setup, say, refresh, engineCue }) {
           </fieldset>
           {!setup.switchable ? <p className="text-sm text-muted-foreground">{t("home.mode.locked")}</p> : null}
           {voiceRoles(plaza.mode).map((role, index) => {
-            const pack = modelsForRole(plaza, role, via);
+            const pack = modelsForRole(plaza, role);
             if (pack.options.length === 0) return null;
             // 选定那项差什么（没下载 / 没密钥 / 自定义没配好），差就在选择器下面给一行能直接处理的提示
-            const chosen = pack.value ? locateRole(plaza, role, pack.value.model, via, pack.value.effort) : null;
+            const chosen = pack.value ? locateRole(plaza, role, pack.value.model, {}, pack.value.effort) : null;
             const blocker = chosen ? chosen.view.blocker(role, chosen.group, chosen.item) : null;
             return (
               <div key={role} className="card">
                 <h2 className="mb-2 text-sm font-medium">{t(CARD_TITLE[plaza.mode]?.[role]) || roleName(role)}</h2>
-                <div className="flex items-center gap-3">
-                  <div className="min-w-0 flex-1" inert={busy}>
-                    <AIModelSelector
-                      models={pack.options}
-                      value={pack.value ?? undefined}
-                      onChange={(selection) => applyRole(role, selection)}
-                      effortLabel={t("plaza.channel.label")}
-                      modelLabel={t("plaza.modelLabel")}
-                      placement="down"
-                    />
-                  </div>
+                <div className="engine-select-row">
+                  <EnginePicker
+                    pack={pack}
+                    onChange={(selection) => applyRole(role, selection)}
+                    disabled={busy || !setup.switchable}
+                    label={t(CARD_TITLE[plaza.mode]?.[role]) || roleName(role)}
+                    fallback={pack.view.chosenOf(role)}
+                  />
                   <CheckModel
-                    key={JSON.stringify([plaza.mode, role, pack.value, blocker])}
+                    key={JSON.stringify([credentials, plaza.mode, role, pack.value, blocker])}
                     local={chosen?.group?.kind === "local"}
                     check={() => checkRole(role)}
                     disabled={busy || !chosen || Boolean(blocker)}
@@ -322,20 +353,38 @@ export function Engine({ setup, say, refresh, engineCue }) {
                 {index === 0 && wayProblem ? (
                   <p className="mt-2 text-xs text-muted-foreground">{t.text(wayProblem)}</p>
                 ) : null}
-                <BlockerNotice blocker={blocker} item={chosen?.item} onAct={() => applyRole(role, pack.value)} />
+                <BlockerNotice
+                  blocker={blocker}
+                  busy={busy}
+                  changeFile={changeFile}
+                  item={chosen?.item}
+                  onAct={() => applyRole(role, pack.value)}
+                />
                 <ModelFacts role={role} view={pack.view} />
               </div>
             );
           })}
-          <LocalModels plaza={plaza} say={say} refresh={refresh} />
+          <LocalModels
+            plaza={plaza}
+            say={say}
+            refresh={refresh}
+            busy={busy}
+            changeFile={changeFile}
+            activateModel={
+              setup.switchable && plaza.mode !== "native"
+                ? (item) => applyRole("transcribe", { model: item.choice, effort: item.backend || "local" })
+                : null
+            }
+          />
         </div>
       ) : (
         <div className="flex flex-col gap-3.5">
           <LookupSection
             setup={setup}
-            lookupVia={lookupVia}
+            credentials={credentials}
             onChange={applyLookup}
             onCustom={() => setCustomOpen(true)}
+            onLanguage={setLookupTo}
             busy={busy}
           />
         </div>
@@ -348,7 +397,12 @@ export function Engine({ setup, say, refresh, engineCue }) {
           say={say}
           refresh={refresh}
           onOpenChange={setKeysOpen}
+          returnAfterSave={returnAfterSave}
           onPlatform={setOpenKey}
+          onSaved={(platform) => {
+            credentialChanged();
+            if (platform && returnAfterSave === "preset") setPresetsOpen(true);
+          }}
         />
       )}
       <PresetsDialog
@@ -357,63 +411,112 @@ export function Engine({ setup, say, refresh, engineCue }) {
         say={say}
         refresh={refresh}
         onOpenChange={setPresetsOpen}
+        changeFile={changeFile}
+        transferBusy={busy}
         onKey={(id) => {
           setPresetsOpen(false);
           setOpenKey(id);
+          setReturnAfterSave("preset");
           setKeysOpen(true);
         }}
       />
-      {customOpen && <CustomLookupDialog open setup={setup} say={say} refresh={refresh} onOpenChange={setCustomOpen} />}
+      {customOpen && (
+        <CustomLookupDialog
+          open
+          setup={setup}
+          say={say}
+          refresh={refresh}
+          onOpenChange={setCustomOpen}
+          onSaved={credentialChanged}
+        />
+      )}
     </section>
   );
 }
 
-/** 细进度条：本机模型/选定项下载时共用 */
+function fileSize(bytes) {
+  return `${Math.max(1, Math.round((bytes ?? 0) / 1e6))} MB`;
+}
+
 function DownloadProgress({ download }) {
   const percent = download?.total ? Math.min(100, Math.floor((download.received / download.total) * 100)) : 0;
+  const value = percent === 100 ? t("plaza.files.verifying") : `${percent}%`;
   return (
-    <span className="flex items-center gap-3">
+    <span className="inline-flex min-w-0 items-center gap-2 text-xs text-muted-foreground tabular-nums">
       <span
         role="progressbar"
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent}
+        aria-valuetext={value}
         aria-label={t("plaza.state.downloading")}
-        className="h-1 w-24 overflow-hidden rounded-full bg-[var(--fill-strong)]"
+        className="h-1.5 w-24 overflow-hidden rounded-full bg-[var(--fill-strong)]"
       >
         <span className="block h-full rounded-full bg-[var(--primary)]" style={{ width: `${percent}%` }} />
       </span>
-      <span className="w-9 text-right text-xs text-muted-foreground tabular-nums">{percent}%</span>
+      {value}
     </span>
   );
 }
 
-/** 选定那项还差什么的一行：左边 muted 说明，右边一键处理（下载 / 配密钥 / 配自定义）；下载中只给进度 */
-const BLOCKER_TEXT = {
-  download: "plaza.state.notDownloaded",
-  key: "plaza.notice.noKey",
-  custom: "plaza.notice.custom",
-};
-const BLOCKER_ACTION = { key: "plaza.actions.configureKey", custom: "plaza.actions.configure" };
+function FileAction({ item, busy, changeFile }) {
+  const { problem, download, partial, bytes } = item;
+  const failure = problemText(problem);
+  const size = fileSize(bytes);
+  const label = download
+    ? t("plaza.actions.cancel")
+    : partial
+      ? t("plaza.files.resume")
+      : problem
+        ? t("plaza.files.retry")
+        : t("plaza.actions.download", { size });
+  return (
+    <div className="file-action">
+      {download ? (
+        <DownloadProgress download={download} />
+      ) : (
+        <div className="min-w-0 text-xs text-muted-foreground">
+          {failure &&
+            (failure.length > 110 || failure.includes("\n") ? (
+              <details className="wrap-anywhere">
+                <summary className="cursor-pointer text-destructive">{t("plaza.files.failed")}</summary>
+                <span className="whitespace-pre-wrap">{failure}</span>
+              </details>
+            ) : (
+              <p role="alert" className="text-destructive wrap-anywhere">
+                {failure}
+              </p>
+            ))}
+          {partial ? (
+            <span>{t("plaza.files.remaining", { received: fileSize(partial), size })}</span>
+          ) : (
+            !failure && <span>{t("plaza.state.notDownloaded")}</span>
+          )}
+        </div>
+      )}
+      <Button size="sm" variant="secondary" disabled={busy} onClick={() => changeFile(item)}>
+        {label}
+      </Button>
+    </div>
+  );
+}
 
-function BlockerNotice({ blocker, item, onAct }) {
-  if (blocker === "downloading") {
+function BlockerNotice({ blocker, item, onAct, busy, changeFile }) {
+  if (blocker === "downloading" || blocker === "download") {
     return (
-      <div className="mt-2 flex justify-end">
-        <DownloadProgress download={item?.download} />
+      <div className="mt-3">
+        <FileAction item={item} busy={busy} changeFile={changeFile} />
       </div>
     );
   }
-  if (!BLOCKER_TEXT[blocker]) return null;
-  const label =
-    blocker === "download"
-      ? t("plaza.actions.download", { size: `${Math.round((item?.bytes ?? 0) / 1e6)} MB` })
-      : t(BLOCKER_ACTION[blocker]);
+  if (blocker !== "key" && blocker !== "custom") return null;
   return (
-    <div className="mt-2 flex items-center justify-between gap-3">
-      <p className="text-xs text-muted-foreground">{t(BLOCKER_TEXT[blocker])}</p>
-      <Button size="sm" variant="secondary" onClick={onAct}>
-        {label}
+    <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
+      <p className="text-xs text-muted-foreground">
+        {t(blocker === "key" ? "plaza.notice.noKey" : "plaza.notice.custom")}
+      </p>
+      <Button size="sm" variant="secondary" disabled={busy} onClick={onAct}>
+        {t(blocker === "key" ? "plaza.actions.configureKey" : "plaza.actions.configure")}
       </Button>
     </div>
   );
@@ -439,17 +542,25 @@ function ModelFacts({ role, view }) {
   const { group, item } = spot;
   const rawTags = item.tags ?? [];
   const tested = rawTags.some((tag) => tag.kind === "tested");
-  // “默认”显示成“推荐”（实测过的把评测说明挂到它的 tooltip 上）；“已评测”不再单独露出来
+  // 默认、已评测、未验证分别说明，不把默认等同于效果更好。
   const tags = [];
   for (const tag of rawTags) {
     if (tag.kind === "issue") tags.push({ text: t(`models.issues.${tag.issue}`), tip: null });
     else if (tag.kind === "default")
       tags.push({
-        text: t("plaza.tags.recommended"),
+        text: t("plaza.tags.default"),
         tip: tested ? t("plaza.tags.testedTip") : t("plaza.tags.defaultTip"),
       });
     else if (tag.kind === "unverified")
       tags.push({ text: t("plaza.tags.unverified"), tip: t("plaza.tags.unverifiedTip") });
+  }
+  if (tested) tags.push({ text: t("plaza.tags.tested"), tip: t("plaza.tags.testedTip") });
+  if (
+    group.kind === "cloud" &&
+    view.offerOf(role, group, item)?.unverified &&
+    !rawTags.some((tag) => tag.kind === "unverified")
+  ) {
+    tags.push({ text: t("plaza.tags.unverified"), tip: t("plaza.tags.unverifiedTip") });
   }
   const backendHint = group.kind === "local" ? BACKEND_HINT[item.backend] : null;
   let facts = [];
@@ -490,8 +601,8 @@ function ModelFacts({ role, view }) {
             platform: platformName(view.platformOf(via) ?? { id: via, name: via }),
           });
   return (
-    <div className="mt-4">
-      <p className="text-sm font-medium">{itemName(group, item, { withBuild: true })}</p>
+    <div className="mt-3">
+      <p className="text-sm wrap-anywhere">{where}</p>
       {tags.length > 0 || backendHint ? (
         <p className="mt-1 text-xs text-muted-foreground">
           {[...tags, ...(backendHint ? [{ text: t(backendHint), tip: null }] : [])].map((tag, index) => (
@@ -503,7 +614,7 @@ function ModelFacts({ role, view }) {
         </p>
       ) : null}
       {facts.length > 0 ? (
-        <dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-4">
+        <dl className="engine-facts mt-3 grid gap-3">
           {facts.map((fact) => (
             <div key={fact.label}>
               <dt className="text-xs text-muted-foreground">{fact.label}</dt>
@@ -513,111 +624,179 @@ function ModelFacts({ role, view }) {
         </dl>
       ) : null}
       {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
-      <p className="mt-2 text-sm text-muted-foreground">{where}</p>
     </div>
   );
 }
 
-function LocalModels({ plaza, say, refresh }) {
-  const items = localItems(plaza).filter((item) => item.installed || item.download);
-  if (items.length === 0) return null;
+function LocalModels({ plaza, say, refresh, busy, changeFile, activateModel }) {
+  const active =
+    plaza.mode === "private"
+      ? plaza.chosen.privateTranscriber
+      : plaza.mode === "local"
+        ? plaza.chosen.transcriber
+        : null;
+  const items = localItems(plaza).filter(
+    (item) => item.installed || (item.choice !== active && (item.download || item.problem || item.partial)),
+  );
+  if (!items.length) return null;
   const kept = new Set([plaza.chosen.transcriber, plaza.chosen.privateTranscriber]);
   return (
     <div className="card">
-      <h2 className="mb-1 text-sm font-medium">{t("plaza.downloaded.title")}</h2>
-      <p className="mb-2 text-xs text-muted-foreground">{t("plaza.downloaded.desc")}</p>
-      <ul className="-mx-2 space-y-1">
-        {items.map((item) => (
-          <li
-            key={item.choice}
-            className="flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2 text-sm transition-colors hover:bg-[var(--fill-hover)]"
-          >
-            <span>{itemName({ kind: "local" }, item, { withBuild: true })}</span>
-            {item.download ? (
-              <span className="flex items-center gap-3">
-                <DownloadProgress download={item.download} />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={async () => {
-                    const result = await attempt(() => window.ohaa.cancelDownload(item.choice));
-                    if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                    else say(t("plaza.toast.canceled"));
-                    await refresh();
-                  }}
-                >
-                  {t("plaza.actions.cancel")}
-                </Button>
-              </span>
-            ) : kept.has(item.choice) ? (
-              <span className="text-xs text-muted-foreground">{t("plaza.inUse")}</span>
-            ) : (
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={async () => {
-                  const result = await attempt(() => window.ohaa.deleteModel(item.choice));
-                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                  else say(t("plaza.toast.removed", { model: item.name }));
-                  await refresh();
-                }}
-              >
-                {t("plaza.actions.remove")}
-              </Button>
-            )}
-          </li>
-        ))}
+      <h2 className="mb-1 text-sm font-medium">{t("plaza.files.title")}</h2>
+      <ul className="divide-y divide-border/60">
+        {items.map((item) => {
+          const title = itemName({ kind: "local" }, item, { withBuild: true });
+          return (
+            <li
+              key={item.choice}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2 text-sm last:pb-0"
+            >
+              <div className="min-w-0 wrap-anywhere">
+                <span>{title}</span>
+                <span className="ml-2 text-xs text-muted-foreground tabular-nums">{fileSize(item.bytes)}</span>
+              </div>
+              {!item.installed ? (
+                <FileAction item={item} busy={busy} changeFile={changeFile} />
+              ) : active === item.choice ? (
+                <span className="text-xs text-muted-foreground">{t("plaza.inUse")}</span>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2">
+                  {kept.has(item.choice) && (
+                    <span className="text-xs text-muted-foreground">{t("plaza.legend.standby")}</span>
+                  )}
+                  {activateModel && (
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={busy}
+                      aria-label={t("plaza.files.activate", { model: title })}
+                      onClick={() => activateModel(item)}
+                    >
+                      {t("plaza.actions.use")}
+                    </Button>
+                  )}
+                  <RemoveButton
+                    disabled={busy}
+                    title={t("plaza.actions.removeModel", { model: title })}
+                    detail={t("plaza.remove.file", { size: fileSize(item.bytes) })}
+                    onConfirm={async () => {
+                      const result = await attempt(() => window.ohaa.deleteModel(item.choice));
+                      if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
+                      else say(t("plaza.toast.removed", { model: item.name }));
+                      await refresh();
+                    }}
+                  />
+                </div>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </div>
   );
 }
 
-function LookupSection({ setup, lookupVia, onChange, onCustom, busy }) {
-  const pack = modelsForLookup(setup, lookupVia);
+function LookupSection({ setup, onChange, onCustom, onLanguage, busy, credentials }) {
+  const keys = setup.hotkeyActions?.find(({ id }) => id === "lookup")?.inEffect;
+  const pack = modelsForLookup(setup);
   const custom = setup.lookup.model.startsWith("custom/");
+  const spot = pack.view.chosenSpot();
+  const blocker = spot ? pack.view.blocker(spot.group, spot.item) : null;
+  const provider = spot && !custom ? pack.view.platformOf(pack.view.viaOf(spot.group)) : null;
   return (
-    <div className="card space-y-1">
-      <h2 className="text-sm font-medium">{t("plaza.cardTitle.lookup")}</h2>
-      <p className="pb-2 text-xs text-muted-foreground">{t("plaza.lookupDesc")}</p>
-      <div className="flex items-center gap-3 pb-2">
-        <div className="min-w-0 flex-1" inert={busy}>
-          {pack.options.length > 0 ? (
-            <AIModelSelector
-              models={pack.options.filter((option) => option.id !== "custom")}
-              value={custom ? undefined : (pack.value ?? undefined)}
-              onChange={onChange}
-              effortLabel={t("plaza.channel.label")}
-              modelLabel={t("plaza.modelLabel")}
-              placement="down"
-            />
-          ) : null}
-        </div>
-        <CheckModel
-          key={JSON.stringify([setup.lookup.model, setup.lookup.customUrl, pack.value])}
+    <div className="card">
+      <h2 className="mb-2 text-sm font-medium">{t("plaza.cardTitle.lookup")}</h2>
+      <div className="engine-select-row">
+        <EnginePicker
+          pack={pack}
+          onChange={onChange}
+          label={t("plaza.cardTitle.lookup")}
+          fallback={setup.lookup.model}
           disabled={busy}
-          check={() => {
-            const spot = pack.view.chosenSpot();
-            const choice = spot && spot.group.kind !== "custom" ? pack.view.choiceOf(spot.group, spot.item) : null;
-            return window.ohaa.checkLookup(choice ? { "lookup.model": choice } : {});
-          }}
+        />
+        <CheckModel
+          key={JSON.stringify([credentials, setup.lookup.model, setup.lookup.customUrl, blocker])}
+          disabled={busy || Boolean(blocker)}
+          check={() => window.ohaa.checkLookup({})}
         />
       </div>
-      <div className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2 transition-colors hover:bg-[var(--fill-hover)]">
-        <div>
-          <p className="text-sm font-medium">{t("plaza.custom.name")}</p>
-          <p className="text-xs text-muted-foreground">
-            {custom ? t("plaza.lookup.customEnabled") : t("plaza.custom.desc")}
-          </p>
-        </div>
-        <Button variant="secondary" onClick={onCustom}>
-          {custom ? t("plaza.inUse") : t("plaza.actions.configure")}
-        </Button>
+      <BlockerNotice blocker={blocker} busy={busy} onAct={() => onChange(pack.value)} />
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <p className="text-sm text-muted-foreground wrap-anywhere">
+          {provider || custom
+            ? t("plaza.files.selectionTo", { platform: custom ? t("plaza.custom.name") : platformName(provider) })
+            : t("plaza.lookupDesc")}
+        </p>
+        {blocker !== "custom" && (
+          <Button disabled={busy} variant="ghost" size="sm" onClick={onCustom}>
+            {custom ? t("plaza.actions.configure") : t("plaza.custom.name")}
+          </Button>
+        )}
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-border pt-4">
+        <Label htmlFor="engine-lookup-to">{t("preferences.translateTo")}</Label>
+        <ChoiceSelect
+          id="engine-lookup-to"
+          className="w-52"
+          label={t("preferences.translateTo")}
+          disabled={busy}
+          value={setup.lookup.to}
+          options={setup.lookup.choices.map((id) => [id, t(`languages.${id}`)])}
+          onValueChange={onLanguage}
+        />
+      </div>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+        <span className="text-sm font-medium">{t("preferences.hotkey")}</span>
+        <span className="text-sm text-muted-foreground">
+          {keys?.length ? t.text(chordsText(keys)) : t("hotkeyRecord.off")}
+        </span>
       </div>
     </div>
   );
 }
 
-function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPlatform }) {
+// 保存过的密钥只能在原来的服务地址上复用。主进程会在发请求之前再次核对。
+function newAddress(saved, draft) {
+  if (!saved) return false;
+  try {
+    return normalizeBaseUrl(saved) !== normalizeBaseUrl(draft);
+  } catch {
+    return true;
+  }
+}
+
+function CustomFields({ form, change, scope }) {
+  return ["url", "model", "params"].map((name) => (
+    <label key={name} htmlFor={`${scope}-${name}`} className="block space-y-1 text-xs font-medium">
+      <span>{t(`plaza.custom.${name}`)}</span>
+      <Input
+        id={`${scope}-${name}`}
+        autoComplete="off"
+        spellCheck={false}
+        placeholder={t(`plaza.custom.${name}Placeholder`)}
+        value={form[name]}
+        onChange={(event) => change({ [name]: event.target.value })}
+      />
+    </label>
+  ));
+}
+
+function FormNote({ note, busy, input }) {
+  useEffect(() => {
+    if (!busy && note?.problem) document.getElementById(input)?.focus();
+  }, [note, busy, input]);
+  if (!note) return null;
+  return (
+    <p
+      role={note.problem ? "alert" : "status"}
+      className={`text-sm wrap-anywhere ${note.problem ? "text-destructive" : "text-foreground"}`}
+    >
+      {note.text}
+    </p>
+  );
+}
+
+function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPlatform, onSaved, returnAfterSave }) {
   const [saving, submit] = useSubmission();
   const platforms = setup.plaza.platforms;
   const current = platforms.find((item) => item.id === (platformId ?? platforms[0]?.id)) ?? platforms[0];
@@ -633,42 +812,63 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
     };
   }
   const [form, setForm] = useState(() => emptyForm(current?.id));
+  const [note, setNote] = useState(null);
+  const custom = current?.id === "custom";
+  const platform = current && platformName(current);
+  const changed = (patch) => {
+    setNote(null);
+    setForm((previous) => ({ ...previous, ...patch }));
+  };
+  const warn = (text) => setNote({ problem: true, text });
+  const customDraft = () => ({
+    polish: `custom/${form.model.trim()}`,
+    customUrl: form.url.trim(),
+    customParams: form.params.trim(),
+  });
+
+  function checkDraft() {
+    if (!form.url.trim()) return t("plaza.keyForm.address");
+    if (!form.model.trim()) return t("plaza.custom.modelMissing");
+    if (!form.key.trim() && newAddress(setup.plaza.chosen.customUrl, form.url)) return t("plaza.keyForm.otherAddress");
+    return null;
+  }
+
   async function save() {
     if (!current) return;
-    const custom = current.id === "custom";
-    const changes =
-      custom && form.model.trim()
-        ? { polish: `custom/${form.model.trim()}`, customUrl: form.url.trim(), customParams: form.params.trim() }
-        : undefined;
-    if (custom && form.key.trim() === "" && current.key) {
-      if (!changes) {
-        say(t("plaza.custom.modelMissing"));
-        return;
-      }
-      const inUse = setup.plaza.mode === "local" && setup.plaza.chosen.polish.startsWith("custom/");
-      const result = await attempt(() =>
-        inUse
-          ? window.ohaa.setPolish(changes.polish, {
-              customUrl: changes.customUrl,
-              customParams: changes.customParams,
-            })
-          : window.ohaa.checkModel("local", changes),
-      );
-      if (!result.ok || result.result?.ok === false)
-        say(`${t("plaza.actionFailed")} · ${problemText(result.problem ?? result.result?.problem)}`);
-      else say(t(inUse ? "plaza.toast.customUpdated" : "plaza.toast.customChecked"));
-      await refresh();
-      return;
-    }
-    const result = await attempt(() => window.ohaa.saveKey(form.key.trim(), current.id, changes));
-    if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-    else {
-      setForm((previous) => ({ ...previous, key: "" }));
-      const count =
-        (current.coverage.native ?? 0) + (current.coverage.transcribe ?? 0) + (current.coverage.polish ?? 0);
-      say(count > 0 ? t("plaza.toast.keySaved", { count }) : t("plaza.toast.keySavedOnly"));
-    }
+    setNote(null);
+    const error = custom && checkDraft();
+    if (error) return warn(error);
+    const result = await attempt(() =>
+      window.ohaa.saveKey(form.key.trim(), current.id, custom ? customDraft() : undefined),
+    );
+    if (!result.ok) return warn(problemText(result.problem) || t("plaza.actionFailed"));
+    const message = result.result?.note
+      ? t.text(result.result.note)
+      : custom
+        ? t("plaza.keyForm.customSaved")
+        : t("plaza.keyForm.updated", { platform });
+    setNote({ text: message });
+    setForm((previous) => ({ ...previous, key: "" }));
     await refresh();
+    onSaved(current.id);
+    if (returnAfterSave) {
+      onOpenChange(false);
+      say(message);
+    }
+  }
+
+  async function check() {
+    setNote(null);
+    const error = custom && checkDraft();
+    if (error) return warn(error);
+    const result = await attempt(() => {
+      if (custom) return window.ohaa.checkModel("local", customDraft());
+      if (current.coverage.polish > 0) return window.ohaa.checkModel("local", { polish: current.id });
+      if (current.coverage.native > 0) return window.ohaa.checkModel("native", { model: current.id });
+      return window.ohaa.checkModel("local", { transcriber: current.id });
+    });
+    if (!result.ok) return warn(problemText(result.problem) || t("plaza.check.fail"));
+    setNote({ text: t("plaza.check.ok") });
   }
 
   return (
@@ -690,6 +890,7 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
                 disabled={saving}
                 onClick={() => {
                   if (item.id === current?.id) return;
+                  setNote(null);
                   setForm(emptyForm(item.id));
                   onPlatform(item.id);
                 }}
@@ -708,6 +909,7 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
               noValidate
             >
               <fieldset disabled={saving} className="m-0 min-w-0 space-y-3 border-0 p-0">
+                <h3 className="text-sm font-medium">{platform}</h3>
                 <p className="text-xs text-muted-foreground">
                   {current.key === "env"
                     ? t("plaza.keys.env")
@@ -715,87 +917,62 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
                       ? t("plaza.keys.stored")
                       : t("plaza.keys.none")}
                 </p>
-                {current.id === "custom" ? (
-                  <>
-                    <Input
-                      aria-label={t("plaza.custom.url")}
-                      placeholder={t("plaza.custom.urlPlaceholder")}
-                      value={form.url}
-                      onChange={(event) => setForm({ ...form, url: event.target.value })}
-                    />
-                    <Input
-                      aria-label={t("plaza.custom.model")}
-                      placeholder={t("plaza.custom.modelPlaceholder")}
-                      value={form.model}
-                      onChange={(event) => setForm({ ...form, model: event.target.value })}
-                    />
-                    <Input
-                      aria-label={t("plaza.custom.params")}
-                      placeholder={t("plaza.custom.paramsPlaceholder")}
-                      value={form.params}
-                      onChange={(event) => setForm({ ...form, params: event.target.value })}
-                    />
-                  </>
-                ) : null}
-                <Input
-                  type="password"
-                  autoComplete="off"
-                  spellCheck={false}
-                  aria-label={t("plaza.keys.label", { platform: platformName(current) })}
-                  placeholder={
-                    current.id === "custom" && current.key
-                      ? t("plaza.custom.keyKept")
-                      : t("plaza.keys.placeholder", { platform: platformName(current) })
-                  }
-                  value={form.key}
-                  onChange={(event) => setForm({ ...form, key: event.target.value })}
-                />
+                {custom && <CustomFields form={form} change={changed} scope="dictation" />}
+                <label htmlFor="dictation-key" className="block space-y-1 text-xs font-medium">
+                  <span>{t("plaza.keys.label", { platform })}</span>
+                  <Input
+                    id="dictation-key"
+                    type="password"
+                    autoComplete="off"
+                    spellCheck={false}
+                    aria-label={t("plaza.keys.label", { platform: platformName(current) })}
+                    placeholder={
+                      custom && current.key && !newAddress(setup.plaza.chosen.customUrl, form.url)
+                        ? t("plaza.custom.keyKept")
+                        : t("plaza.keys.placeholder", { platform: platformName(current) })
+                    }
+                    value={form.key}
+                    onChange={(event) => changed({ key: event.target.value })}
+                  />
+                </label>
+                {custom && current.key && !form.key.trim() && newAddress(setup.plaza.chosen.customUrl, form.url) && (
+                  <p className="text-xs text-muted-foreground">{t("plaza.keyForm.otherAddress")}</p>
+                )}
+                <FormNote note={note} busy={saving} input="dictation-key" />
                 <div className="flex flex-wrap gap-2">
-                  <Button type="submit" disabled={!form.key.trim() && !(current.id === "custom" && current.key)}>
+                  <Button
+                    type="submit"
+                    disabled={custom ? Boolean(checkDraft()) || (!form.key.trim() && !current.key) : !form.key.trim()}
+                  >
                     {saving && <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />}
-                    {t("plaza.keys.save")}
+                    {t(custom ? "plaza.keyForm.saveCustom" : "plaza.keys.save")}
                   </Button>
                   {current.key ? (
                     <Button
-                      type="button"
                       variant="secondary"
-                      onClick={async () => {
-                        const result = await attempt(() => {
-                          if (current.id === "custom") {
-                            const model = form.model.trim();
-                            return window.ohaa.checkModel("local", {
-                              polish: model ? `custom/${model}` : setup.plaza.chosen.polish,
-                              customUrl: form.url.trim(),
-                              customParams: form.params.trim(),
-                            });
-                          }
-                          if (current.coverage.polish > 0)
-                            return window.ohaa.checkModel("local", { polish: current.id });
-                          if (current.coverage.native > 0)
-                            return window.ohaa.checkModel("native", { model: current.id });
-                          return window.ohaa.checkModel("local", { transcriber: current.id });
-                        });
-                        say(
-                          result.ok ? t("plaza.check.ok") : `${t("plaza.check.fail")} · ${problemText(result.problem)}`,
-                        );
-                      }}
+                      disabled={Boolean(form.key.trim())}
+                      onClick={() => submit(check)}
+                      title={t("plaza.check.keyTip")}
                     >
                       {t("plaza.check.run")}
                     </Button>
                   ) : null}
                   {current.key && current.key !== "env" ? (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      onClick={async () => {
+                    <RemoveButton
+                      disabled={saving}
+                      title={t("plaza.remove.key", { platform })}
+                      detail={t("plaza.remove.keyDetail")}
+                      onConfirm={async () => {
                         const result = await attempt(() => window.ohaa.forgetKey(current.id));
-                        if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                        else say(t("plaza.toast.keyRemoved", { platform: platformName(current) }));
+                        if (!result.ok) warn(problemText(result.problem));
+                        else {
+                          onSaved();
+                          changed({ key: "" });
+                          setNote({ text: t("plaza.toast.keyRemoved", { platform }) });
+                        }
                         await refresh();
                       }}
-                    >
-                      {t("plaza.keys.remove")}
-                    </Button>
+                    />
                   ) : null}
                   {current.hasKeyPage ? (
                     <Button type="button" variant="secondary" onClick={() => window.ohaa.openKeyPage(current.id)}>
@@ -807,7 +984,9 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
             </form>
           ) : null}
         </div>
-        <p className="mt-4 text-xs text-muted-foreground">{t("plaza.keys.local", { home: setup.home })}</p>
+        <p className="mt-4 text-xs text-muted-foreground wrap-anywhere">
+          {t("plaza.keys.local", { home: setup.home })}
+        </p>
         <DialogClose label={t("common.close")} />
       </DialogContent>
     </Dialog>
@@ -820,9 +999,10 @@ function KeysDialog({ open, platformId, setup, say, refresh, onOpenChange, onPla
  */
 const PRESET_BUTTON = "w-28";
 
-function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
+function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey, changeFile, transferBusy }) {
   const [busy, submit] = useSubmission();
   const presets = setup.plaza.presets ?? [];
+  const costTip = t("presets.costTip", setup.plaza.typical);
   async function enable(preset) {
     if (!setup.switchable) {
       say(t("home.mode.locked"));
@@ -838,18 +1018,14 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
   }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100vh-2rem)] overflow-y-auto">
         <DialogTitle>{t("presets.title")}</DialogTitle>
-        <DialogDescription className="sr-only">{t("presets.desc")}</DialogDescription>
+        <DialogDescription className="text-xs">{costTip}</DialogDescription>
         <ul className="-mx-2 mt-2 max-h-[60vh] space-y-1 overflow-y-auto px-2">
           {presets.map((preset) => {
             // 费用和准确度放一行并排比：钱是按月估的（币种跟着语言走），算不出来或 0 各有一句话
             const amount =
               preset.monthly == null ? null : t.locale.startsWith("zh") ? preset.monthly.cny : preset.monthly.usd;
-            const costTip = t("presets.costTip", {
-              daily: setup.plaza.typical.daily,
-              seconds: setup.plaza.typical.seconds,
-            });
             const facts = [
               amount == null
                 ? { text: t("presets.costUnknown"), tip: costTip }
@@ -862,24 +1038,21 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                       tip: costTip,
                     },
             ];
-            facts.push({
-              text:
-                typeof preset.accuracy === "number"
-                  ? t("presets.accuracy", { percent: Math.round(preset.accuracy) })
-                  : t("presets.accuracyNone"),
-              tip: null,
-            });
+            if (typeof preset.accuracy === "number")
+              facts.push({ text: t("presets.accuracy", { percent: Math.round(preset.accuracy) }), tip: null });
             const download = preset.needs.find((need) => need.kind === "download");
             const key = preset.needs.find((need) => need.kind === "key");
+            const file = download && localItems(setup.plaza).find((item) => item.choice === download.model);
             return (
               <li
                 key={preset.id}
-                className="-mx-2 flex items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2.5 hover:bg-[var(--fill-hover)]"
+                className="-mx-2 flex flex-wrap items-center justify-between gap-3 rounded-[var(--radius-control)] px-2 py-2.5 hover:bg-[var(--fill-hover)]"
               >
-                <div className="min-w-0">
+                <div className="min-w-0 flex-[1_0_min(15rem,100%)] wrap-anywhere">
                   <p className="text-sm font-medium">
                     {t(`presets.items.${preset.id}.name`)} · {modeName(preset.mode)}
                   </p>
+                  <p className="mt-0.5 text-xs">{preset.hops.map((hop) => hop.name).join(" → ")}</p>
                   <p className="mt-0.5 text-xs text-muted-foreground">
                     {facts.map((fact, index) => (
                       <Fragment key={fact.text}>
@@ -890,26 +1063,13 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                   </p>
                   {preset.problem ? <p className="text-xs text-destructive">{t.text(preset.problem)}</p> : null}
                 </div>
-                <div className="flex shrink-0 items-center">
+                <div className="max-w-full">
                   {key ? (
                     <Button size="sm" variant="secondary" className={PRESET_BUTTON} onClick={() => onKey(key.platform)}>
                       {t("plaza.actions.configureKey")}
                     </Button>
-                  ) : download ? (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className={PRESET_BUTTON}
-                      onClick={async () => {
-                        const result = await attempt(() => window.ohaa.downloadModel(download.model));
-                        if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                        await refresh();
-                      }}
-                    >
-                      {t("presets.download", {
-                        size: `${Math.round((localItems(setup.plaza).find((item) => item.choice === download.model)?.bytes ?? 0) / 1e6)} MB`,
-                      })}
-                    </Button>
+                  ) : file ? (
+                    <FileAction item={file} busy={transferBusy || busy} changeFile={changeFile} />
                   ) : preset.active && !preset.problem ? (
                     <Button size="sm" variant="secondary" className={PRESET_BUTTON} disabled>
                       {t("plaza.inUse")}
@@ -918,7 +1078,7 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
                     <Button
                       size="sm"
                       className={PRESET_BUTTON}
-                      disabled={busy || Boolean(preset.problem)}
+                      disabled={busy || transferBusy || !setup.switchable || Boolean(preset.problem || download)}
                       onClick={() => submit(() => enable(preset))}
                     >
                       {t("presets.enable")}
@@ -935,83 +1095,95 @@ function PresetsDialog({ open, setup, say, refresh, onOpenChange, onKey }) {
   );
 }
 
-function CustomLookupDialog({ open, setup, say, refresh, onOpenChange }) {
+function CustomLookupDialog({ open, setup, say, refresh, onOpenChange, onSaved }) {
   const lookup = setup.lookup;
   const [busy, submit] = useSubmission();
+  const [note, setNote] = useState(null);
   const [form, setForm] = useState(() => ({
     url: lookup.customUrl ?? "",
     model: lookup.model.startsWith("custom/") ? lookup.model.slice("custom/".length) : "",
     params: lookup.customParams ?? "",
     apiKey: "",
   }));
+  const change = (patch) => {
+    setNote(null);
+    setForm((previous) => ({ ...previous, ...patch }));
+  };
+  const addressChange = newAddress(lookup.customUrl, form.url);
+  async function save() {
+    setNote(null);
+    const result = await attempt(() => window.ohaa.saveLookupCustom(form));
+    if (!result.ok) return setNote({ problem: true, text: problemText(result.problem) || t("plaza.actionFailed") });
+    say(result.result?.note ? t.text(result.result.note) : t("plaza.lookup.customEnabled"));
+    onSaved();
+    onOpenChange(false);
+    await refresh();
+  }
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent className="max-h-[calc(100vh-2rem)] max-w-lg overflow-y-auto">
         <DialogTitle>{t("plaza.custom.name")}</DialogTitle>
-        <DialogDescription>{t("plaza.custom.desc")}</DialogDescription>
+        <DialogDescription>{t("plaza.lookupDesc")}</DialogDescription>
         <form
-          className="mt-4 space-y-3"
+          className="mt-4"
           noValidate
-          onSubmit={async (event) => {
+          onSubmit={(event) => {
             event.preventDefault();
-            await submit(async () => {
-              const result = await attempt(() => window.ohaa.saveLookupCustom(form));
-              if (!result.ok || result.result?.ok === false)
-                say(`${t("plaza.actionFailed")} · ${problemText(result.problem ?? result.result?.problem)}`);
-              else {
-                say(t("plaza.lookup.customEnabled"));
-                onOpenChange(false);
-              }
-              await refresh();
-            });
+            submit(save);
           }}
         >
-          <Input
-            aria-label={t("plaza.custom.url")}
-            placeholder={t("plaza.custom.urlPlaceholder")}
-            value={form.url}
-            onChange={(event) => setForm({ ...form, url: event.target.value })}
-          />
-          <Input
-            aria-label={t("plaza.custom.model")}
-            placeholder={t("plaza.custom.modelPlaceholder")}
-            value={form.model}
-            onChange={(event) => setForm({ ...form, model: event.target.value })}
-          />
-          <Input
-            aria-label={t("plaza.custom.params")}
-            placeholder={t("plaza.custom.paramsPlaceholder")}
-            value={form.params}
-            onChange={(event) => setForm({ ...form, params: event.target.value })}
-          />
-          <Input
-            type="password"
-            autoComplete="off"
-            spellCheck={false}
-            aria-label={t("plaza.lookup.customKey")}
-            placeholder={lookup.customKey ? t("plaza.custom.keyKept") : t("plaza.lookup.customKey")}
-            value={form.apiKey}
-            onChange={(event) => setForm({ ...form, apiKey: event.target.value })}
-          />
-          <div className="flex justify-end gap-2">
-            {lookup.customKey ? (
+          <fieldset disabled={busy} className="m-0 min-w-0 space-y-3 border-0 p-0" aria-busy={busy}>
+            <CustomFields form={form} change={change} scope="lookup" />
+            <label htmlFor="lookup-key" className="block space-y-1 text-xs font-medium">
+              <span>{t("plaza.lookup.customKey")}</span>
+              <Input
+                id="lookup-key"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                placeholder={
+                  lookup.customKey && !addressChange ? t("plaza.custom.keyKept") : t("plaza.lookup.customKey")
+                }
+                value={form.apiKey}
+                onChange={(event) => change({ apiKey: event.target.value })}
+              />
+            </label>
+            {lookup.customKey && addressChange && !form.apiKey && (
+              <p className="text-xs text-muted-foreground">{t("plaza.keyForm.otherAddress")}</p>
+            )}
+            <FormNote note={note} busy={busy} input="lookup-key" />
+            <div className="flex flex-wrap justify-end gap-2">
+              {lookup.customKey === "stored" ? (
+                <RemoveButton
+                  label={t("plaza.lookup.removeKey")}
+                  title={t("plaza.remove.key", { platform: t("plaza.custom.name") })}
+                  detail={t("plaza.remove.keyDetail")}
+                  onConfirm={async () => {
+                    const result = await attempt(() => window.ohaa.forgetLookupCustomKey());
+                    if (!result.ok) setNote({ problem: true, text: problemText(result.problem) });
+                    else {
+                      onSaved();
+                      change({ apiKey: "" });
+                      setNote({ text: t("plaza.lookup.keyRemoved") });
+                    }
+                    await refresh();
+                  }}
+                />
+              ) : null}
               <Button
-                type="button"
-                variant="ghost"
-                onClick={async () => {
-                  const result = await attempt(() => window.ohaa.forgetLookupCustomKey());
-                  if (!result.ok) say(`${t("plaza.actionFailed")} · ${problemText(result.problem)}`);
-                  else say(t("plaza.lookup.keyRemoved"));
-                  await refresh();
-                }}
+                disabled={
+                  busy ||
+                  !form.url.trim() ||
+                  !form.model.trim() ||
+                  ((!lookup.customKey || addressChange) && !form.apiKey.trim())
+                }
+                type="submit"
               >
-                {t("plaza.lookup.removeKey")}
+                {busy && <LoaderCircle className="size-4 motion-safe:animate-spin" aria-hidden="true" />}
+                {t("plaza.keys.save")}
               </Button>
-            ) : null}
-            <Button disabled={busy} type="submit">
-              {t("plaza.keys.save")}
-            </Button>
-          </div>
+            </div>
+          </fieldset>
         </form>
         <DialogClose label={t("common.close")} />
       </DialogContent>

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { LocalizedError, msg, problemOf } from "../../i18n/index.mjs";
 import { findLanguage } from "../../languages.mjs";
 import { createChatTranslator } from "../../server/lookup/translator.mjs";
@@ -45,9 +46,25 @@ export function createLookupEngine({
   function keyFor(setup) {
     try {
       return setup.choice.vendor === "custom" ? customKey() : keyOf(setup.choice.vendor);
-    } catch (error) {
-      log.error("lookup_key_unreadable", { vendor: setup.choice.vendor, error: String(error?.message ?? error) });
+    } catch {
+      log.error("lookup_key_unreadable", { vendor: setup.choice.vendor });
       throw new LookupSetupError(msg("key.unreadableFor", { provider: nameOf(setup) }), "unreadable");
+    }
+  }
+
+  // 在读取选区之前固定接收方。凭据的指纹只用于本进程比较，不进卡片、历史或日志。
+  const revisionOf = (setup, key) =>
+    createHash("sha256")
+      .update(JSON.stringify([setup.choice, setup.customUrl, setup.customParams, key?.apiKey]))
+      .digest("hex");
+
+  function current() {
+    const setup = lookupOf(readSettings());
+    try {
+      return { ...setup, revision: revisionOf(setup, keyFor(setup)) };
+    } catch {
+      // 取不到密钥时仍交给 translate 报可恢复的配置错误。
+      return { ...setup, revision: "unreadable" };
     }
   }
 
@@ -55,13 +72,14 @@ export function createLookupEngine({
    * @param {object} setup lookupOf 的样子
    * @param {string} [candidate] 自定义服务还没存的那把 key（引擎页"划词"那一段先验再存）；选的不是自定义服务时不算数
    */
-  function translatorFor(setup, candidate) {
+  function translatorFor(setup, candidate, revision) {
     const key = candidate && setup.choice.vendor === "custom" ? { apiKey: candidate, source: "typed" } : keyFor(setup);
     if (!key) throw new LookupSetupError(msg("lookup.noKey", { provider: nameOf(setup) }), "missing");
     if (setup.choice.vendor === "custom" && !setup.customUrl) {
       throw new LookupSetupError(msg("lookup.customUrlMissing"), "setup");
     }
-    const signature = JSON.stringify([setup.choice, setup.customUrl, setup.customParams, key.apiKey]);
+    const signature = revisionOf(setup, key);
+    if (revision && revision !== signature) throw new LocalizedError(msg("lookup.routeChanged"));
     if (cached?.signature !== signature) {
       const ready = createTranslator({
         choice: setup.choice,
@@ -82,15 +100,18 @@ export function createLookupEngine({
 
   return {
     /** 现在的设置：译成哪种（to）、交给谁（choice）、自定义服务的地址和参数 */
-    current: () => lookupOf(readSettings()),
+    current,
 
     /**
      * @param {string} text 选中的字
      * @param {{ language: string, lookupId: string, signal?: AbortSignal }} options language 是语言 id
      * @returns {Promise<{ text: string, language: string }>} language 是实际译成的；出错时抛：缺东西是带 kind 的 LocalizedError，模型那边的是 ModelError（也带 kind）
      */
-    async translate(text, { language, lookupId, signal }) {
-      const translator = await translatorFor(lookupOf(readSettings()));
+    async translate(text, { language, lookupId, signal, revision }) {
+      signal?.throwIfAborted();
+      const translator = await translatorFor(lookupOf(readSettings()), undefined, revision);
+      signal?.throwIfAborted();
+      if (revision && current().revision !== revision) throw new LocalizedError(msg("lookup.routeChanged"));
       return translator.translate(text, { language: findLanguage(language), lookupId, signal });
     },
 
@@ -103,11 +124,15 @@ export function createLookupEngine({
     async check(changes = {}, { apiKey } = {}) {
       const startedAt = performance.now();
       try {
-        const setup = lookupOf(patchSettings(readSettings(), changes));
+        const settings = readSettings();
+        const setup = lookupOf(patchSettings(settings, changes));
+        const previous = settings["lookup.customUrl"].value;
+        if (!apiKey && setup.choice.vendor === "custom" && previous && setup.customUrl !== previous)
+          throw new LocalizedError(msg("plaza.keyForm.otherAddress"));
         await (await translatorFor(setup, apiKey)).warmUp();
         return { ok: true, ms: Math.round(performance.now() - startedAt) };
       } catch (error) {
-        log.warn("lookup_check_failed", { cause: error?.kind ?? "other", error: String(error?.message ?? error) });
+        log.warn("lookup_check_failed", { cause: error?.kind ?? "other" });
         return { ok: false, cause: error?.kind ?? "other", problem: problemOf(error) };
       }
     },

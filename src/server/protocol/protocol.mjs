@@ -102,6 +102,7 @@ const PARSERS = new Map([
       audioId: audioIdOf(message),
       index: positiveInteger(message, "index", Number.MAX_SAFE_INTEGER),
       size: positiveInteger(message, "size", MAX_CHUNK_BYTES),
+      ...(message.final === true ? { final: true } : {}),
     }),
   ],
   [

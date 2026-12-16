@@ -108,3 +108,52 @@ export function decodeWav(wav) {
   }
   return { samples, sampleRate: wav.readUInt32LE(24) };
 }
+
+// Opus 解码为 48 kHz。保留滤波器两侧各半个窗口，等下一块到了重算交界处。
+// 按整数倍对齐采样点，卷积顺序与整段 downsample 完全相同。
+export function createSpeechBuffer() {
+  const factor = 48_000 / SPEECH_SAMPLE_RATE;
+  const margin = Math.ceil((TAPS - 1) / 2 / factor);
+  const blocks = [];
+  let length = 0;
+  let pending = new Float32Array();
+  let edge = new Float32Array();
+
+  return {
+    append({ channelData, sampleRate }) {
+      if (!channelData?.[0]?.length) return;
+      if (sampleRate !== 48_000) throw new Error("Expected WebM Opus at 48 kHz");
+      // 悬浮条最多录 9 分钟。异常超长的输入不长期驻留解码缓存。
+      if (length + channelData[0].length / factor > 600 * SPEECH_SAMPLE_RATE) throw new Error("Preview cache limit");
+      const samples = mixDown(channelData);
+      const input = new Float32Array(pending.length + samples.length);
+      input.set(pending);
+      input.set(samples, pending.length);
+      const filtered = downsample(input, sampleRate, SPEECH_SAMPLE_RATE);
+      const start = length ? margin : 0;
+      const end = Math.floor(input.length / factor) - margin;
+      if (end <= margin) {
+        pending = input;
+        edge = filtered.subarray(start);
+        return;
+      }
+      blocks.push(filtered.subarray(start, end));
+      length += end - start;
+      pending = input.slice((end - margin) * factor);
+      edge = filtered.subarray(end);
+    },
+    // 预览只取末尾几秒，最终识别一次取全。
+    read(limit = Infinity) {
+      let needed = Math.min(length + edge.length, limit);
+      if (!needed) return null;
+      const output = new Float32Array(needed);
+      for (let i = blocks.length; needed > 0; i--) {
+        const block = i === blocks.length ? edge : blocks[i];
+        const copy = Math.min(needed, block.length);
+        needed -= copy;
+        output.set(block.subarray(block.length - copy), needed);
+      }
+      return output;
+    },
+  };
+}

@@ -76,7 +76,7 @@ log.info("listening", {
 const warmUpStartedAt = performance.now();
 refiner.warmUp().then(
   () => log.info("warmed_up", { ms: Math.round(performance.now() - warmUpStartedAt) }),
-  (error) => log.error("warm_up_failed", { route: describeRoute(route), error: error.message, detail: error.detail }),
+  (error) => log.error("warm_up_failed", { route: describeRoute(route), error: error?.kind ?? error?.name }),
 );
 
 for (const signal of ["SIGINT", "SIGTERM"]) {

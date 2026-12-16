@@ -3,6 +3,7 @@
 // 出错时抛的是 LocalizedError：给人看的那句话（problem）由悬浮条按界面语言翻。
 
 import { LocalizedError, msg } from "../../i18n/index.mjs";
+import { MAX_CHUNK_BYTES } from "../../server/protocol/protocol.mjs";
 
 /** 原版听写等成品的超时：VOICE_TRANSCRIPT_REFINE_TIMEOUT_MS */
 export const REFINE_TIMEOUT_MS = 20_000;
@@ -24,7 +25,15 @@ export class VoiceSocket {
   async #connected() {
     if (this.#socket?.readyState === WebSocket.OPEN) return this.#socket;
     if (this.#connecting) return this.#connecting.ready;
-    const socket = new WebSocket(this.#url);
+    // 自定义地址可能在路径或查询参数里带凭据，失败记录只标出服务来源。
+    let socket;
+    let origin = "OHAA_SERVER_URL";
+    try {
+      origin = new URL(this.#url).origin;
+      socket = new WebSocket(this.#url);
+    } catch {
+      throw new LocalizedError(msg("voice.unreachable", { url: origin }));
+    }
     socket.binaryType = "arraybuffer";
     const connecting = { socket, ready: null };
     this.#connecting = connecting;
@@ -45,7 +54,7 @@ export class VoiceSocket {
       });
       const failed = () => {
         clearTimeout(timer);
-        reject(new LocalizedError(msg("voice.unreachable", { url: this.#url })));
+        reject(new LocalizedError(msg("voice.unreachable", { url: origin })));
       };
       socket.addEventListener("error", failed, { once: true });
       socket.addEventListener("close", failed, { once: true });
@@ -71,8 +80,10 @@ export class VoiceSocket {
    *   不写是语音输入；onPartial 是录音时的暂定文字（本机识别才有），每次来一整条，取代上一条
    */
   async begin(audioId, { mode = "voice_transcript", configMode, parameters = null, onPartial = null, signal } = {}) {
+    signal?.throwIfAborted();
     const socket = await this.#connected();
     signal?.throwIfAborted();
+    if (this.#current) this.abandon();
     this.#current = { audioId, nextIndex: 1, sending: Promise.resolve(), failure: null, settle: null, onPartial };
     socket.send(
       JSON.stringify({
@@ -104,17 +115,26 @@ export class VoiceSocket {
    * 取字节数是异步的，不排队的话后一块可能抢到前一块前面。
    * @param {Blob} blob
    */
-  sendChunk(blob) {
+  sendChunk(blob, { final = false } = {}) {
     const current = this.#current;
-    if (!current) throw new Error("还没有开始录音就发了音频块");
+    if (!current || current.finishing) throw new Error("没有可接收音频块的录音");
     current.sending = current.sending.then(async () => {
       const bytes = await blob.arrayBuffer();
       if (this.#current !== current || current.failure) return;
-      const index = current.nextIndex++;
-      this.#socket.send(
-        JSON.stringify({ type: "set_audio_chunk_info", audio_id: current.audioId, index, size: bytes.byteLength }),
-      );
-      this.#socket.send(bytes);
+      // 系统忙碌时 dataavailable 会把多个周期合为大块。按协议顺序拆帧，仍属于同一次录音。
+      for (let offset = 0; offset < bytes.byteLength; offset += MAX_CHUNK_BYTES) {
+        const size = Math.min(MAX_CHUNK_BYTES, bytes.byteLength - offset);
+        this.#socket.send(
+          JSON.stringify({
+            type: "set_audio_chunk_info",
+            audio_id: current.audioId,
+            index: current.nextIndex++,
+            size,
+            ...(final ? { final: true } : {}),
+          }),
+        );
+        this.#socket.send(size === bytes.byteLength ? bytes : new Uint8Array(bytes, offset, size));
+      }
     });
     // 发送失败记在这次录音上，finish 时一并报出来，不让它变成没人接的拒绝
     current.sending = current.sending.catch((error) => {
@@ -127,9 +147,10 @@ export class VoiceSocket {
    * @returns {Promise<{ text: string, source: string | null }>} text 是要贴的字，没有人声时是空字符串；
    *   source 是翻译的原文（服务端的 source_text），不是翻译的是 null
    */
-  async finish({ durationSeconds, timeoutMs = REFINE_TIMEOUT_MS, onFallback }) {
+  async finish({ durationSeconds, timeoutMs = REFINE_TIMEOUT_MS, onFallback, onOriginalReady }) {
     const current = this.#current;
-    if (!current) throw new Error("还没有开始录音就结束了");
+    if (!current || current.finishing) throw new Error("没有待结束的录音");
+    current.finishing = true;
     await current.sending;
     if (current.failure) {
       if (this.#current === current) this.#current = null;
@@ -137,7 +158,7 @@ export class VoiceSocket {
     }
     if (this.#current !== current) throw new DOMException("Recording cancelled", "AbortError");
     const result = new Promise((resolve, reject) => {
-      current.settle = { resolve, reject, recover: typeof onFallback === "function" };
+      current.settle = { resolve, reject, recover: typeof onFallback === "function", onOriginalReady };
     });
     let timer;
     try {
@@ -167,6 +188,15 @@ export class VoiceSocket {
     }
   }
 
+  /** 仅用户主动选择本次听写的原文。先取得交付权，再断开整理请求，迟到的成品不再接收。 */
+  useOriginal(audioId) {
+    const current = this.#current;
+    if (!current?.settle?.recover || current.failure || !current.transcript || current.audioId !== audioId) return;
+    current.settle.resolve({ text: current.transcript, source: null, verbatim: true });
+    this.#current = null;
+    this.close();
+  }
+
   /** 丢弃当前这次录音。服务端在下一个 start_audio 或断开时清掉它那边的状态 */
   abandon() {
     this.#fail(new DOMException("Recording cancelled", "AbortError"));
@@ -190,21 +220,39 @@ export class VoiceSocket {
   }
 
   #onMessage(data) {
-    const { K: kind, V: value } = JSON.parse(data);
     const current = this.#current;
-    // 上一次录音迟到的消息不能算到这一次头上
-    if (!current || (value.audio_id && value.audio_id !== current.audioId)) return;
+    if (!current || current.failure) return;
+    const invalid = () => this.#fail(new LocalizedError(msg("voice.invalidReply")));
+    let frame;
+    try {
+      frame = JSON.parse(data);
+    } catch {
+      return invalid();
+    }
+    if (typeof frame?.K !== "string" || !frame.V || typeof frame.V !== "object") return invalid();
+    const { K: kind, V: value } = frame;
+    // 部分进度消息没有编号；任何成品、原文或暂定文字必须明确属于这一次。
+    if (value.audio_id != null && value.audio_id !== current.audioId) return;
+    if (kind.startsWith("audio_") && value.audio_id !== current.audioId) return;
     switch (kind) {
       // 录音时的暂定文字：后一条整个取代前一条；空的不当一回事，条上留着上一次的比清空好
       case "audio_transcript_partial":
-        if (typeof value.text === "string" && value.text.length > 0) current.onPartial?.(value.text);
+        if (!current.finishing && typeof value.text === "string" && value.text.length > 0)
+          current.onPartial?.(value.text);
         break;
       case "audio_transcript_ready":
         if (current.settle?.recover && value.audio_id === current.audioId && typeof value.text === "string") {
           current.transcript = value.text.trim();
+          if (current.transcript) current.settle.onOriginalReady?.();
         }
         break;
       case "audio_processing_completed":
+        if (
+          typeof value.refined_text !== "string" ||
+          value.status === false ||
+          (value.source_text != null && typeof value.source_text !== "string")
+        )
+          return invalid();
         current.settle?.resolve({
           text: value.refined_text,
           source: value.source_text ?? null,

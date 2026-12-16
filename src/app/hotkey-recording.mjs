@@ -69,14 +69,18 @@ export function createHotkeyRecording({ platform, record, probe, chordsOf, save,
     tell(current, { state: "ended", reason });
   }
 
-  async function settle(current, codes) {
-    const chords = chordsOf(current.action.id).slice();
+  async function settle(current, codes, attempt) {
+    const chords = current.original.slice();
     chords.splice(current.index, 1, codes);
     // 带普通键的都问（Mac 的系统快捷键表里也有单个 F12、F14 这种）；单个修饰键没有可问的。只在说话时生效的动作（取消）
     // 那时小帮手先截住了这个键，系统和别的程序收不到，不用问
     if (current.action.when !== "capturing" && codes.some((code) => !isModifier(code))) {
       const found = await probe(codes);
-      if (session !== current) return;
+      if (session !== current || attempt !== current.attempt) return;
+      if (found.timedOut) {
+        tell(current, { state: "rejected", codes, reason: msg("hotkeyRecord.notChecked") });
+        return;
+      }
       if (found.conflict) {
         const reason = msg(found.source === "registered" ? "hotkeyRecord.appTaken" : "hotkeyRecord.systemTaken");
         log.info("hotkey_record_rejected", { action: current.action.id, chord: codes, source: found.source });
@@ -85,6 +89,13 @@ export function createHotkeyRecording({ platform, record, probe, chordsOf, save,
       }
     }
     try {
+      // 探测期间可能收到新的按键，也可能从 CLI 改了绑定。不能覆盖更新的选择。
+      if (JSON.stringify(current.original) !== JSON.stringify(chordsOf(current.action.id))) {
+        end("changed");
+        return;
+      }
+      if (new Set(chords.map((chord) => chord.join("+"))).size < chords.length)
+        throw new LocalizedError(msg("binding.repeated"));
       const { note } = save(current.action.id, chords);
       session = null;
       leave();
@@ -110,7 +121,8 @@ export function createHotkeyRecording({ platform, record, probe, chordsOf, save,
       // 另一处在录：告诉它结束，但不让小帮手停——再发一次 on:true 它会从头录。先停再开的话，停的那条回执晚到，
       // 会被当成这一轮到点了
       if (session !== null) end("replaced", { quiet: true });
-      const count = chordsOf(action.id).length;
+      const original = chordsOf(action.id).slice();
+      const count = original.length;
       session = {
         target,
         action,
@@ -118,6 +130,9 @@ export function createHotkeyRecording({ platform, record, probe, chordsOf, save,
         token,
         round: createRecordRound({ platform, cancelable: action.when !== "capturing" }),
         // 小帮手进录键模式时先报一份空的；那之前到的是上一轮晚到的快照，不算
+        original,
+        down: false,
+        attempt: 0,
         armed: false,
       };
       record(true);
@@ -152,15 +167,19 @@ export function createHotkeyRecording({ platform, record, probe, chordsOf, save,
         if (!empty) return;
         current.armed = true;
       }
+      if (!empty && !current.down) current.attempt++;
+      current.down = !empty;
+      const { attempt } = current;
       const { codes, unknown, tooMany, result } = current.round.feed(event);
       tell(current, { state: "recording", codes, unknown, tooMany });
       if (result === null) return;
       if (result.cancel) end("cancelled");
       else if (result.error) tell(current, { state: "rejected", codes, reason: result.error });
       else
-        settle(current, result.codes).catch((error) => {
+        settle(current, result.codes, attempt).catch((error) => {
+          if (session !== current || current.attempt !== attempt) return;
           log.warn("hotkey_record_failed", { action: current.action.id, error: String(error) });
-          if (session === current) tell(current, { state: "rejected", codes: result.codes, reason: reasonOf(error) });
+          tell(current, { state: "rejected", codes: result.codes, reason: reasonOf(error) });
         });
     },
 

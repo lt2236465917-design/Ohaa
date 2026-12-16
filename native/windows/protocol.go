@@ -6,7 +6,7 @@
 //	          {"event":"binding","id":"dictate#0","down":true}               绑定按下 / 松开（down 为 false）
 //	          {"event":"interrupted","id":"dictate#0"}                       按着时又按了组合外的键；之后不报它的松开
 //	          {"event":"interrupted","id":"dictate#0","to":"x#0"}            升级成了另一个绑定，紧接着报 x#0 的按下
-//	          {"event":"pasted","id":1,"ok":true}     ok 为 false 时文字留在剪贴板里，reason 说为什么
+//	          {"event":"pasted","id":1,"ok":true}     ok 为 false 时不再补写剪贴板，reason 说明原因
 //	          {"event":"click","id":"cancel"}            截着时点了某一块；capture 带 outside 时块外的按下报 {"event":"click","id":"outside"}
 //	          {"event":"selection","id":7,"text":"…","rect":{"x":10,"y":20,"width":300,"height":40},"via":"uia","ms":35}
 //	                                                  selection 的答复，一定回一条（selection_windows.go）：rect 是选区的外接矩形（物理像素），
@@ -20,7 +20,9 @@
 //	                                                                  没有就是 {"event":"probed","id":7,"conflict":false}
 //	          {"event":"info"}                                     Windows 上没有要报的系统设置
 //	标准输入  {"cmd":"bind","bindings":[{"id":"dictate#0","mods":[165],"when":"always"},{"id":"cancel#0","mods":[],"key":1,"when":"capturing"}]}
-//	          {"cmd":"paste","id":1,"text":"…"}
+//	          {"cmd":"target","target":"…"}   绑定本次录音的目标，drop_target 使它失效
+//	          {"cmd":"paste_target","id":1,"target":"…","text":"…","expires":1234567890000}
+//	          {"cmd":"paste","id":1,"text":"…"}   兼容旧客户端，收到时再绑定一次
 //	          {"cmd":"capture","regions":[{"id":"cancel","x":0,"y":0,"width":28,"height":28}]}   屏幕上的物理像素
 //	          {"cmd":"capture","regions":[…],"outside":true}   划词卡片：块外的左键按下另报 outside，这一下照常放行
 //	          {"cmd":"selection","id":7}                       取前台应用里选中的文字（划词翻译）
@@ -51,7 +53,7 @@
 // 父进程退出（标准输入关闭）时自己也退出。和 macOS 不同的地方：
 //   - Windows 没有"输入监控""辅助功能"这两项权限，listen、trusted 照实报装没装上钩子；
 //   - 目标窗口是以管理员身份运行的、我们不是时，系统不让模拟的按键进去（UIPI），而且不报错：
-//     这时不去按 Ctrl+V，把文字留在剪贴板里，报 ok:false、reason:"elevated"。发给它的按键钩子也收不到，
+//     这时不去按 Ctrl+V，也不占用剪贴板，报 ok:false，由主进程提示从历史取回。发给它的按键钩子也收不到，
 //     所以前台换成这种窗口时报 elevated_foreground，让父进程提示（我们自己以管理员身份运行时不报）；
 //   - 没有 permissions、secure_input；睡眠唤醒、解锁以后自己重装钩子，报 relistened；
 //   - info 不带别的字段；probed 的 source 只会是 registered（Mac 是 symbolic）。
@@ -83,6 +85,8 @@ type command struct {
 	Cmd      string          `json:"cmd"`
 	ID       *int            `json:"id"`
 	Text     *string         `json:"text"`
+	Target   string          `json:"target"`
+	Expires  int64           `json:"expires"`
 	Regions  json.RawMessage `json:"regions"`
 	Outside  json.RawMessage `json:"outside"`
 	Bindings json.RawMessage `json:"bindings"`

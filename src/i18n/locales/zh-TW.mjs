@@ -42,6 +42,11 @@ export default {
     "dec": "十二月"
   },
   "permissions": {
+    "busy": "請先結束當前聽寫，再檢查權限或錄製快捷鍵",
+    "purpose": "接收聽寫和試音時的聲音，停止或取消後結束錄音",
+    "open": "{name} · {action}",
+    "retry": "還有權限未開啟。請在系統設定中允許 Ohaa，再回來檢查。",
+    "failed": "暫時無法開啟或檢查權限，請檢視系統設定後重試。",
     "microphone": "麥克風",
     "listen": "輸入監控",
     "trusted": "輔助功能",
@@ -238,6 +243,16 @@ export default {
     "problem": "{chord}：{reason}"
   },
   "hotkeyRecord": {
+    "restored": "已恢復預設組合",
+    "removed": "已移除組合",
+    "edit": "選中鍵帽更換組合。鬆開按鍵後自動儲存。",
+    "retry": "鬆開後直接按新組合",
+    "timeout": "錄製超時，原組合未變。點鍵帽重新錄製。",
+    "notChecked": "暫時無法檢查快捷鍵衝突",
+    "changed": "原快捷鍵已更改，請重新選擇",
+    "repair": "檢視權限",
+    "stop": "停止錄製",
+    "off": "未設定",
     "prompt": "按下新組合",
     "hint": "兩鍵以內 · esc 取消",
     "hintCapturing": "單個鍵 · 點別處取消",
@@ -436,6 +451,9 @@ export default {
     "notText": "要是一段文字",
     "oneOf": "要是 {choices} 之一",
     "translateTargets": "要寫 1 到 {max} 種語言，比如 en 或 en,ja",
+    "invalidConnection": "{where} 無效，{reason}",
+    "jsonInvalid": "JSON 格式有誤",
+    "jsonPosition": "第 {line} 行第 {column} 列的 JSON 格式有誤",
     "invalid": "{where} 寫的是 {value}，{reason}",
     "whereEnv": "環境變數 {variable}",
     "whereFile": "設定檔案 {file} 裡的 {name}",
@@ -544,7 +562,7 @@ export default {
     "modelRequired": "{vendor} 沒有預設模型，要寫成 {vendor}/模型名",
     "badModelName": "模型名 {model} 不對：只能有字母、數字和 . _ : / @ + -",
     "urlEmpty": "地址是空的",
-    "urlNotHttp": "{url} 不是網址，要以 https:// 或 http:// 開頭",
+    "urlNotHttp": "請填寫以 https:// 或 http:// 開頭的網址",
     "urlCredentials": "地址裡不要帶賬號密碼，key 另外填",
     "urlQuery": "地址裡不能有 ? 或 #",
     "urlMissing": "還沒填自定義服務的地址（customUrl）",
@@ -571,7 +589,7 @@ export default {
       "checking": "API key 驗證中，稍等",
       "noMicrophone": "缺麥克風權限：{where}"
     },
-    "degraded": "缺輔助功能權限：文字進剪貼簿，需手動 ⌘V"
+    "degraded": "未開啟輔助功能。請從歷史複製結果，剪貼簿會保留原內容。"
   },
   "key": {
     "empty": "還沒有填 key",
@@ -612,7 +630,10 @@ export default {
     "empty": "錄音解不出聲音（{type}）：裡面沒有音訊"
   },
   "voice": {
+    "superseded": "這次錄音已結束",
     "noAudio": "沒有收到音訊",
+    "routeChanged": "識別設定已變，錄音未轉交新服務",
+    "invalidReply": "服務返回異常，請重試",
     "connectTimeout": "連線服務端超時",
     "unreachable": "連不上服務端 {url}",
     "disconnected": "和服務端的連線斷了",
@@ -627,9 +648,13 @@ export default {
     "noAccessibility": "劃詞翻譯要輔助功能權限：系統設定 › 隱私與安全性 › 輔助功能",
     "elevated": "那個視窗是以管理員身份執行的，取不到選中的文字",
     "selectionFailed": "沒取到選中的文字，再按一次試試",
+    "routeChanged": "翻譯設定已變更，請重新選中後翻譯",
     "tooLong": "選中的太長了：一次最多 {max} 字",
     "empty": "模型沒有回譯文，再試一次",
     "card": {
+      "title": "劃詞翻譯",
+      "target": "譯成",
+      "copyFailed": "複製失敗，重試",
       "copy": "複製",
       "copied": "已複製",
       "pin": "固定",
@@ -641,18 +666,31 @@ export default {
     }
   },
   "delivery": {
-    "audioNotSaved": "文字已交付，錄音未儲存",
+    "audioNotSaved": "錄音未儲存，文字在歷史裡",
+    "targetChanged": "輸入位置已變，結果在歷史裡",
+    "clipboardChanged": "剪貼簿已更新，結果在歷史裡",
+    "historyOnly": "未確認貼上",
+    "unconfirmed": "未確認貼上，結果在歷史裡",
+    "notSaved": "無法儲存本次結果",
     "silent": "沒有聽到聲音",
     "unrecognized": "未識別出文字",
     "polisherNoContent": "整理判斷無可輸入內容",
     "polisherEmpty": "整理未返回文字",
     "cleanedEmpty": "清理後沒有可輸入文字",
-    "suspect": "識別結果可疑，建議重試",
+    "suspect": "疑似複述詞典，未輸入",
     "noAccessibility": "沒有輔助功能權限：文字已複製，按 ⌘V 貼上",
     "pasteFailed": "沒能自動貼上：文字已複製，按 ⌘V 貼上",
     "elevated": "那個視窗是以管理員身份執行的，貼不進去：文字已複製，按 Ctrl+V 貼上"
   },
   "bar": {
+    "helperLost": "按鍵監聽中斷，錄音已停止",
+    "copying": "正在複製…",
+    "retryCopy": "複製失敗 · ✓ 重試",
+    "original": "直接用原文",
+    "slow": "整理中 · 用原文",
+    "finish": "結束錄音",
+    "accept": "確認操作",
+    "language": "本次譯為",
     "opening": "開啟麥克風…",
     "recording": "再按一下 {key} 完成",
     "finishing": "整理中",
@@ -660,14 +698,16 @@ export default {
     "noHold": "不支援按住說話：按一下開始，再按一下結束",
     "noMicPermission": "缺麥克風權限：系統設定 › 隱私與安全性 › 麥克風",
     "noMicrophone": "找不到麥克風",
+    "micStopped": "錄音中斷，請檢查輸入裝置再試",
     "noSignal": "麥克風沒訊號：查輸入裝置、是否靜音",
     "recordError": "錄音出錯：{reason}",
-    "helperStopped": "按鍵監聽停了，{hotkey}失效：重啟 Ohaa 試試",
+    "helperStopped": "{hotkey} 已失效，到設定重新檢查權限",
     "secureInput": "有應用開著安全輸入，部分組合鍵暫時用不了",
     "learn": "要把「{term}」加入詞典？",
     "recover": "{reason} · 點 ✓ 複製原文",
+    "recoverResult": "{reason} · ✓ 複製",
     "polishFailed": "整理失敗",
-    "copyFailed": "無法複製識別原文",
+    "copyFailed": "複製失敗，請檢查剪貼簿",
     "elevatedForeground": "前臺是以管理員身份執行的視窗，在它上面快捷鍵用不了"
   },
   "tray": {
@@ -759,14 +799,15 @@ export default {
       "private": "本地識別"
     },
     "modeDesc": {
-      "native": "錄音交給雲端模型直接出字，最快最準",
-      "local": "先轉成文字，再由雲端把句子改通順",
-      "private": "全程在電腦上完成，不聯網也可用"
+      "native": "雲端模型直接把錄音轉成文字",
+      "local": "先轉成文字，再交給所選服務整理",
+      "private": "錄音僅在本機轉成文字"
     },
     "modeFacts": {
-      "native": "需聯網 · 按用量付費 · 錄音會發給服務商",
+      "custom": "文字交給自定義服務，錄音去向由轉文字模型決定",
+      "native": "上傳錄音 · 按用量計費",
       "local": "需聯網 · 按用量付費 · 錄音是否上傳取決於轉文字模型",
-      "private": "免費 · 需先下載模型 · 什麼都不上傳"
+      "private": "下載後可離線聽寫 · 免費"
     },
     "cardTitle": {
       "lookup": "劃詞翻譯用哪個模型",
@@ -896,6 +937,34 @@ export default {
       "title": "已下載的模型",
       "desc": "佔用硬碟空間，不用的可以刪掉"
     },
+    "files": {
+      "title": "本機模型檔案",
+      "resume": "繼續下載",
+      "paused": "已暫停",
+      "retry": "重試下載",
+      "failed": "下載失敗，檢視原因",
+      "verifying": "正在校驗",
+      "remaining": "已下載 {received} / {size}",
+      "measured": "{ms} 毫秒",
+      "activate": "啟用 {model}",
+      "selectionTo": "選中的文字將傳送至 {platform}"
+    },
+    "remove": {
+      "file": "將釋放約 {size}。重新使用時需再次下載，歷史和詞典會保留。",
+      "key": "刪除 {platform} 的金鑰？",
+      "keyDetail": "使用這把金鑰的模型將暫停服務，重新輸入金鑰後才能繼續使用。",
+      "confirm": "確認刪除"
+    },
+    "keyForm": {
+      "otherAddress": "服務地址已更改，請輸入新地址的金鑰",
+      "environment": "環境變數正在覆蓋此設定，請先更新環境變數再修改服務",
+      "changed": "配置已更改，請重新檢查後儲存",
+      "saveCustom": "驗證並用於混合識別",
+      "customSaved": "已儲存為混合識別的整理服務",
+      "updated": "已儲存 {platform} 的金鑰",
+      "verified": "已驗證",
+      "address": "請填寫服務地址"
+    },
     "modelLabel": "模型",
     "channel": {
       "label": "渠道",
@@ -1007,7 +1076,19 @@ export default {
     }
   },
   "home": {
-    "manualPaste": "聽寫就緒，需手動貼上",
+    "voiceUnavailable": "當前引擎不支援",
+    "lookupSetup": "設定 {platform} 服務",
+    "lookupDestination": "選區傳送至 {platform}",
+    "practiceWaiting": "聽寫就緒後可繼續試說",
+    "practice": "試說一句",
+    "closePractice": "收起試說框",
+    "clearPractice": "清空重試",
+    "example": "試著說「明天下午三點開會」",
+    "practicePrivacy": "試說結果只寫入這裡，也會儲存到歷史。",
+    "inserted": "文字已寫入。試試在其他應用裡聽寫。",
+    "practiceFailed": "游標位置已變，請從歷史找回結果。",
+    "findResult": "檢視歷史",
+    "manualPaste": "可聽寫，需手動複製",
     "ready": "聽寫已就緒",
     "notReady": "聽寫尚未就緒",
     "checking": "正在準備聽寫",
@@ -1017,10 +1098,10 @@ export default {
     "sendContext": "包含螢幕參考內容",
     "copyLast": "複製上次聽寫",
     "noDictation": "暫無可複製的聽寫",
-    "firstHint": "在輸入框中輕按 {key} 開始說話，再按一次完成",
+    "firstHint": "在下方按 {key} 開始說話，再按一次完成",
     "unbound": "未繫結",
     "firstTitle": "讓 Ohaa 認識你的常用詞",
-    "firstDetail": "新增人名、產品名和專業術語。完成首次聽寫後，這裡會顯示你的使用統計。",
+    "firstDetail": "把人名、產品名和專業術語加入詞典，幫助識別常用寫法。",
     "overview": "聽寫概覽",
     "rangeLabel": "聽寫統計時段",
     "week": "近 7 天",
@@ -1107,6 +1188,14 @@ export default {
     "unreadable": "無法讀取這段錄音",
     "day": "按日期篩選",
     "outcome": "按結果篩選",
+    "findLast": "上次貼上待確認 · 檢視結果",
+    "verifyFirst": "請先檢視原輸入框。如果文字沒有寫入，可以在這裡複製。",
+    "copyResult": "複製結果",
+    "cannotRerun": "這次沒有保留錄音，請重新說一遍。",
+    "found": "第 {page} 頁 · {count} 條",
+    "expand": "展開全文",
+    "collapse": "收起全文",
+    "exporting": "正在匯出",
     "allOutcomes": "全部結果",
     "text": "有文字",
     "reruns": "重跑結果",
@@ -1159,6 +1248,16 @@ export default {
     "exportFailed": "匯出失敗：{reason}"
   },
   "rerun": {
+    "changed": "錄音或設定已變，請重新開啟重跑視窗",
+    "busy": "已有錄音在處理，請稍後再試",
+    "cancelled": "已停止重跑",
+    "interrupted": "處理未完成，請檢查引擎後重試",
+    "paid": "這次將使用聯網服務，可能產生費用。結果另存一條。",
+    "saved": "使用當前詞典，結果另存一條。",
+    "separate": "結果另存一條，保留原記錄。",
+    "skipVocabulary": "僅本次重跑不用詞典",
+    "receiver": "接收地址 {host}",
+    "saveError": "結果未能儲存，請先複製",
     "running": "重跑中",
     "done": "已重跑",
     "failed": "重跑失敗：{reason}",
@@ -1174,7 +1273,12 @@ export default {
     "fromSelection": "請核對選中的文字，確認後再新增",
     "learning": {
       "enable": "自動學習詞彙",
-      "description": "多次聽寫中反覆出現的專名會自動加入詞典。在 Mac 上，Ohaa 也會學習你在粘貼後改正的寫法。",
+      "description": "專名在三次聽寫中出現後可以加入詞典。在 Mac 上，也會學習粘貼後核實過的更正。",
+      "disabled": "已停止學習，現有詞彙仍會用於聽寫。",
+      "repeated": "多次聽寫",
+      "corrected": "粘貼後更正",
+      "keep": "設為手動詞",
+      "kept": "已將「{term}」設為手動詞",
       "learned": "自動學到"
     },
     "aliases": {
@@ -1186,7 +1290,10 @@ export default {
       "confirm": "儲存「{from}」→「{to}」這條糾錯？",
       "saveFailed": "糾錯沒有儲存",
       "disableOne": "停用",
-      "enableOne": "啟用"
+      "enableOne": "啟用",
+      "remove": "刪除「{from}」→「{to}」這條糾錯？",
+      "removeDetail": "刪除後需要重新學習。暫時不用可以選擇停用。",
+      "unreadable": "無法讀取個人糾錯，請檢查 {file} 後重試。"
     },
     "title": "詞典",
     "add": "新增",
@@ -1244,6 +1351,8 @@ export default {
     },
     "noResults": "沒有匹配的詞",
     "loadError": "讀不出詞典：{reason}",
+    "save": "儲存修改",
+    "reset": "檢視全部詞彙",
     "editHint": "回車儲存 · Esc 放棄",
     "fixFileFirst": "詞典檔案讀不出，修好後才能修改",
     "edit": "編輯",
@@ -1259,12 +1368,12 @@ export default {
       "cancel": "取消",
       "remove": {
         "title": "刪除詞彙？",
-        "description": "「{term}」將從詞典中刪除，無法恢復",
+        "description": "刪除「{term}」後，Ohaa 不會再自動學回這個詞。",
         "confirm": "刪除"
       },
       "removeMany": {
         "title": "刪除 {count} 個詞？",
-        "description": "所選的詞將從詞典中刪除，無法恢復",
+        "description": "刪除後，Ohaa 不會再自動學回這些詞。",
         "confirm": "刪除"
       },
       "import": {
@@ -1311,6 +1420,12 @@ export default {
     "malformed": "詞典檔案 {file} 的格式不對，應為 {\"terms\": [\"詞\", …]}"
   },
   "preferences": {
+    "saving": "儲存中…",
+    "makeDefault": "把{language}設為預設",
+    "memoryDesc": "空閒時釋放記憶體，下次聽寫會重新載入模型",
+    "residentDesc": "模型留在記憶體中，下次聽寫無需重新載入",
+    "privateTranslate": "僅在使用雲端模型時可用。更改此處的語言不會切換聽寫模式。",
+    "lookupSeparate": "劃詞會把選中的文字發給所選翻譯服務，獨立於聽寫模式。",
     "title": "設定",
     "sections": "設定分類",
     "groups": {
@@ -1334,7 +1449,7 @@ export default {
     "barHintDesc": "在懸浮條上方提示怎樣完成",
     "outputScript": "輸出字形",
     "windowContext": "看屏聽寫",
-    "windowContextDesc": "參考視窗中的名稱和術語。使用雲端模型時，參考內容會發給模型。",
+    "windowContextDesc": "讀取各個可見視窗的文字來核對拼寫。使用雲端模型時，摘錄也會發給模型。",
     "windowContextFailed": "看屏聽寫設定未能更改：{reason}",
     "livePreview": "即時預覽",
     "livePreviewDesc": "本機轉文字時，在懸浮條顯示識別中的文字",
@@ -1379,6 +1494,7 @@ export default {
     "update": {
       "title": "軟體更新",
       "check": "檢查更新",
+      "manualOnly": "v{version} · 本地識別期間僅手動檢查更新",
       "checking": "正在檢查…",
       "upToDate": "v{version} · 已是最新版本",
       "available": "新版本 v{latest} 可用 · 當前 v{current}",
@@ -1435,6 +1551,10 @@ export default {
     "close": "關閉"
   },
   "onboarding": {
+    "practice": "試說一句",
+    "home": "回到首頁",
+    "checkKeys": "檢查快捷鍵",
+    "preview": "演示{feature}",
     "groups": {
       "keys": "快捷鍵",
       "permissions": "權限",
@@ -1450,6 +1570,12 @@ export default {
     "keys": {
       "soft": "檢查",
       "title": "快捷鍵",
+      "hint": "先按一次語音輸入的快捷鍵。這裡僅檢測按鍵，暫不錄音。",
+      "optional": "選試",
+      "pending": "未儲存",
+      "cancel": "取消",
+      "stop": "取消更換{feature}快捷鍵",
+      "replace": "更換{feature}快捷鍵",
       "press": "按一下",
       "passed": "檢測通過",
       "change": "更換",
@@ -1457,6 +1583,14 @@ export default {
     },
     "permissions": {
       "soft": "開啟",
+      "open": "為 Ohaa 開啟{name}",
+      "microphone": "錄製你的聲音，在這裡檢視音量",
+      "listen": "在其他應用裡也能按快捷鍵聽寫",
+      "trusted": "把結果寫進原來的輸入框，讀取劃詞選區",
+      "return": "在系統設定中開啟 Ohaa 的開關，再回來檢查。",
+      "ready": "權限已就緒",
+      "noDevice": "麥克風沒有響應，請檢查輸入裝置後重試。",
+      "failed": "無法開啟或檢查權限，請在系統設定的隱私與安全性中檢視。",
       "title": "三項權限",
       "allow": "允許",
       "on": "已開啟",
@@ -1464,7 +1598,10 @@ export default {
     },
     "engine": {
       "soft": "最後，",
-      "title": "配置引擎",
+      "hint": "可以下載本機模型離線使用，也可以連線已有的模型服務。",
+      "saved": "已保留當前引擎",
+      "configured": "無需重新填寫，隨時可以在引擎頁調整。",
+      "title": "選擇識別方式",
       "untested": "{count} 項未檢測",
       "missing": "{count} 項未開啟",
       "unset": "未配置",

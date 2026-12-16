@@ -3,22 +3,21 @@ import { join } from "node:path";
 import { actionOf } from "../hotkeys/actions.mjs";
 import { msg } from "../i18n/index.mjs";
 import { findLanguage } from "../languages.mjs";
+import { emptyNoticeKey } from "../storage/history-filter.mjs";
 
 // 一次听写结束后主进程要做的事：存录音、记历史、把文字贴出去。
 // 默认保留录音，失败的也存。关闭保留后只写历史行，不创建录音文件或目录。
 
 /** audio_id 会拼进文件名，只接受页面用 crypto.randomUUID() 生成的那种格式 */
 const AUDIO_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const EMPTY_NOTICES = new Map([
-  ["transcript_empty", "unrecognized"],
-  ["polisher_no_content", "polisherNoContent"],
-  ["polisher_empty", "polisherEmpty"],
-  ["cleaned_empty", "cleanedEmpty"],
-  ["transcript_suspect", "suspect"],
-]);
+export const validAudioId = (id) => typeof id === "string" && AUDIO_ID.test(id);
+
+export function emptyNotice(reason) {
+  return msg(emptyNoticeKey(reason) ?? "delivery.silent");
+}
 
 function checkRecording({ audioId, durationSeconds, audio }) {
-  if (typeof audioId !== "string" || !AUDIO_ID.test(audioId)) throw new TypeError("audioId 不是 UUID");
+  if (!validAudioId(audioId)) throw new TypeError("audioId 不是 UUID");
   if (!Number.isFinite(durationSeconds) || durationSeconds < 0) throw new TypeError("durationSeconds 不是有效的时长");
   if (!(audio instanceof ArrayBuffer) && !ArrayBuffer.isView(audio)) throw new TypeError("audio 不是二进制数据");
 }
@@ -40,8 +39,8 @@ function featureOf({ kind = "dictate", sourceText = null, outputLanguage = null 
  * @param {object} deps
  * @param {string} deps.recordingsDir
  * @param {{ add: Function }} deps.history
- * @param {(text: string) => Promise<{ ok: boolean }>} deps.paste
- * @param {(text: string) => void} deps.writeClipboard
+ * @param {(text: string, audioId: string) => Promise<{ ok: boolean, reason?: string }>} deps.paste
+ * @param {(text: string) => void} [deps.writeClipboard] 旧客户端可显式提供剪贴板兜底。桌面端只允许用户主动复制。
  * @param {() => boolean} [deps.saveRecordings] 由主进程决定是否保存，页面不能替用户覆盖
  * @param {{ warn: Function, error: Function }} deps.log
  */
@@ -111,32 +110,57 @@ export function createDelivery({
 
   return {
     /**
-     * 成品回来了：先落盘，再贴。贴不进去时把文字放进剪贴板，用户不会丢字。
+     * 成品回来了：先落盘，再贴。目标已变或回执不明时保留成品，绝不重发粘贴键。
      * 语音翻译贴的是译文（text），原文（sourceText）和目标语言（outputLanguage）只进历史
      * @returns {Promise<{ notice: object | null }>} notice 是要在悬浮条上告诉用户的话（msg，悬浮条按界面语言翻）
      */
     async completed(payload) {
       if (typeof payload.text !== "string") throw new TypeError("text 不是字符串");
-      const stored = record(payload, { status: "completed", refinedText: payload.text, error: null });
-      if (payload.text === "") return { notice: msg(`delivery.${EMPTY_NOTICES.get(payload.reason) ?? "silent"}`) };
+      const text = payload.text.trim() ? payload.text : "";
+      const stored = record(payload, {
+        status: "completed",
+        refinedText: text,
+        error: null,
+        ...(!text && emptyNoticeKey(payload.reason) ? { emptyReason: payload.reason } : {}),
+        ...(text && history.confirmDelivery ? { pendingDelivery: true } : {}),
+      });
+      if (!text) return { notice: emptyNotice(payload.reason) };
+      const retained = (reason) => {
+        const key =
+          reason === "changed" ? "targetChanged" : reason === "clipboard_changed" ? "clipboardChanged" : "unconfirmed";
+        return { notice: msg(`delivery.${key}`), undelivered: true };
+      };
+      let result;
       try {
-        const result = await paste(payload.text);
-        if (result.ok) return { notice: stored ? null : msg("delivery.audioNotSaved") };
-        log.warn("paste_not_permitted", { audio_id: payload.audioId, reason: result.reason });
-        // 小帮手贴不进去的几种原因（native/mac/main.swift、native/windows/main_windows.go）：
-        //   not_trusted  macOS 没有辅助功能权限，文字已经留在剪贴板里
-        //   elevated     Windows 上目标窗口以管理员身份运行，系统不让模拟的按键进去，文字已经留在剪贴板里
-        //   clipboard    Windows 上文字没写进剪贴板（被别的程序占着）：这里再放一次，用户才有东西可贴
-        //   send_input   Windows 上模拟按键没成，文字已经在剪贴板里
-        if (result.reason === "not_trusted") return { notice: msg("delivery.noAccessibility") };
-        if (result.reason === "elevated") return { notice: msg("delivery.elevated") };
-        if (result.reason === "clipboard") writeClipboard(payload.text);
-        return { notice: msg("delivery.pasteFailed") };
+        result = await paste(text, payload.audioId);
       } catch (error) {
-        log.error("paste_failed", { audio_id: payload.audioId, error: String(error?.message ?? error) });
-        writeClipboard(payload.text);
-        return { notice: msg("delivery.pasteFailed") };
+        log.error("paste_failed", { audio_id: payload.audioId, code: error?.code ?? error?.name });
+        result = { ok: false, reason: "clipboard" };
       }
+      if (result?.ok === true) {
+        try {
+          history.confirmDelivery?.(payload.audioId);
+        } catch (error) {
+          log.warn("delivery_receipt_not_saved", { audio_id: payload.audioId, code: error?.code });
+        }
+        return { notice: stored ? null : msg("delivery.audioNotSaved") };
+      }
+      const reason = result?.reason;
+      log.warn("paste_not_permitted", { audio_id: payload.audioId, reason });
+      if (!writeClipboard) return retained(reason);
+      // 仅兼容显式提供兜底的旧客户端。绑定目标的桌面端只显示找回操作。
+      if (reason === "not_trusted") return { notice: msg("delivery.noAccessibility") };
+      if (reason === "elevated") return { notice: msg("delivery.elevated") };
+      if (reason === "clipboard") {
+        try {
+          await writeClipboard(text);
+        } catch {
+          return retained();
+        }
+      } else if (reason !== "send_input") {
+        return retained(reason);
+      }
+      return { notice: msg("delivery.pasteFailed") };
     },
 
     /** 这次听写失败了：录音和原因记进历史 */

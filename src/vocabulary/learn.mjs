@@ -191,7 +191,7 @@ export function beginWatch(inserted, anchor = null) {
 }
 
 /** 这些原因出现就立刻停，不再读输入框 */
-const STOP = new Set(["secure", "skipped", "not_trusted", "unsupported", "gone"]);
+const STOP = new Set(["secure", "skipped", "not_trusted", "unsupported", "gone", "changed", "focus_changed"]);
 
 /**
  * 看一次输入框之后的新状态。dt 是距上次采样过了多久（毫秒）。
@@ -255,7 +255,7 @@ export function watchStep(state, sample, dt) {
     const candidate = substitutionCandidate(base.inserted, edited);
     return {
       ...finish("cleared", candidate),
-      chinese: base.verified ? correctedChinese(base.inserted, edited, candidate) : null,
+      chinese: base.verified ? correctedChinese(base.inserted, edited) : null,
       name: base.verified ? correctedName(base.inserted, edited) : null,
     };
   }
@@ -269,7 +269,7 @@ export function watchStep(state, sample, dt) {
   const candidate = substitutionCandidate(base.inserted, middle);
   const alias = base.verified && fieldId === base.fieldId ? substitutionPair(base.inserted, middle) : null;
   const name = base.verified && stableFor >= idle ? correctedName(base.inserted, middle) : null;
-  const chinese = base.verified && stableFor >= idle ? correctedChinese(base.inserted, middle, candidate) : null;
+  const chinese = base.verified && stableFor >= idle ? correctedChinese(base.inserted, middle) : null;
   if ((candidate || alias || name || chinese) && stableFor >= idle)
     return { ...base, middle, stableFor, done: true, candidate, alias, name, chinese, reason: "idle" };
   if (elapsed >= limit) return { ...base, middle, stableFor, done: true, candidate: null, reason: "timeout" };

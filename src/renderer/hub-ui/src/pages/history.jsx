@@ -1,4 +1,4 @@
-import { BookPlus, Copy, Download, Play, RotateCw, Square } from "lucide-react";
+import { BookPlus, Copy, Download, LoaderCircle, Play, RotateCw, Square } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai/conversation";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai/reasoning";
@@ -83,7 +83,49 @@ function Highlight({ text, query }) {
   );
 }
 
-export function History({ initial, setup, say, onNavigate }) {
+// 选区只取本条正文。孤立短词已足够明确时预填，仍由用户核对并确认，不自动收词。
+function selectedTerm(article, text) {
+  const selection = window.getSelection();
+  if (selection && !selection.isCollapsed) {
+    const field = selection.anchorNode?.parentElement?.closest("[data-words]");
+    if (!field || !article.contains(field) || !field.contains(selection.focusNode)) return "";
+    const value = selection.toString().trim();
+    return termLength(value) <= MAX_TERM_LENGTH && !/[\r\n]/.test(value) ? value : "";
+  }
+  const word = text.trim().replace(/[。.!！?？]$/u, "");
+  return termLength(word) <= MAX_TERM_LENGTH && /^(?:[A-Za-z][A-Za-z0-9_+.#-]+|\p{Script=Han}{2,6})$/u.test(word)
+    ? word
+    : "";
+}
+
+function ResultText({ text, query, copy }) {
+  const [expanded, setExpanded] = useState(false);
+  // 保留整段可复制。搜索时展开命中内容，防止关键词落在折叠区域。
+  const long = !query.trim() && (text.length > 420 || text.split("\n", 8).length >= 8);
+  return (
+    <>
+      <button
+        type="button"
+        title={t("history.clickToCopy")}
+        data-words=""
+        data-collapsed={long && !expanded ? "" : undefined}
+        onClick={(event) => {
+          if (event.detail === 0 || window.getSelection()?.isCollapsed) copy(text);
+        }}
+        className="block w-full cursor-pointer select-text whitespace-pre-wrap wrap-anywhere text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
+      >
+        <Highlight text={text} query={query} />
+      </button>
+      {long && (
+        <Button variant="ghost" size="sm" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {t(expanded ? "history.collapse" : "history.expand")}
+        </Button>
+      )}
+    </>
+  );
+}
+
+export function History({ initial, setup, say, onNavigate, onEngine }) {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("all");
   const [outcome, setOutcome] = useState(initial?.outcome ?? "all");
@@ -92,6 +134,7 @@ export function History({ initial, setup, say, onNavigate }) {
   const [exporting, setExporting] = useState(false);
   const [pending, setPending] = useState(null);
   const [rerun, setRerun] = useState(null);
+  const submitting = useRef(false);
   const { playing, togglePlay, stop } = usePlayback(say);
   const top = useRef(null);
   const search = useMemo(
@@ -102,10 +145,11 @@ export function History({ initial, setup, say, onNavigate }) {
   const filtered = query.trim() !== "" || filter !== "all" || outcome !== "all" || day !== "";
   const { rows = [], next, error, loading, retry } = useHistoryData(request);
 
-  function changePage(stack) {
+  function changePage(stack, focus = false) {
     stop();
     setPages(stack);
     top.current?.closest("main")?.scrollTo(0, 0);
+    if (focus) top.current?.focus({ preventScroll: true });
   }
 
   function reset() {
@@ -118,7 +162,8 @@ export function History({ initial, setup, say, onNavigate }) {
 
   async function copy(text) {
     const result = await attempt(() => window.ohaa.copyText(text));
-    say(result.ok ? t("history.copied") : t("history.copyFailed"));
+    const success = result.ok && result.result !== false;
+    say(t(success ? "history.copied" : "history.copyFailed"), { tone: success ? "success" : "error" });
   }
 
   async function exportRows() {
@@ -151,6 +196,7 @@ export function History({ initial, setup, say, onNavigate }) {
       id,
       options,
       mode: selected,
+      skipVocabulary: Boolean(options.canSkipVocabulary),
       picked: Object.fromEntries(
         Object.values(options.modes).flatMap(({ settings }) => settings.map(({ name, current }) => [name, current])),
       ),
@@ -159,21 +205,54 @@ export function History({ initial, setup, say, onNavigate }) {
 
   async function runRerun(event) {
     event.preventDefault();
-    if (!rerun) return;
+    if (!rerun || submitting.current) return;
+    submitting.current = true;
     const { id, mode, picked, options } = rerun;
+    const { reviewId } = options;
     const settings = Object.fromEntries(options.modes[mode].settings.map(({ name }) => [name, picked[name]]));
     setRerun(null);
     setPending(id);
-    const toastId = say(t("rerun.running"), { tone: "loading" });
-    const result = await attempt(() => window.ohaa.rerunHistory({ id, mode, settings }));
-    setPending(null);
-    const ok = result.ok && result.result?.ok !== false;
-    say(ok ? t("rerun.done") : t("rerun.failed", { reason: problemText(result.problem ?? result.result?.problem) }), {
-      id: toastId,
-      tone: ok ? "success" : "error",
-      action: ok
-        ? { label: t("history.viewReruns"), onClick: () => onNavigate("history", { outcome: "rerun" }) }
+    const toastId = say(t("rerun.running"), {
+      tone: "loading",
+      rerun: true,
+      action: reviewId
+        ? {
+            label: t("common.cancel"),
+            onClick: (event) => {
+              event.preventDefault();
+              void attempt(() => window.ohaa.cancelRerun(reviewId));
+            },
+          }
         : undefined,
+    });
+    const skipVocabulary = showVocabularyChoice(rerun) && rerun.skipVocabulary;
+    const result = await attempt(() => window.ohaa.rerunHistory({ id, mode, settings, reviewId, skipVocabulary }));
+    submitting.current = false;
+    setPending(null);
+    const data = result.result;
+    const update = { id: toastId, rerun: true };
+    if (data?.cancelled) return say(t("rerun.cancelled"), update);
+    if (data?.unsaved) {
+      return say(t("rerun.saveError"), {
+        ...update,
+        tone: "error",
+        duration: 20000,
+        action: { label: t("history.copyResult"), onClick: () => copy(data.unsaved) },
+      });
+    }
+    if (!result.ok || data?.ok !== true) {
+      return say(t("rerun.failed", { reason: problemText(result.problem ?? data?.problem) }), {
+        ...update,
+        tone: "error",
+      });
+    }
+    say(t("rerun.done"), {
+      ...update,
+      tone: "success",
+      action: {
+        label: t("history.viewReruns"),
+        onClick: () => onNavigate("history", { outcome: "rerun", focusId: data.id }),
+      },
     });
   }
 
@@ -186,14 +265,19 @@ export function History({ initial, setup, say, onNavigate }) {
     if (last && last.start.getTime() === start.getTime()) last.rows.push(row);
     else groups.push({ start, rows: [row] });
   }
-  const clock = new Intl.DateTimeFormat(t.locale, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const clock = new Intl.DateTimeFormat(t.locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
 
   return (
-    <section ref={top} aria-labelledby="history-title">
+    <section ref={top} tabIndex={-1} aria-labelledby="history-title" className="history-page">
       <PageHeader
         id="history-title"
         title={t("history.title")}
-        lede={t("history.lede")}
+        lede={t(outcome === "unconfirmed" ? "history.verifyFirst" : "history.lede")}
         tools={
           <fieldset className="segmented m-0 border-0" aria-label={t("history.filter")}>
             {["all", ...FEATURES].map((id) => (
@@ -213,7 +297,7 @@ export function History({ initial, setup, say, onNavigate }) {
           </fieldset>
         }
       />
-      <div className="mb-4 flex flex-wrap items-center gap-2">
+      <div className="history-tools mb-4 flex flex-wrap items-center gap-2">
         <SearchField
           label={t("history.searchAll")}
           value={query}
@@ -229,6 +313,7 @@ export function History({ initial, setup, say, onNavigate }) {
             ["all", t("history.allOutcomes")],
             ["text", t("history.text")],
             ["issues", t("history.issues")],
+            ["unconfirmed", t("delivery.historyOnly")],
             ["rerun", t("history.reruns")],
           ]}
           onValueChange={(value) => {
@@ -253,13 +338,18 @@ export function History({ initial, setup, say, onNavigate }) {
           disabled={exporting || rows.length === 0}
         >
           <Download className="size-4" aria-hidden="true" />
-          {t("history.export")}
+          {t(exporting ? "history.exporting" : "history.export")}
         </Button>
       </div>
       {filtered || pages.length > 1 ? (
         <div className="mb-3 flex items-center justify-end gap-2">
+          {!loading && !error ? (
+            <span className="mr-auto text-xs text-muted-foreground" role="status">
+              {t("history.found", { count: rows.length, page: pages.length })}
+            </span>
+          ) : null}
           {pages.length > 1 ? (
-            <Button size="sm" variant="ghost" onClick={() => changePage([null])}>
+            <Button size="sm" variant="ghost" onClick={() => changePage([null], true)}>
               {t("history.first")}
             </Button>
           ) : null}
@@ -289,15 +379,19 @@ export function History({ initial, setup, say, onNavigate }) {
                   return (
                     <article
                       key={row.id}
+                      data-reprocessed={initial?.focusId === row.id || undefined}
                       className="group -mx-2 space-y-2 rounded-[var(--radius-control)] px-2 py-2.5 transition-colors hover:bg-[var(--fill-hover)]"
                     >
-                      <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                           <time dateTime={row.createdAt}>{clock.format(new Date(row.createdAt))}</time>
                           <span className="tag">{t(`actions.${row.kind}.name`)}</span>
                           {row.rerunOf ? <span>· {t("history.rerun")}</span> : null}
+                          {row.unconfirmed ? (
+                            <span className="font-medium text-foreground">{t("delivery.historyOnly")}</span>
+                          ) : null}
                         </div>
-                        <div className="flex items-center gap-1 opacity-80 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100">
+                        <div className="flex flex-wrap items-center gap-1">
                           {row.audioFile ? (
                             <Button
                               size="icon-sm"
@@ -315,13 +409,14 @@ export function History({ initial, setup, say, onNavigate }) {
                           ) : null}
                           {failed || silent ? null : (
                             <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={t("history.copy")}
+                              size={row.unconfirmed ? "sm" : "icon-sm"}
+                              variant={row.unconfirmed ? "outline" : "ghost"}
+                              aria-label={t(row.unconfirmed ? "history.copyResult" : "history.copy")}
                               title={t("history.copy")}
                               onClick={() => copy(row.refinedText)}
                             >
                               <Copy className="size-3.5" aria-hidden="true" />
+                              {row.unconfirmed ? t("history.copyResult") : null}
                             </Button>
                           )}
                           {!failed && !silent ? (
@@ -332,16 +427,8 @@ export function History({ initial, setup, say, onNavigate }) {
                               title={t("history.addTerm")}
                               onMouseDown={(event) => event.preventDefault()}
                               onClick={(event) => {
-                                const selection = window.getSelection();
-                                const article = event.currentTarget.closest("article");
-                                const term =
-                                  article.contains(selection?.anchorNode) && article.contains(selection?.focusNode)
-                                    ? selection.toString().trim()
-                                    : "";
-                                onNavigate("vocabulary", {
-                                  add: true,
-                                  term: termLength(term) <= MAX_TERM_LENGTH && !term.includes("\n") ? term : "",
-                                });
+                                const term = selectedTerm(event.currentTarget.closest("article"), row.refinedText);
+                                onNavigate("vocabulary", { add: true, term });
                               }}
                             >
                               <BookPlus className="size-3.5" aria-hidden="true" />
@@ -349,14 +436,20 @@ export function History({ initial, setup, say, onNavigate }) {
                           ) : null}
                           {row.audioFile ? (
                             <Button
-                              size="icon-sm"
-                              variant="ghost"
+                              size={failed || silent ? "sm" : "icon-sm"}
+                              variant={failed || silent ? "outline" : "ghost"}
+                              aria-busy={pending === row.id}
                               aria-label={t("history.rerun")}
                               title={t("history.rerun")}
                               disabled={Boolean(pending)}
                               onClick={() => openRerun(row.id)}
                             >
-                              <RotateCw className="size-3.5" aria-hidden="true" />
+                              {pending === row.id ? (
+                                <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                              ) : (
+                                <RotateCw className="size-3.5" aria-hidden="true" />
+                              )}
+                              {failed || silent ? t("history.rerun") : null}
                             </Button>
                           ) : null}
                         </div>
@@ -370,19 +463,15 @@ export function History({ initial, setup, say, onNavigate }) {
                           </span>
                         </p>
                       ) : silent ? (
-                        <p className="text-sm leading-relaxed text-muted-foreground">{t("history.silent")}</p>
+                        <p className="text-sm leading-relaxed text-muted-foreground">
+                          {t(row.emptyNotice ?? "history.silent")}
+                        </p>
                       ) : (
-                        <button
-                          type="button"
-                          title={t("history.clickToCopy")}
-                          onClick={(event) => {
-                            if (event.detail === 0 || window.getSelection()?.isCollapsed) copy(row.refinedText);
-                          }}
-                          className="block w-full cursor-pointer select-text whitespace-pre-wrap wrap-anywhere text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
-                        >
-                          <Highlight text={row.refinedText} query={query} />
-                        </button>
+                        <ResultText text={row.refinedText} query={query} copy={copy} />
                       )}
+                      {(failed || silent) && !row.audioFile ? (
+                        <p className="text-xs text-muted-foreground">{t("history.cannotRerun")}</p>
+                      ) : null}
                       {row.sourceText || detail ? (
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                           {row.sourceText ? (
@@ -398,7 +487,9 @@ export function History({ initial, setup, say, onNavigate }) {
                                 {row.outputLanguage ? ` · ${t(`languages.${row.outputLanguage}`)}` : ""}
                               </ReasoningTrigger>
                               <ReasoningContent className="basis-full select-text wrap-anywhere border-l-2 border-border pl-3">
-                                <Highlight text={row.sourceText} query={query} />
+                                <span data-words="" className="whitespace-pre-wrap">
+                                  <Highlight text={row.sourceText} query={query} />
+                                </span>
                                 <Button size="sm" variant="ghost" className="ml-2" onClick={() => copy(row.sourceText)}>
                                   {t("history.copySource")}
                                 </Button>
@@ -427,33 +518,66 @@ export function History({ initial, setup, say, onNavigate }) {
             size="sm"
             variant="secondary"
             disabled={pages.length === 1}
-            onClick={() => changePage(pages.slice(0, -1))}
+            onClick={() => changePage(pages.slice(0, -1), true)}
           >
             {t("history.previous")}
           </Button>
           <span className="text-xs text-muted-foreground" role="status">
             {t("history.page", { page: pages.length })}
           </span>
-          <Button size="sm" variant="secondary" disabled={!next} onClick={() => changePage([...pages, next])}>
+          <Button size="sm" variant="secondary" disabled={!next} onClick={() => changePage([...pages, next], true)}>
             {t("history.next")}
           </Button>
         </div>
       ) : null}
-      <RerunDialog rerun={rerun} setup={setup} onClose={() => setRerun(null)} onChange={setRerun} onSubmit={runRerun} />
+      <RerunDialog
+        rerun={rerun}
+        setup={setup}
+        onFix={(need) => {
+          setRerun(null);
+          onEngine({ section: "voice", keys: need.kind === "key", platform: need.platform });
+        }}
+        onClose={() => setRerun(null)}
+        onChange={setRerun}
+        onSubmit={runRerun}
+      />
     </section>
   );
 }
 
-function RerunDialog({ rerun, setup, onClose, onChange, onSubmit }) {
+function moveMode(event) {
+  const movement = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+  if (!movement) return;
+  event.preventDefault();
+  const items = Array.from(event.currentTarget.parentElement.querySelectorAll('[role="radio"]:enabled'));
+  const item = items[(items.indexOf(event.currentTarget) + movement + items.length) % items.length];
+  item?.click();
+  item?.focus();
+}
+
+function chosenSteps({ options, mode, picked }) {
+  return options.modes[mode].settings
+    .map(({ name, choices }) => choices.find((choice) => choice.value === picked[name]))
+    .filter(Boolean);
+}
+
+function showVocabularyChoice(rerun, choices = chosenSteps(rerun)) {
+  return (
+    Boolean(rerun.options.canSkipVocabulary) &&
+    choices.some(({ hop }) => hop.role === "transcribe" && hop.platform === "local")
+  );
+}
+
+function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
   if (!rerun) return null;
   const platformOf = (id) => setup?.plaza?.platforms?.find((item) => item.id === id) ?? { id, name: id };
   const settings = rerun.options.modes[rerun.mode].settings;
-  const pickedChoices = settings
-    .map(({ name, choices }) => choices.find((choice) => choice.value === rerun.picked[name]))
-    .filter(Boolean);
-  const missing = pickedChoices
-    .flatMap((choice) => choice.needs)
-    .map((need) => needText(need, { hops: pickedChoices.map(({ hop }) => hop), platformOf }));
+  const pickedChoices = chosenSteps(rerun);
+  const vocabularyChoice = showVocabularyChoice(rerun, pickedChoices);
+  const online = pickedChoices.some(({ hop }) => hop.platform !== "local");
+  const custom = pickedChoices.some(({ hop }) => hop.platform === "custom");
+  const needs = pickedChoices.flatMap((choice) => choice.needs);
+  const missing = needs.map((need) => needText(need, { hops: pickedChoices.map(({ hop }) => hop), platformOf }));
   const labelOf = ({ hop }) => {
     if (hop.platform === "local") return hop.name;
     const where = hop.platform === "custom" ? t("plaza.custom.name") : platformName(platformOf(hop.platform));
@@ -468,15 +592,23 @@ function RerunDialog({ rerun, setup, onClose, onChange, onSubmit }) {
             pickedChoices.map(({ hop }) => hop),
             setup?.plaza?.platforms,
           ) || t("history.rerun")}
+          {custom && rerun.options.customOrigin ? (
+            <span className="block break-all">{t("rerun.receiver", { host: rerun.options.customOrigin })}</span>
+          ) : null}
+          <span className="mt-1 block">
+            {t(online ? "rerun.paid" : vocabularyChoice ? "rerun.separate" : "rerun.saved")}
+          </span>
         </DialogDescription>
         <form className="mt-4 space-y-4" onSubmit={onSubmit}>
-          <div className="flex gap-1" role="radiogroup" aria-label={t("plaza.columns.modes")}>
+          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t("plaza.columns.modes")}>
             {Object.entries(rerun.options.modes).map(([mode, info]) => (
               <Button
                 key={mode}
                 size="sm"
                 variant={rerun.mode === mode ? "default" : "secondary"}
                 role="radio"
+                tabIndex={rerun.mode === mode ? 0 : -1}
+                onKeyDown={moveMode}
                 aria-checked={rerun.mode === mode}
                 disabled={info.problem !== null}
                 title={info.problem ? t.text(info.problem) : undefined}
@@ -487,7 +619,7 @@ function RerunDialog({ rerun, setup, onClose, onChange, onSubmit }) {
             ))}
           </div>
           {settings.map((setting) => (
-            <div key={setting.name} className="flex items-center justify-between gap-4">
+            <div key={setting.name} className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-medium">{roleName(setting.role)}</span>
               <ChoiceSelect
                 label={roleName(setting.role)}
@@ -497,7 +629,27 @@ function RerunDialog({ rerun, setup, onClose, onChange, onSubmit }) {
               />
             </div>
           ))}
-          {missing.length > 0 ? <p className="text-sm text-destructive">{missing.join(" · ")}</p> : null}
+          {vocabularyChoice ? (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="size-4 shrink-0 accent-primary"
+                checked={rerun.skipVocabulary}
+                onChange={(event) => onChange({ ...rerun, skipVocabulary: event.currentTarget.checked })}
+              />
+              {t("rerun.skipVocabulary")}
+            </label>
+          ) : null}
+          {missing.length ? (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-sm text-destructive" role="status">
+                {missing.join(" · ")}
+              </p>
+              <Button variant="secondary" size="sm" onClick={() => onFix(needs[0])}>
+                {t("hub.fix")}
+              </Button>
+            </div>
+          ) : null}
           <div className="flex justify-end gap-2">
             <Button variant="ghost" onClick={onClose}>
               {t("common.cancel")}

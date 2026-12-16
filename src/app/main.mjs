@@ -12,6 +12,7 @@ import {
   Menu,
   nativeImage,
   nativeTheme,
+  powerMonitor,
   safeStorage,
   screen,
   shell,
@@ -44,6 +45,7 @@ import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
 import { describeRoute, keyVendorOf, MODES, taskProblem, usesLocalModel } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { OUTPUT_SCRIPTS } from "../server/tasks/dictate/index.mjs";
+import { screenReference } from "../server/tasks/dictate/window-context.mjs";
 import { findTask } from "../server/tasks/index.mjs";
 import { findVendor, VENDORS } from "../server/vendors.mjs";
 import { adoptAppKeys } from "../storage/app-keys.mjs";
@@ -59,6 +61,7 @@ import {
   resolveSettings,
   routeOf,
   saveSetting,
+  saveSettings,
   unsetSetting,
 } from "../storage/settings.mjs";
 import { openCorrections, openVocabulary, readImportFile } from "../storage/vocabulary.mjs";
@@ -68,10 +71,12 @@ import { findTheme, THEMES } from "../themes/index.mjs";
 import { createUpdates } from "../update/index.mjs";
 import { estimateTime } from "../usage/estimate.mjs";
 import { dayKey } from "../usage/insights.mjs";
+import { sensitiveText } from "../vocabulary/discover.mjs";
 import { MAX_INSERTED, pasteAnchor } from "../vocabulary/learn.mjs";
 import { MAX_TERM_LENGTH, MAX_TERMS } from "../vocabulary/terms.mjs";
 import { appMenuTemplate } from "./app-menu.mjs";
-import { createDelivery } from "./delivery.mjs";
+import { BAR_SIZE, createBarControls } from "./bar-placement.mjs";
+import { createDelivery, validAudioId } from "./delivery.mjs";
 import { createDockIcon } from "./dock-icon.mjs";
 import { chooseHome, needsHomeChoice } from "./first-run.mjs";
 import { helperPaths, startHelper } from "./helper.mjs";
@@ -88,6 +93,7 @@ import { describePlaza, loadPriceBook } from "./model-plaza.mjs";
 import { createModeSwitch } from "./modes.mjs";
 import { MOVE_TO, startMoveWindow } from "./move-window.mjs";
 import { floatAboveAll, floatingWindowOptions, showAboveAll } from "./on-top.mjs";
+import { createPracticeTarget } from "./practice.mjs";
 import { betaVersionOf } from "./release-channel.mjs";
 import { createRerun, recordingOf } from "./rerun.mjs";
 import { startService } from "./service.mjs";
@@ -228,13 +234,8 @@ const LOOKUP_CUSTOM_KEY_ENV = "OHAA_LOOKUP_CUSTOM_API_KEY";
 const HOMEPAGE = "https://github.com/lt2236465917-design/Ohaa";
 /** 这台机器是哪类芯片：本地模型的实测按它挑（models/catalog.mjs 的 CHIPS） */
 const CHIP = chipOf();
-/** 主窗口的大小：1080×750，最小 988×685 */
-const HUB_SIZE = { width: 1080, height: 750, minWidth: 988, minHeight: 685 };
-/**
- * 悬浮条的窗口。比条本身大一圈：上面要放一行提示，四周要留出阴影，报错时条会变宽变高；
- * 再往上留出语音翻译的语言选单（最多 MAX_TRANSLATE_TARGETS 种，一种一行）。窗口透明、点不到，多出来的地方看不见也挡不住
- */
-const BAR_SIZE = { width: 380, height: 310 };
+/** 主窗口的大小：1080×750，最小 840×620 */
+const HUB_SIZE = { width: 1080, height: 750, minWidth: 840, minHeight: 620 };
 /**
  * 系统设置里各项权限的页面。Windows 只有麦克风这一项：没有"输入监控""辅助功能"，
  * 小帮手装上钩子就能听键、能模拟按键（报上来的 listen、trusted 总是 true）
@@ -369,7 +370,7 @@ if (isOnlyInstance) {
     .then(main)
     .catch((error) => {
       // 启动失败：记下来、说出来，以非零码退出，不留一个什么都不干的进程
-      log.error("startup_failed", { error: String(error?.stack ?? error) });
+      log.error("startup_failed", { error: error?.problem?.key ?? error?.code ?? error?.name });
       reportStartupProblem(error);
       app.exit(1);
     });
@@ -488,7 +489,11 @@ async function main() {
     try {
       return corrections.settings();
     } catch {
-      return { aliases: [], enabled: false };
+      return {
+        aliases: [],
+        enabled: false,
+        problem: msg("vocabulary.aliases.unreadable", { file: PATHS.correctionsFile }),
+      };
     }
   }
   // 版本检查和更新（app/updates.mjs，内核在 src/update）：设置 › 通用里那一行、菜单栏的提醒
@@ -503,6 +508,7 @@ async function main() {
     }),
     version: APP_VERSION,
     beta: BETA_VERSION !== null,
+    manualOnly: () => (service?.route ?? ROUTE).mode === "private",
     launch: launchUpdate,
     onChange: () => setupChanged(),
     log,
@@ -526,7 +532,8 @@ async function main() {
         // 录音时的预览只有本机识别能做；关着时服务端连排都不排。换了调 service.setLivePreview
         livePreview: SETTINGS.livePreview.value === "on",
         vocabulary: vocabulary.terms,
-        asrPolicy: BETA_VERSION ? { retry: "echo-only", dynamic: false } : undefined,
+        // 普通包不自动增加复听；无论是否复听，整串词典都不能显示成预览或进入下一跳。
+        asrPolicy: { guardEcho: true, ...(BETA_VERSION ? { retry: "echo-only", dynamic: false } : {}) },
         aliases: () => {
           const { aliases, enabled } = aliasSettings();
           return enabled ? aliases : [];
@@ -558,6 +565,9 @@ async function main() {
   /** 启动时对麦克风和 key 的检查做完了没有 */
   let startupChecked = false;
   let hubWindow = null;
+  const practice = createPracticeTarget(() => hubWindow);
+  ipcMain.on("practice:focus", practice.focus);
+  ipcMain.on("practice:confirm", practice.confirm);
   let onboardingWindow = null;
   /** 首次引导正在测快捷键：三个功能的热键都送到引导窗口，不去开悬浮条、不弹划词卡片 */
   let hotkeyToOnboarding = false;
@@ -589,7 +599,7 @@ async function main() {
     locale,
     system_languages: app.getPreferredSystemLanguages(),
     home: PATHS.home,
-    server_url: serverUrl,
+    server_url: EXTERNAL_SERVER_URL ? "external" : serverUrl,
     packaged: app.isPackaged,
     by_cli: LAUNCHED_BY_CLI,
     e2e: Boolean(e2e),
@@ -687,12 +697,8 @@ async function main() {
   // ---------- 悬浮条 ----------
 
   function createBar() {
-    const { workArea } = screen.getPrimaryDisplay();
     const bar = new BrowserWindow({
       ...BAR_SIZE,
-      x: Math.round(workArea.x + (workArea.width - BAR_SIZE.width) / 2),
-      // 贴着屏幕可用区域的底边。条离底边多远由 bar.css 定
-      y: workArea.y + workArea.height - BAR_SIZE.height,
       show: false,
       frame: false,
       transparent: true,
@@ -744,14 +750,28 @@ async function main() {
    * 开始说话时卡片收起；正在说话时不理划词。esc、截到的点击按它转给谁
    */
   let captureOwner = null;
+  const controls = createBarControls({
+    bar,
+    screen,
+    windows: WINDOWS,
+    release: releaseBarCapture,
+    send(regions) {
+      lookup.close("dictation");
+      captureOwner = "bar";
+      helper.capture(regions);
+    },
+  });
   /** 悬浮条不截了：只松开它自己截的，卡片截着的不动 */
   function releaseBarCapture() {
+    controls.clear();
     if (captureOwner !== "bar") return;
     captureOwner = null;
     helper.release();
   }
-  ipcMain.on("bar:set-visible", (_event, visible) => {
+  ipcMain.on("bar:set-visible", (event, visible) => {
+    if (!owns(event, bar) || typeof visible !== "boolean") return;
     if (visible) {
+      controls.place();
       showAboveAll(bar);
       return;
     }
@@ -760,34 +780,28 @@ async function main() {
     // 万一它漏说了，esc 会一直被吞掉，在哪个应用里都按不出来
     releaseBarCapture();
   });
-  // 页面崩了就更没人说"不截了"
+  // 连续崩溃不无限重载。先释放捕获、作废在途工作，再重建悬浮条。
+  let lastReload = 0;
   bar.webContents.on("render-process-gone", (_event, details) => {
     log.error("bar_gone", { reason: details.reason });
-    releaseBarCapture();
+    interruptCapture(false);
+    if (details.reason === "clean-exit" || bar.isDestroyed() || Date.now() - lastReload < 10_000) return;
+    lastReload = Date.now();
+    bar.hide();
+    bar.webContents.reload();
   });
   // 听写进行中，页面让小帮手把 esc 和条上两个按钮的点击截下来（null 是不截了）。
   // 页面给的是按钮在窗口里的位置，小帮手要的是在屏幕上的位置
-  ipcMain.on("bar:capture", (_event, regions) => {
+  ipcMain.on("bar:capture", (event, regions) => {
+    if (!owns(event, bar)) return;
     if (regions === null) {
       releaseBarCapture();
       return;
     }
-    if (!Array.isArray(regions)) {
+    if (!controls.capture(regions)) {
+      releaseBarCapture();
       log.error("bar_capture_invalid", { type: typeof regions });
-      return;
     }
-    const origin = bar.getBounds();
-    const onScreen = regions.map(({ id, x, y, width, height }) => {
-      const rect = { x: origin.x + x, y: origin.y + y, width, height };
-      // Windows 的鼠标钩子报的是物理像素，窗口的位置是按缩放换算过的：换成那块屏上的物理像素再交过去
-      return { id, ...(WINDOWS ? screen.dipToScreenRect(bar, rect) : rect) };
-    });
-    // "点了按钮没反应"时先看这条：位置对不对得上屏幕上画的那两个圆
-    log.info("bar_capture", { regions: onScreen });
-    // 开始说话了：划词卡片收起，截取归悬浮条（卡片刚开、还没报位置时也收）
-    if (lookup.open) lookup.close("dictation");
-    captureOwner = "bar";
-    helper.capture(onScreen);
   });
 
   // ---------- 按键和贴字 ----------
@@ -847,6 +861,7 @@ async function main() {
     if (helperGeneration > 0) {
       recording.helperGone();
       lookup.close("helper");
+      controls.clear();
       captureOwner = null;
     }
     const generation = ++helperGeneration;
@@ -913,7 +928,16 @@ async function main() {
         // 有应用开着安全输入（密码框、终端的安全键盘输入）：带普通键的组合由 Carbon 顶着，顶不了的这段时间按了没反应。
         // 开着时也不去读输入框学词
         secureInput = event.on === true;
-        if (secureInput) recovery.clear();
+        if (secureInput) {
+          lookup.close("secure_input");
+          recovery.clear();
+          vocabularyWatch.stop();
+          aliasOffer = null;
+          if (turn) {
+            turn.context = false;
+            helper.dropTarget?.(turn.id);
+          }
+        }
         log.info("secure_input", { on: event.on, unavailable: event.unavailable });
         if (event.on && event.unavailable?.length > 0) notify(msg("bar.secureInput"));
         break;
@@ -944,9 +968,13 @@ async function main() {
         // 只在截着时才会有：听写进行中的悬浮条，或者开着的划词卡片
         // 字段不能叫 event：日志这一条的名字就记在 event 里，会被盖掉
         log.info("captured_click", { id: event.id, to: captureOwner });
-        if (captureOwner !== "lookup") tellBar("input", event);
-        else if (event.id === "outside") lookup.outside();
-        else card.click(event.id);
+        if (captureOwner === "bar") {
+          const id = controls.action(event.id);
+          if (id) tellBar("input", { event: "click", id });
+        } else if (captureOwner === "lookup") {
+          if (event.id === "outside") lookup.outside();
+          else card.click(event.id);
+        }
         break;
       case "exit":
         helperState = "stopped";
@@ -956,8 +984,11 @@ async function main() {
         sessionGate.reset();
         // 没有小帮手就截不住卡片上的点击：卡片收起
         lookup.close("helper");
+        controls.clear();
         captureOwner = null;
         setBarControls(false);
+        // 监听已停，不能继续等待一个不会再来的松键或结束键。
+        tellBar("bar:interrupt", "helper");
         log.error("helper_exited", { code: event.code, signal: event.signal });
         setupChanged();
         notify(msg("bar.helperStopped", { hotkey: chordsName(hotkeys.chords.dictate) }));
@@ -993,7 +1024,10 @@ async function main() {
     // 划词翻译：按下就取选区、弹卡片（lookup/controller.mjs）
     lookup: ({ event, fields }) => {
       log.info("key_event", fields);
-      if (event.event === "binding" && event.down) lookup.press();
+      if (event.event === "binding" && event.down) {
+        if (secureInput) notify(msg("bar.secureInput"));
+        else lookup.press();
+      }
     },
   };
 
@@ -1024,7 +1058,8 @@ async function main() {
     // 凑成的是划词（按住右⌥ 停了一下才按回车，会话门已经把按下交给了悬浮条）：悬浮条会作废这一次，截取现在就放掉。
     // 紧跟着的划词按下同一轮就到，等悬浮条自己说不截了，划词会当成正在说话丢掉
     if (event.event === "interrupted" && upgrade && upgrade.handler !== "session") releaseBarCapture();
-    if (blocker === null) tellBar("input", { ...input, ...to });
+    // 中途发生权限/模型变化也要让正在录音的人松开或结束，不能把停止键吞掉。
+    if (blocker === null || turn?.phase === "recording") tellBar("input", { ...input, ...to });
     else if (event.event === "binding" && event.down) notify(blocker);
   }
 
@@ -1080,6 +1115,7 @@ async function main() {
     engine: lookupEngine,
     readSettings: () => resolveSettings({ file: PATHS.settingsFile, env: process.env }),
     save: (name, value) => saveSetting(PATHS.settingsFile, name, value),
+    saveMany: (changes) => saveSettings(PATHS.settingsFile, changes),
     customKeys: lookupCustomKeys,
     customKeyEnv: LOOKUP_CUSTOM_KEY_ENV,
     env: process.env,
@@ -1123,7 +1159,7 @@ async function main() {
       historyChanged();
     },
     // 正在说话（悬浮条截着键）时不理划词
-    busy: () => captureOwner === "bar",
+    busy: () => secureInput || captureOwner === "bar" || turn?.phase === "recording" || turn?.phase === "delivering",
     openKeys: () => showHub({ route: "models", engine: "lookup" }),
     newId: () => crypto.randomUUID(),
     log,
@@ -1136,13 +1172,16 @@ async function main() {
   // ---------- 页面要主进程代办的事 ----------
 
   // 录音开始和交付时都允许才保存，避免录制途中打开开关把先前的声音写入文件。
-  let keepThisRecording = false;
+  // 一次说话只有一个所有者。接到成品就先占住交付权，等待辅助功能或剪贴板期间也不再受理第二份。
+  let turn = null;
   const delivery = createDelivery({
-    saveRecordings: () => keepThisRecording && saveRecordings(),
+    saveRecordings: () => turn?.keep && saveRecordings(),
     recordingsDir: PATHS.recordingsDir,
     history,
-    paste: (text) => helper.paste(text),
-    writeClipboard: (text) => clipboard.writeText(text),
+    paste: (text, id) => {
+      if (turn?.id !== id || turn.phase !== "delivering" || secureInput) return { ok: false, reason: "changed" };
+      return turn.practice ? practice.insert(turn.practice, id, text) : helper.paste(text, id);
+    },
     log,
   });
   function historyChanged(scope = "history") {
@@ -1169,8 +1208,33 @@ async function main() {
    * 页面调用主进程。出错时 Electron 只把 message 带给页面，problem 丢了，而 LocalizedError 的 message 是英文：
    * 这种错在这边按界面语言翻好再抛（比如设置文件坏了时改热键，中文界面要说中文）
    */
+  // 预加载脚本也会在演示子框架中运行。它们只需要同步读取主题和语言。
+  function owns(event, window) {
+    if (!window || window.isDestroyed() || !event.senderFrame) return false;
+    return event.sender === window.webContents && event.senderFrame === event.sender.mainFrame;
+  }
+  const sharedSetup = new Set([
+    "setup:get",
+    "setup:open-privacy",
+    "setup:recheck",
+    "hotkey:record",
+    "hotkey:record-stop",
+  ]);
+  function allowed(event, channel) {
+    if (
+      channel === "config:get" ||
+      channel === "vocabulary:confirm-alias" ||
+      channel.startsWith("bar:") ||
+      channel.startsWith("dictation:")
+    )
+      return owns(event, bar);
+    if (channel.startsWith("onboarding:")) return owns(event, onboardingWindow);
+    return owns(event, hubWindow) || (sharedSetup.has(channel) && owns(event, onboardingWindow));
+  }
+
   function handle(channel, listener) {
     ipcMain.handle(channel, async (...args) => {
+      if (!allowed(args[0], channel)) throw new Error("Inactive window");
       try {
         return await listener(...args);
       } catch (error) {
@@ -1189,47 +1253,88 @@ async function main() {
   }));
   // 悬浮条每次开口时现读的设置：设置页、命令行、手改文件改了，下一次说话就按新的
   let aliasOffer = null;
-  let vocabularySession = 0;
-  let activeAudioId = null;
-  let deliveringAudioId = null;
-  handle("bar:session-config", (event, audioId) => {
-    if (event.sender !== bar.webContents) throw new Error("Invalid session sender");
+  function forgetTurn() {
+    practice.cancel();
+    if (turn) {
+      helper?.dropTarget?.(turn.id);
+      service?.releaseRecording(turn.id);
+    }
+    turn = null;
     recovery.clear();
-    vocabularyWatch.nextSession();
     aliasOffer = null;
-    vocabularySession++;
-    activeAudioId = audioId;
-    deliveringAudioId = null;
-    keepThisRecording = saveRecordings();
-    return { translateTo: currentTranslateTo(), outputScript: currentOutputScript() };
+  }
+  function interruptCapture(notifyBar = true) {
+    forgetTurn();
+    sessionGate.reset();
+    vocabularyWatch.stop();
+    releaseBarCapture();
+    lookup.close("interrupt");
+    if (notifyBar) tellBar("bar:interrupt");
+  }
+  const pauseCapture = () => interruptCapture();
+  powerMonitor.on("suspend", pauseCapture);
+  powerMonitor.on("lock-screen", pauseCapture);
+  handle("bar:session-config", (event, audioId) => {
+    if (event.sender !== bar.webContents || !validAudioId(audioId) || turn?.id === audioId)
+      throw new Error("Invalid recording session");
+    lookup.close("dictation");
+    vocabularyWatch.nextSession();
+    forgetTurn();
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    const practiceTarget = practice.begin();
+    turn = {
+      id: audioId,
+      practice: practiceTarget,
+      phase: "recording",
+      keep: settings.saveRecordings.value === "on",
+      context: !practiceTarget && !secureInput && settings.windowContext.value === "on",
+    };
+    // 转写可能在关掉看屏听写后才完成。下一跳发出前再核实本次授权。
+    service?.reserveRecording(audioId, () => {
+      if (turn?.id !== audioId || !turn.context || secureInput) return false;
+      try {
+        return currentWindowContext();
+      } catch {
+        return false;
+      }
+    });
+    if (!secureInput && !practiceTarget) helper.trackTarget?.(audioId);
+    return { translateTo: JSON.parse(settings["translate.to"].value), outputScript: settings.outputScript.value };
   });
   handle("bar:window-context", async (event, audioId) => {
+    const current = turn;
     if (
       event.sender !== bar.webContents ||
-      !audioId ||
-      activeAudioId !== audioId ||
+      !current?.context ||
+      current.id !== audioId ||
+      current.phase !== "recording" ||
       secureInput ||
       !currentWindowContext()
     )
       return "";
-    const text = await helper?.windowContext();
-    return activeAudioId === audioId && !secureInput && currentWindowContext() ? (text ?? "") : "";
+    const text = await helper?.windowContext({ target: audioId });
+    return turn === current &&
+      current.context &&
+      current.phase === "recording" &&
+      !secureInput &&
+      currentWindowContext()
+      ? screenReference(text)
+      : "";
   });
   ipcMain.on("dictation:cancel", (event, audioId) => {
-    if (event.sender !== bar.webContents) return;
-    if (activeAudioId === audioId || deliveringAudioId === audioId) {
-      vocabularySession++;
-      activeAudioId = null;
-      deliveringAudioId = null;
-    }
-    if (audioId) recovery.clear(audioId);
+    if (!owns(event, bar) || !validAudioId(audioId)) return;
+    if (turn?.id === audioId) forgetTurn();
+    else recovery.clear(audioId);
   });
   ipcMain.on("dictation:timings", (event, timing) => {
-    if (event.sender !== bar.webContents || process.env.OHAA_CAPTURE_DIAGNOSTICS !== "1") return;
+    if (!owns(event, bar) || process.env.OHAA_CAPTURE_DIAGNOSTICS !== "1") return;
     const fields = ["micReady", "firstSignal", "firstChunk", "stopRequested", "lastChunk", "deliveryComplete"];
     const milliseconds = Object.fromEntries(
       fields.filter((key) => Number.isFinite(timing?.[key])).map((key) => [key, Math.round(timing[key])]),
     );
+    // 仅在显式开启诊断时按听写编号配对。时间接近的两次听写不能靠日志顺序猜测。
+    if (typeof timing?.audioId === "string" && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(timing.audioId))
+      milliseconds.audio_id = timing.audioId;
     log.info("capture_timings", milliseconds);
   });
   function learningEnabled() {
@@ -1240,7 +1345,7 @@ async function main() {
     }
   }
   const vocabularyWatch = createVocabularyWatch({
-    readField: () => helper.field(),
+    readField: () => (turn ? helper.field({ target: turn.id }) : { reason: "skipped" }),
     secure: () => secureInput,
     observe: (terms, score) => {
       if (!terms.length || !learningEnabled()) return false;
@@ -1252,7 +1357,7 @@ async function main() {
         return false;
       }
     },
-    known: (term) => alreadyKnown(vocabulary.terms(), term),
+    known: (term) => alreadyKnown(vocabulary.terms(), term) || vocabulary.isDismissed(term),
     offer: (term) => tellBar("vocab:offer", term),
     offerAlias: (alias) => {
       const { enabled, aliases } = aliasSettings();
@@ -1268,73 +1373,101 @@ async function main() {
     },
     log,
   });
+  function claim(event, payload, phase) {
+    if (event.sender !== bar.webContents || !turn || turn.phase !== "recording" || turn.id !== payload?.audioId)
+      return null;
+    turn.phase = phase;
+    service?.releaseRecording(turn.id);
+    return turn;
+  }
   handle("dictation:deliver", async (event, payload) => {
-    if (event.sender !== bar.webContents || activeAudioId !== payload.audioId) return { notice: null };
-    const generation = vocabularySession;
+    const current = claim(event, payload, "delivering");
+    if (!current) return { discarded: true };
+    const diagnostic = payload.kind === "dictate" && process.env.OHAA_CAPTURE_DIAGNOSTICS === "1";
+    const receivedAt = diagnostic ? performance.now() : 0;
     let anchor = null;
-    let watchAllowed = !secureInput;
-    if (
+    const learn = payload.kind === "dictate" && learningEnabled();
+    let watchAllowed =
+      !current.practice &&
+      payload.verbatim !== true &&
       !secureInput &&
       payload.kind === "dictate" &&
       typeof payload.text === "string" &&
-      payload.text.length > 0 &&
+      payload.text.trim().length > 0 &&
       payload.text.length <= MAX_INSERTED &&
-      (learningEnabled() ||
-        (service && usesLocalModel(service.route) && /[A-Za-z]/.test(payload.text) && aliasSettings().enabled))
-    ) {
+      !sensitiveText(payload.text) &&
+      (learn || (service && usesLocalModel(service.route) && /[A-Za-z]/.test(payload.text) && aliasSettings().enabled));
+    if (watchAllowed) {
       try {
-        const field = await helper.field({ timeoutMs: 150 });
-        watchAllowed = !["secure", "skipped"].includes(field.reason);
+        const field = await helper.field({ timeoutMs: 120, target: current.id });
+        watchAllowed = (!field.reason || field.reason === "unsupported") && !sensitiveText(field.text);
         anchor = pasteAnchor(field);
       } catch {
-        // 获取选区失败时仍然交付听写结果。
+        watchAllowed = false;
       }
     }
-    if (activeAudioId !== payload.audioId || generation !== vocabularySession) return { notice: null };
-    deliveringAudioId = payload.audioId;
-    activeAudioId = null;
-    const result = await delivery.completed(payload).finally(() => {
-      if (deliveringAudioId === payload.audioId) deliveringAudioId = null;
-    });
-    // 只记长度：成品是用户说的话，不进日志。贴上了才看用户有没有改一个词
-    log.info("delivered", { audio_id: payload.audioId, text_length: payload.text.length, notice: result.notice });
-    if (
-      watchAllowed &&
-      generation === vocabularySession &&
-      activeAudioId === null &&
-      result.notice === null &&
-      payload.text !== ""
-    ) {
-      vocabularyWatch.pasted(payload.text, anchor, { learn: payload.kind === "dictate" && learningEnabled() });
+    if (current !== turn) return { discarded: true };
+    const deliveryAt = diagnostic ? performance.now() : 0;
+    let result;
+    try {
+      result = await delivery.completed(payload);
+    } catch (error) {
+      // 落盘失败不能重试粘贴。只有当前会话能显式取回内存里的成品。
+      log.error("delivery_not_saved", { audio_id: current.id, code: error?.code ?? error?.name });
+      result = { notice: msg("delivery.notSaved"), undelivered: true };
     }
+    current.phase = "finished";
     historyChanged();
+    if (current !== turn) return { discarded: true };
+    log.info("delivered", {
+      audio_id: current.id,
+      text_length: typeof payload.text === "string" ? payload.text.length : 0,
+      notice: result.notice,
+      ...(diagnostic
+        ? { prepare_ms: Math.round(deliveryAt - receivedAt), complete_ms: Math.round(performance.now() - deliveryAt) }
+        : {}),
+    });
+    if (watchAllowed && !secureInput && !result.undelivered && !result.notice && payload.text) {
+      vocabularyWatch.pasted(payload.text, anchor, {
+        learn: learn && learningEnabled(),
+        diagnosticId: diagnostic ? current.id : null,
+        audioId: current.id,
+      });
+    }
     e2e?.onFinished({ delivered: payload.text, notice: result.notice });
-    const canRecover = recovery.offer(payload, !secureInput && barControls && generation === vocabularySession);
+    const canRecover = recovery.offer(payload, !secureInput && barControls, result.undelivered);
     return { ...result, canRecover };
   });
-  handle("dictation:copy-recovery", (event, audioId) => {
+  handle("dictation:copy-recovery", async (event, audioId) => {
     if (event.sender !== bar.webContents || !barControls || secureInput) return false;
-    const text = recovery.take(audioId);
+    const text = recovery.get(audioId);
     if (!text) return false;
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
+    recovery.clear(audioId);
     return true;
   });
   handle("dictation:failed", (event, payload) => {
-    if (event.sender !== bar.webContents || activeAudioId !== payload.audioId) return;
-    activeAudioId = null;
-    delivery.failed(payload);
-    log.warn("dictation_failed", { audio_id: payload.audioId });
-    historyChanged();
+    const current = claim(event, payload, "finished");
+    if (!current) return;
+    helper.dropTarget?.(current.id);
+    try {
+      delivery.failed(payload);
+      historyChanged();
+    } catch (error) {
+      log.warn("failure_not_saved", { audio_id: current.id, code: error?.code ?? error?.name });
+    }
+    log.warn("dictation_failed", { audio_id: current.id });
     e2e?.onFinished({ failed: payload.error });
     return { canRecover: recovery.offer(payload, barControls && !secureInput) };
   });
   handle("history:page", (_event, filter) => reader.page(filter));
-  handle("history:copy-latest", () => {
+  async function copyLatestDictation() {
     const text = history.latestDictation();
     if (!text) return false;
-    clipboard.writeText(text);
+    await clipboard.writeText(text);
     return true;
-  });
+  }
+  handle("history:copy-latest", copyLatestDictation);
   handle("history:list", (_event, filter) => history.list(filter ?? {}));
   // 回放：页面传 id，不传路径，只认历史里记的那个录音文件（不让页面指到录音目录外面去）
   handle("history:audio", (_event, id) =>
@@ -1346,8 +1479,17 @@ async function main() {
   };
   handle("history:rerun-options", (_event, id) => viaRerun((r) => r.options(String(id))));
   handle("history:rerun", (_event, request) =>
-    viaRerun((r) => r.run({ id: String(request?.id), mode: request?.mode, settings: request?.settings ?? {} })),
+    viaRerun((r) =>
+      r.run({
+        id: String(request?.id),
+        mode: request?.mode,
+        settings: request?.settings ?? {},
+        reviewId: request?.reviewId ?? null,
+        skipVocabulary: request?.skipVocabulary,
+      }),
+    ),
   );
+  handle("history:rerun-cancel", (_event, reviewId) => viaRerun((r) => r.cancel(reviewId)));
   // 导出：当前搜索和筛选的全部记录（不限当前页），格式按保存窗口里选的文件类型（app/history-export.mjs）
   handle("history:export", async (_event, filter) => {
     const picked = await dialog.showSaveDialog(hubWindow ?? undefined, {
@@ -1401,7 +1543,7 @@ async function main() {
   });
   handle("clipboard:write", (_event, text) => {
     if (typeof text !== "string") throw new TypeError("要复制的不是文字");
-    clipboard.writeText(text);
+    return clipboard.writeText(text);
   });
 
   // ---------- 词典页（renderer/hub/vocabulary.mjs） ----------
@@ -1431,7 +1573,7 @@ async function main() {
     return {
       terms,
       corrections: aliasSettings(),
-      learning: problem ? null : vocabulary.learning(),
+      learning: problem ? null : vocabulary.learning({ sources: true }),
       problem,
       file: PATHS.vocabularyFile,
       limits: { maxTerms: MAX_TERMS, maxTermLength: MAX_TERM_LENGTH },
@@ -1482,6 +1624,7 @@ async function main() {
         return;
       aliasOffer = null;
       corrections.save(from, to);
+      historyChanged("vocabulary");
     }),
   );
   handle(
@@ -1501,7 +1644,7 @@ async function main() {
   handle(
     "vocabulary:update",
     logged("update", (_event, previous, term) =>
-      vocabulary.update(textArg(previous, "原来的词"), textArg(term, "改成的词")),
+      vocabulary.update(textArg(previous, "原来的词"), textArg(term, "改成的词"), { exact: true }),
     ),
   );
   // 撤销只持有最近一次删除的条目，页面只收到一次性标识。关窗或过期即释放。
@@ -1577,7 +1720,12 @@ async function main() {
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
-      translate: { to: currentTranslateTo(), choices: LANGUAGES.map(({ id }) => id), max: MAX_TRANSLATE_TARGETS },
+      translate: {
+        problem: featureProblem({ id: "translate" }),
+        to: currentTranslateTo(),
+        choices: LANGUAGES.map(({ id }) => id),
+        max: MAX_TRANSLATE_TARGETS,
+      },
       // 听写成品的中文字形、能选哪些（简体，繁体香港、台湾字形）
       outputScript: { value: currentOutputScript(), choices: OUTPUT_SCRIPTS },
       // 划词翻译：译成哪一种、能选哪些，交给哪个模型、自定义服务的地址参数和 key 在哪（货架在 plaza.shelves.lookup）
@@ -1715,12 +1863,13 @@ async function main() {
 
   // 设置里和 ohaa key 存 key、删 key，走的是同一处。
   // 给别家存 key 时可以带上要一起换成的设置（changes），拿它们验证：自定义服务没有默认模型，要连模型名一起给
-  handle("setup:save-key", (_event, value, id, changes) =>
-    keys.save(value, {
+  handle("setup:save-key", (_event, value, id, changes) => {
+    if (id === "custom" && changes) return viaModes((m) => m.configureCustom(value, changes));
+    return keys.save(value, {
       provider: id ?? keys.provider?.id,
       ...(id && changes && modes ? { route: modes.routeForVendor(id, changes) } : {}),
-    }),
-  );
+    });
+  });
   handle("setup:forget-key", (_event, id) => keys.forget({ provider: id ?? keys.provider?.id }));
   // 设置里的"检查"：哪种模式里都能查，按页面上选的（还没换过去的）设置查
   handle("setup:check-model", (_event, mode, changes) => viaModes((m) => m.check(mode, changes ?? {})));
@@ -1764,19 +1913,21 @@ async function main() {
   });
   /** 两项系统权限是小帮手启动时查的，授权之后要重启它才看得到。它停了的话，这也是把它重新拉起来的办法 */
   function recheckPermissions() {
+    if (turn && turn.phase !== "finished") return false;
     if (!e2e) {
       helper.stop();
       launchHelper({ prompt: false });
     }
     setupChanged();
+    return true;
   }
   /** 启动时没连上网、先用着的 key，在后台再验一次。不等结果：没网时一等就是几十秒 */
   function reverifyKeyInBackground() {
-    keys.reverify().catch((error) => log.error("key_reverify_failed", { error: String(error?.stack ?? error) }));
+    keys.reverify().catch((error) => log.error("key_reverify_failed", { error: error?.kind ?? error?.name }));
   }
-  handle("setup:recheck", () => {
-    recheckPermissions();
-    reverifyKeyInBackground();
+  handle("setup:recheck", (_event, options) => {
+    if (!recheckPermissions()) throw new LocalizedError(msg("permissions.busy"));
+    if (options?.permissionsOnly !== true) reverifyKeyInBackground();
   });
   handle("setup:set-open-at-login", (_event, enabled) => {
     if (!app.isPackaged && !INSTALLED_ON_WINDOWS) throw new Error("从终端启动时不能设置开机启动");
@@ -1787,6 +1938,9 @@ async function main() {
   // 录键（docs/hotkey-research.md 5.6）：页面点了某个组合（换掉它）或者"添加"，结果经 hotkey:recording 报回那个页面
   handle("hotkey:record", (event, action, index, token) => {
     editableHotkey(action);
+    if (turn && turn.phase !== "finished") throw new LocalizedError(msg("permissions.busy"));
+    if (helperState !== "running") throw new LocalizedError(msg("hotkeyRecord.helperStopped"));
+    if (helperPermissions?.listen === false) throw new LocalizedError(msg("hotkeyRecord.needsListen"));
     blockKeysWhileRecording(event.sender);
     recording.start(
       event.sender,
@@ -1804,6 +1958,8 @@ async function main() {
   handle("setup:reset-hotkey", (_event, actionId) => {
     const action = editableHotkey(actionId);
     const name = settingNameOf(action);
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    patchSettings(settings, { [name]: chordsValue(defaultChords(action, process.platform)) });
     unsetSetting(PATHS.settingsFile, name);
     log.info("hotkey_reset", { action: action.id });
     reloadHotkeys();
@@ -1891,6 +2047,7 @@ async function main() {
   });
   handle("setup:set-window-context", (_event, wanted) => {
     saveSetting(PATHS.settingsFile, "windowContext", wanted === true ? "on" : "off");
+    if (wanted !== true && turn) turn.context = false;
     setupChanged();
     const variable = overridingEnv("windowContext", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
@@ -1913,7 +2070,10 @@ async function main() {
   });
   // 划词翻译的设置（app/lookup/setup.mjs）：改了都让窗口重读一遍
   const lookupChanged = (result) => {
-    if (result.ok) setupChanged();
+    if (result.ok) {
+      lookup.close("settings");
+      setupChanged();
+    }
     return result;
   };
   handle("setup:set-lookup-to", (_event, wanted) => lookupChanged(lookupSetup.setTo(wanted)));
@@ -2005,6 +2165,12 @@ async function main() {
     const action = actionOf(actionId);
     if (action === null) throw new TypeError(`不认识的动作：${actionId}`);
     const name = settingNameOf(action);
+    const settings = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    if (settings[name].value !== hotkeySettings[name]) {
+      reloadHotkeys();
+      throw new LocalizedError(msg("hotkeyRecord.changed"));
+    }
+    patchSettings(settings, { [name]: wanted });
     const { warnings } = saveSetting(PATHS.settingsFile, name, wanted);
     log.info("hotkey_changed", { action: action.id, value: wanted });
     reloadHotkeys();
@@ -2085,8 +2251,14 @@ async function main() {
     });
     // 录键时切走了（点了别的应用、⌘Tab）就不录了：焦点不在这里，人也不在看
     const contents = window.webContents;
-    window.on("blur", () => recording.stop(contents, "blur"));
+    window.on("blur", () => {
+      practice.clear();
+      recording.stop(contents, "blur");
+    });
+    contents.on("did-start-loading", practice.clear);
     window.on("closed", () => {
+      practice.clear();
+      rerun?.dispose();
       hubWindow = null;
       forgetRemoval();
       reader.close();
@@ -2132,14 +2304,16 @@ async function main() {
     app.focus({ steal: true });
   }
 
-  ipcMain.on("onboarding:capture-hotkey", (_event, capturing) => {
+  ipcMain.on("onboarding:capture-hotkey", (event, capturing) => {
+    if (!owns(event, onboardingWindow)) return;
     hotkeyToOnboarding = capturing === true;
   });
   // 走完了、跳过了：关掉引导，打开主窗口。engine：点的是"前往引擎"，打开引擎页并弹出推荐组合
-  handle("onboarding:finish", (_event, { engine = false } = {}) => {
+  handle("onboarding:finish", (event, { engine = false, practice = false } = {}) => {
+    if (event.sender !== onboardingWindow?.webContents) return;
     log.info("onboarding_finished", { engine });
     onboardingWindow?.close();
-    showHub(engine ? { route: "models", presets: true } : { route: "home" });
+    showHub(engine === true ? { route: "models", presets: true } : { route: "home", practice: practice === true });
   });
 
   /** 菜单栏、双击图标要打开 Ohaa 时：引导还没走完就回到引导，走完了是主窗口 */
@@ -2147,7 +2321,6 @@ async function main() {
 
   const trayIcon = nativeImage.createFromPath(TRAY_ICON);
   const tray = new Tray(trayIcon);
-  tray.setToolTip("Ohaa");
   // 图标读不出来时菜单栏上会是空的一格，找不到入口。退回写两个字，并记下来
   if (trayIcon.isEmpty()) {
     log.error("tray_icon_missing", { path: TRAY_ICON });
@@ -2162,13 +2335,27 @@ async function main() {
       : summary.missing.length > 0
         ? t("tray.missing", { items: t.list(summary.missing) })
         : t("tray.preparing");
+    tray.setToolTip(`Ohaa · ${headline}`);
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: headline, enabled: false },
         ...(summary.degraded ? [{ label: t.text(summary.degraded), enabled: false }] : []),
+        ...(summary.missing.length || summary.degraded
+          ? [{ label: t("hub.fix"), click: () => showHub({ pane: "auto" }) }]
+          : []),
         { type: "separator" },
         // 下面几项照原版菜单栏的菜单（tray_menu__*）
         { label: t("tray.open"), click: () => showHub({ route: "home" }) },
+        {
+          label: t("home.copyLast"),
+          click: async () => {
+            try {
+              notify(msg((await copyLatestDictation()) ? "history.copied" : "home.noDictation"));
+            } catch {
+              notify(msg("history.copyFailed"));
+            }
+          },
+        },
         { label: t("tray.history"), click: () => showHub({ route: "history" }) },
         { type: "separator" },
         { label: t("tray.settings"), accelerator: "CmdOrCtrl+,", click: () => showHub({ pane: "last" }) },
@@ -2207,6 +2394,11 @@ async function main() {
     if (!additionalData?.byCli) showMain();
   });
   app.on("before-quit", () => {
+    appUpdates.dispose();
+    rerun?.dispose();
+    powerMonitor.off("suspend", pauseCapture);
+    powerMonitor.off("lock-screen", pauseCapture);
+    interruptCapture(false);
     rmSync(PATHS.pidFile, { force: true });
     // 先让小帮手的事件作废：它接下来的退出是我们自己关的，不该再报"按键监听停了"
     helperGeneration++;
@@ -2304,6 +2496,8 @@ async function main() {
           // 换模型时给），拿它们验证；自定义服务没有默认模型，不给就验证不了
           "set-key": async ({ key, provider, changes, locale: wanted }) => {
             const say = translatorFor(wanted);
+            if (provider === "custom" && changes)
+              return withProblemText(await viaModes((m) => m.configureCustom(key, changes)), say);
             let route;
             try {
               route = provider && changes && modes ? modes.routeForVendor(provider, changes) : undefined;

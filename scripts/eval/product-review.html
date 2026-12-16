@@ -2,123 +2,374 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width">
-    <meta
-      http-equiv="Content-Security-Policy"
-      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:"
-    >
-    <title>听写评测</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <meta http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:">
+    <title>Ohaa · 听写评测</title>
     <style>
-    body {
-      font:
-        16px / 1.55 system-ui,
-        sans-serif;
-      max-width: 48rem;
-      margin: 2rem auto;
-      padding: 0 1rem;
-      color: #292421;
-    }
-    section {
-      border-top: 1px solid #cdc7c2;
-      padding: 1rem 0;
-    }
-    label,
-    p {
-      display: block;
-      margin: 0.5rem 0;
-      white-space: pre-wrap;
-      overflow-wrap: anywhere;
-    }
-    select,
-    input,
-    button {
-      font: inherit;
-      margin: 0.3rem;
-      padding: 0.25rem;
-    }
-    audio {
-      display: block;
-      max-width: 100%;
-    }
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f5ef;
+        --ink: #202f2b;
+        --sub: #53645e;
+        --line: #d7dfd9;
+        --panel: white;
+        --accent: #135d4d;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #141c19;
+          --ink: #e8f2ee;
+          --sub: #afc1bb;
+          --panel: #1c2925;
+          --line: #394942;
+          --accent: #95ddc8;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      [hidden] {
+        display: none;
+      }
+      body {
+        font:
+          16px / 1.6 system-ui,
+          sans-serif;
+        max-width: 48rem;
+        margin: 1.8rem auto;
+        padding: 0 1rem;
+        background: var(--bg);
+        color: var(--ink);
+      }
+      nav {
+        position: sticky;
+        top: 0;
+        background: var(--bg);
+        padding: 0.7rem 0;
+        border-bottom: 1px solid var(--line);
+        z-index: 1;
+      }
+      .bar {
+        display: flex;
+        gap: 0.7rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      #progress {
+        flex: 1;
+        font-variant-numeric: tabular-nums;
+        font-weight: 600;
+      }
+      #hint {
+        color: var(--sub);
+        font-size: 0.84rem;
+      }
+      h1 {
+        font-size: 1.7rem;
+        margin: 0.4rem 0;
+      }
+      h2 {
+        font-size: 1.05rem;
+        margin: 0 0 0.6rem;
+      }
+      section {
+        border: 1px solid var(--line);
+        background: var(--panel);
+        border-radius: 14px;
+        padding: 1rem 1.2rem;
+        margin: 1.2rem 0;
+        scroll-margin-top: 10rem;
+      }
+      section.done {
+        border-left: 4px solid var(--accent);
+      }
+      label,
+      p {
+        display: block;
+        margin: 0.6rem 0;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+      }
+      select,
+      input,
+      button {
+        font: inherit;
+        padding: 0.32rem 0.6rem;
+        border: 1px solid var(--line);
+        border-radius: 7px;
+        color: inherit;
+        background: var(--panel);
+        max-width: 100%;
+      }
+      select,
+      button {
+        cursor: pointer;
+      }
+      select,
+      input {
+        margin-left: 0.5em;
+      }
+      #save {
+        background: var(--accent);
+        color: var(--panel);
+      }
+      audio {
+        display: block;
+        width: 100%;
+        height: 42px;
+        margin: 0.8rem 0 1rem;
+      }
+      p,
+      small {
+        color: var(--sub);
+      }
+      .output {
+        color: var(--ink);
+        padding: 0.8rem;
+        border-radius: 0.5rem;
+        background: var(--bg);
+        font-size: 1.05rem;
+      }
+      :focus-visible {
+        outline: 2px solid var(--accent);
+        outline-offset: 3px;
+      }
     </style>
   </head>
   <body>
+    <small>Ohaa　/　本机评测</small>
     <h1>听写评测</h1>
     <p id="help"></p>
+    <nav aria-label="评审进度">
+      <div class="bar">
+        <span id="progress" aria-live="polite"></span>
+        <button type="button" id="next">下一条待评</button>
+        <button type="button" id="restore">导入进度</button>
+        <button type="button" id="save">导出评分</button>
+      </div>
+      <span id="hint"></span>
+    </nav>
     <main></main>
-    <button type="button" id="save">导出评分</button>
     <script type="application/json" id="data">
     "OHAA_LOCAL_REVIEW"
     </script>
     <script>
-    const { sheet, audio } = JSON.parse(document.querySelector("#data").textContent);
-    const daily = Boolean(sheet.binding);
-    document.querySelector("h1").textContent = daily ? "日常听写评测" : "看屏听写盲评";
-    document.querySelector("#help").textContent = daily
-      ? "回听原录音，结合当时实际使用结果打分。记不清就留空。"
-      : "对照录音和参考答案，分别判断 A、B 的最终文字是否准确。";
-    function add(parent, tag, text) {
-      const el = document.createElement(tag);
-      parent.append(el);
-      if (text !== undefined) el.textContent = text;
-      return el;
-    }
-    for (const [i, row] of sheet.rows.entries()) {
-      const card = add(document.querySelector("main"), "section");
-      add(card, "h2", daily ? `样本 ${row.id}` : `第 ${row.pair} 对`);
-      const play = add(card, "audio");
-      play.controls = true;
-      play.preload = "none";
-      play.src = audio[i];
-      const choose = (title, key, values) => {
-        const label = add(card, "label", title);
-        const select = add(label, "select");
-        for (const [name, value] of [["待评", null], ...values]) {
-          const o = add(select, "option", name);
-          o.value = JSON.stringify(value);
-          o.selected = row[key] === value;
+      const { sheet, audio } = JSON.parse(document.querySelector("#data").textContent);
+      const paired = sheet.kind === "final";
+      const daily = !paired && Boolean(sheet.binding);
+      const $ = (selector) => document.querySelector(selector);
+      $("h1").textContent = paired ? "成品可用性盲评" : daily ? "日常听写评测" : "看屏听写盲评";
+      $("#help").textContent = paired
+        ? "先听录音，再判断两份成品能否原样使用。可直接用要求保留原意、数字和否定。A、B 顺序逐条随机，两版相同时只评一次。无法判断请留空。"
+        : daily
+          ? "回听随机抽中的原录音，结合当时实际使用结果打分。记不清就留空。"
+          : "对照录音和参考答案，分别判断 A、B 的最终文字是否准确。";
+      const cacheKey = `ohaa-ratings-${sheet.binding ?? sheet.study}`;
+      let saved = [];
+      let stored = true;
+      try {
+        saved = JSON.parse(localStorage.getItem(cacheKey)) ?? [];
+      } catch {
+        stored = false;
+      }
+      const progress = [];
+      const controls = [];
+      const original = structuredClone(sheet);
+      const complete = (r) =>
+        paired
+          ? r.ratingA !== null && (r.same || r.ratingB !== null)
+          : daily
+            ? r.outcome !== null
+            : r.correctA !== null && r.correctB !== null;
+      function update(save) {
+        let count = 0;
+        for (const [i, card] of progress.entries()) {
+          const done = complete(sheet.rows[i]);
+          card.classList.toggle("done", done);
+          if (done) count++;
         }
-        select.onchange = () => {
+        const ready = daily ? sheet.rows.filter(r=>r.outcome==="可直接用").length : 0;
+        $("#progress").textContent = `已评 ${count} / ${sheet.rows.length}${daily&&count?` · 可直接用 ${ready}/${count}`:""}`;
+        $("#next").disabled = count === sheet.rows.length;
+        if (save) {
+          try {
+            localStorage.setItem(
+              cacheKey,
+              JSON.stringify(controls.map((row) => Object.fromEntries(Object.entries(row).map(([k, el]) => [k, el.value])))),
+            );
+          } catch {
+            stored = false;
+          }
+        }
+        $("#hint").textContent = stored ? "进度暂存在当前浏览器。导出评分后，请按报告中的命令复算。" : "浏览器无法暂存，请及时导出评分。";
+      }
+      function add(parent, tag, text) {
+        const el = document.createElement(tag);
+        parent.append(el);
+        if (text !== undefined) el.textContent = text;
+        return el;
+      }
+      for (const [i, row] of sheet.rows.entries()) {
+        const card = add($("main"), "section");
+        progress.push(card);
+        controls.push({});
+        add(card, "h2", paired || daily ? `样本 ${row.id}` : `第 ${row.pair} 对`);
+        const play = add(card, "audio");
+        play.controls = true;
+        play.setAttribute("aria-label",`播放样本 ${row.id??row.pair}`);
+        play.preload = "none";
+        play.src = audio[i];
+        play.onplay = () =>
+          document.querySelectorAll("audio").forEach((other) => {
+            if (other !== play) other.pause();
+          });
+        const choose = (title, key, values, placeholder = "待评") => {
+          const label = add(card, "label", title);
+          const select = add(label, "select");
+          controls[i][key] = select;
+          const initial = saved[i]?.[key] ?? JSON.stringify(row[key] ?? null);
+          for (const [name, value] of [[placeholder, null], ...values]) {
+            const o = add(select, "option", name);
+            o.value = JSON.stringify(value);
+            o.selected = o.value === initial;
+          }
           row[key] = JSON.parse(select.value);
+          select.onchange = () => {
+            row[key] = JSON.parse(select.value);
+            update(true);
+          };
+          return select;
         };
-      };
-      if (daily) {
-        add(card, "p", `历史成品　${row.history || "（空）"}`);
-        for (const [phase, value] of Object.entries(row.stages)) add(card, "p", `${phase}　${value.text || "（空）"}`);
-        choose(
-          "实际使用结果",
-          "outcome",
-          ["可直接用", "需要改字", "需要重说"].map((x) => [x, x]),
-        );
-        const label = add(card, "label", "停说到贴出（毫秒，有实测时填写）");
-        const ms = add(label, "input");
-        ms.type = "number";
-        ms.min = 0;
-        ms.step = "any";
-        ms.value = row.stopToPasteMs ?? "";
-        ms.disabled = row.stopToPasteMs !== null || ["copied", "failed", "cancelled"].includes(row.delivery);
-        ms.oninput = () => {
-          row.stopToPasteMs = ms.value === "" ? null : ms.valueAsNumber;
-        };
-      } else {
-        add(card, "p", `参考答案　${row.reference}`);
-        for (const side of ["A", "B"]) {
-          add(card, "p", `${side}　${row[side] || "（空）"}`);
-          choose(`${side} 是否准确`, `correct${side}`, [
-            ["准确", true],
-            ["有错", false],
-          ]);
+        if (daily) {
+          add(card, "p", `历史成品　${row.failed ? "（运行失败）" : row.history || "（空）"}`).className = "output";
+          for (const [phase, value] of Object.entries(row.stages))
+            add(card, "p", `${phase}　${value.error ? "（失败）" : value.text || "（空）"}`);
+          const outcome = choose(
+            "实际使用结果",
+            "outcome",
+            ["可直接用", "需要改字", "需要重说"].filter((x) => !row.failed || x !== "可直接用").map((x) => [x, x]),
+          );
+          const reason = choose(
+            "主要问题",
+            "reason",
+            ["专名", "数字", "否定", "原意", "格式", "漏字", "多字", "交付", "其他"].map((x) => [x, x]),
+            "未归类",
+          );
+          const reasonState = () => {
+            reason.parentElement.hidden = !["需要改字", "需要重说"].includes(row.outcome);
+            if (reason.parentElement.hidden) {
+              row.reason = null;
+              reason.value = "null";
+            }
+          };
+          reasonState();
+          outcome.addEventListener("change", () => {
+            reasonState();
+            update(true);
+          });
+          const label = add(card, "label", "停说到贴出（毫秒，有实测时填写）");
+          const ms = add(label, "input");
+          ms.type = "number";
+          ms.min = 0;
+          ms.step = "any";
+          ms.value = row.stopToPasteMs ?? "";
+          ms.disabled = row.failed || row.stopToPasteMs !== null || ["copied", "failed", "cancelled"].includes(row.delivery);
+          if (!ms.disabled) {
+            controls[i].stopToPasteMs = ms;
+            ms.value = saved[i]?.stopToPasteMs ?? "";
+            row.stopToPasteMs = ms.value === "" ? null : ms.valueAsNumber;
+            ms.oninput = () => {
+              row.stopToPasteMs = ms.value === "" ? null : ms.valueAsNumber;
+              update(true);
+            };
+          }
+        } else if (paired) {
+          for (const side of row.same ? ["A"] : ["A", "B"]) {
+            const result = row[side];
+            const name = row.same ? "两版相同" : side;
+            add(card, "p", `${name}　${result.error ? "（运行失败）" : result.text || "（空）"}`).className = "output";
+            choose(`${name} 可用性`, `rating${side}`, [
+              ...(result.error ? [] : [["可直接用", "usable"]]),
+              ["要改专名", "term"],
+              ["数字有误", "numbers"],
+              ["否定有误", "negation"],
+              ["改变原意", "meaning"],
+              ["要改格式", "format"],
+              ["其他改字", "edit"],
+              ["需要重说", "retry"],
+            ]);
+          }
+        } else {
+          add(card, "p", `参考答案　${row.reference}`);
+          for (const side of ["A", "B"]) {
+            add(card, "p", `${side}　${row[side] || "（空）"}`).className = "output";
+            choose(`${side} 是否准确`, `correct${side}`, [
+              ["准确", true],
+              ["有错", false],
+            ]);
+          }
         }
       }
-    }
-    document.querySelector("#save").onclick = () => {
-      const link = document.createElement("a");
-      const url = URL.createObjectURL(new Blob([JSON.stringify(sheet, null, 2)], { type: "application/json" }));
-      link.href = url;
-      link.download = daily ? "daily-judgments.json" : "screen-judgments.json";
-      link.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
-    };
+      update(false);
+      $("#next").onclick = () => {
+        const card =
+          progress.find((c) => !c.classList.contains("done") && c.getBoundingClientRect().top > 160) ??
+          progress.find((c) => !c.classList.contains("done"));
+        card?.scrollIntoView();
+        card?.querySelector("audio").focus({ preventScroll: true });
+      };
+      $("#restore").onclick = () => {
+        const picker = document.createElement("input");
+        picker.type = "file";
+        picker.accept = ".json,application/json";
+        picker.onchange = async () => {
+          const file = picker.files[0];
+          if (!file) return;
+          try {
+            const incoming = JSON.parse(await file.text());
+            const {rows,...identity} = incoming;
+            const {rows:frozen,...expected} = original;
+            if (JSON.stringify(identity)!==JSON.stringify(expected) || !Array.isArray(rows) || rows.length!==frozen.length)
+              throw Error();
+            const changes = [];
+            for (const [i,source] of rows.entries()) {
+              const copy = {...source};
+              for (const [k,control] of Object.entries(controls[i])) {
+                const value=source[k]??null;
+                if (control.tagName==="SELECT") {
+                  if (!Array.from(control.options).some(o=>o.value===JSON.stringify(value))) throw Error();
+                } else if (value!==null && (!Number.isFinite(value) || value<0)) throw Error();
+                if (Object.hasOwn(frozen[i],k)) copy[k]=frozen[i][k];
+                else delete copy[k];
+                if (value===null || sheet.rows[i][k]!=null) continue;
+                if (daily && k==="reason" && (sheet.rows[i].outcome && sheet.rows[i].outcome!==source.outcome)) continue;
+                changes.push([control,value]);
+              }
+              if (JSON.stringify(copy)!==JSON.stringify(frozen[i])) throw Error();
+              if (daily && source.reason && !["需要改字","需要重说"].includes(source.outcome)) throw Error();
+            }
+            for (const [control,value] of changes) {
+              const select=control.tagName==="SELECT";
+              control.value=select?JSON.stringify(value):String(value);
+              control.dispatchEvent(new Event(select?"change":"input"));
+            }
+            $("#hint").textContent=`补入 ${changes.length} 项，已填内容保留。请在完成后导出评分。`;
+          } catch {
+            $("#hint").textContent="导入失败，原进度保留。请检查是否来自本页或原始证据已改变。";
+          }
+        };
+        picker.click();
+      };
+      $("#save").onclick = () => {
+        for (const el of document.querySelectorAll("input")) if (!el.reportValidity()) return;
+        const link = document.createElement("a");
+        const url = URL.createObjectURL(new Blob([JSON.stringify(sheet, null, 2)], { type: "application/json" }));
+        link.href = url;
+        link.download = paired ? "pair-judgments.json" : daily ? "daily-judgments.json" : "screen-judgments.json";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      };
     </script>
   </body>
 </html>

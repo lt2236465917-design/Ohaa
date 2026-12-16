@@ -151,19 +151,19 @@ export function createUpdates({
     /**
      * 有没有新版本。不是 force 的话一天最多问一次下载地址：结果记在家目录里，命令行和 App 共用，谁问过另一边就不用再问。
      * 问不到不抛：结果里 problem 说原因，latest 沿用之前知道的
-     * @param {{ force?: boolean, runningApp?: number | null }} [options] runningApp 见 installed
+     * @param {{ force?: boolean, runningApp?: number | null, cacheOnly?: boolean }} [options] 本地识别的被动检查只读缓存。runningApp 见 installed
      * @returns {Promise<{ fromSource: boolean, current: string, latest: string | null, checkedAt: string | null,
      *   available: boolean, behind: { kind: string, version: string, path?: string }[], problem: object | string | null }>}
      *   behind：比最新版本旧的那几份；available：有没有要更新的
      */
-    async check({ force = false, runningApp = null } = {}) {
+    async check({ force = false, runningApp = null, cacheOnly = false } = {}) {
       const result = { fromSource: self === null, current: version, latest: null, checkedAt: null, problem: null };
       if (self === null) return { ...result, available: false, behind: [] };
       const last = readCheck(paths);
       result.latest = parseVersion(last?.latest);
       result.checkedAt = last?.checkedAt ?? null;
       const every = last?.failed ? RETRY_FAILED_MS : CHECK_EVERY_MS;
-      if (force || last === null || now() - Date.parse(last.checkedAt) >= every) {
+      if (!cacheOnly && (force || last === null || now() - Date.parse(last.checkedAt) >= every)) {
         try {
           result.latest = (await release.channel(force ? ACTIVE_TIMEOUT_SECONDS : PASSIVE_TIMEOUT_SECONDS)).version;
         } catch (error) {

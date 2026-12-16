@@ -16,12 +16,16 @@ export class RecordingSession {
 
   /** @type {object | null} */
   task = null;
+  /** 换模式、目标语言或看屏参考会重新绑定任务，但仍是同一次开口。 */
+  prepared = false;
 
   /** 录音时的预览（server.mjs）：用的词典一次录音读一次；失败了只记第一条警告 */
+  previewStream = null;
   previewVocabulary = null;
   previewFailed = false;
 
-  constructor(audioId, { maxTotalBytes, definition }) {
+  constructor(audioId, { maxTotalBytes, definition, routeSignal }) {
+    this.routeSignal = routeSignal;
     this.audioId = audioId;
     this.definition = definition;
     this.#maxTotalBytes = maxTotalBytes;
@@ -41,7 +45,7 @@ export class RecordingSession {
   }
 
   /** 记下"下一个二进制帧是第几块、多大"。序号从 1 开始（抓包实测） */
-  announceChunk({ index, size }) {
+  announceChunk({ index, size, final }) {
     if (this.#announced) {
       throw new ProtocolError("chunk_missing", `第 ${this.#announced.index} 块声明之后没有收到音频帧`);
     }
@@ -49,7 +53,7 @@ export class RecordingSession {
     if (index !== expected) {
       throw new ProtocolError("chunk_out_of_order", `该收第 ${expected} 块，声明的是第 ${index} 块`);
     }
-    this.#announced = { index, size };
+    this.#announced = { index, size, ...(final === true ? { final } : {}) };
   }
 
   /** 收下一个二进制帧。不合格的帧直接丢弃，客户端要重新声明才能再发这一块 */

@@ -260,10 +260,10 @@ export function normalizeBaseUrl(value) {
   try {
     url = new URL(text);
   } catch {
-    throw new LocalizedError(msg("chat.urlNotHttp", { url: JSON.stringify(text) }));
+    throw new LocalizedError(msg("chat.urlNotHttp"));
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") {
-    throw new LocalizedError(msg("chat.urlNotHttp", { url: JSON.stringify(text) }));
+    throw new LocalizedError(msg("chat.urlNotHttp"));
   }
   if (url.username || url.password) throw new LocalizedError(msg("chat.urlCredentials"));
   if (url.search || url.hash) throw new LocalizedError(msg("chat.urlQuery"));

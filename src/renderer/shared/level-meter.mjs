@@ -21,9 +21,15 @@ const LEVEL_INTERVAL_MS = 50;
  */
 export function meterLevels(stream, onLevel) {
   const audioContext = new AudioContext();
-  const analyser = audioContext.createAnalyser();
-  analyser.fftSize = 512;
-  audioContext.createMediaStreamSource(stream).connect(analyser);
+  let analyser;
+  try {
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 512;
+    audioContext.createMediaStreamSource(stream).connect(analyser);
+  } catch (error) {
+    audioContext.close().catch(() => {});
+    throw error;
+  }
   const waveform = new Uint8Array(analyser.fftSize);
   let peak = 0;
   const timer = setInterval(() => {

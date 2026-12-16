@@ -1,15 +1,9 @@
 import { createHash } from "node:crypto";
-import {
-  createReadStream,
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
-import { dirname } from "node:path";
+import { createReadStream, existsSync, readFileSync, statSync } from "node:fs";
+import { writeAtomic } from "./atomic-file.mjs";
+
+export { replaceFile } from "./atomic-file.mjs";
+
 import { LocalizedError, msg } from "../i18n/index.mjs";
 import { normalizeAlias } from "../vocabulary/aliases.mjs";
 import {
@@ -35,27 +29,17 @@ import {
 // 两个进程（后台应用和命令行）同时改的话后写的会盖掉先写的；不加跨进程的锁：改之前都重新读一遍，
 // 撞上的窗口只有几毫秒，一个人用的词典碰不上。
 
-/** Windows 上目标文件正被别的程序开着（杀毒软件扫描、搜索索引）时换不上，报的是这几种，过一会儿就好 */
 const dismissedId = (key) => createHash("sha256").update(key).digest("hex");
 
-const BUSY = new Set(["EPERM", "EACCES", "EBUSY"]);
-/** 被拒后隔多久再试（毫秒），合计约半秒：写词典是在主进程里同步做的，等太久界面会卡 */
-const RETRY_WAITS = [10, 20, 40, 80, 160, 250];
-
-/**
- * 把写好的临时文件换成正式的。Windows 上目标正被别的程序开着时会被拒（别的程序允许删除共享也一样），
- * 隔一会儿再试（graceful-fs 也是这么做的）；别的系统、别的错误照原样抛
- */
-export function replaceFile(from, to, { rename = renameSync, platform = process.platform, waits = RETRY_WAITS } = {}) {
-  for (let attempt = 0; ; attempt += 1) {
-    try {
-      rename(from, to);
-      return;
-    } catch (error) {
-      if (platform !== "win32" || attempt >= waits.length || !BUSY.has(error?.code)) throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[attempt]);
-    }
+// 来源只附着在仍由学习维护、写法没被人改过的词上。旧数据缺来源时保留原来的自动标记。
+function learningSources(learned, sources) {
+  if (!sources || typeof sources !== "object") return {};
+  const known = {};
+  for (const term of learned) {
+    const id = dismissedId(termKey(term));
+    if (["repeated", "corrected"].includes(sources[id])) known[id] = sources[id];
   }
+  return known;
 }
 
 /** 读写文件出错时给人看的原因：常见的几种照这种语言说，别的给错误代码 */
@@ -65,13 +49,9 @@ const fileReason = (error) =>
     : (error?.code ?? String(error?.message ?? error));
 
 function writeVocabularyFile(file, data) {
-  const temporary = `${file}.${process.pid}.tmp`;
   try {
-    mkdirSync(dirname(file), { recursive: true, mode: 0o700 });
-    writeFileSync(temporary, `${JSON.stringify(data, null, 2)}\n`, { mode: 0o600 });
-    replaceFile(temporary, file);
+    writeAtomic(file, `${JSON.stringify(data, null, 2)}\n`);
   } catch (error) {
-    rmSync(temporary, { force: true });
     throw new LocalizedError(msg("vocabulary.unwritable", { file, reason: fileReason(error) }), { cause: error });
   }
 }
@@ -200,10 +180,13 @@ export function openVocabulary(file) {
         : null;
     const state = stored.learning;
     const strings = (values) => (Array.isArray(values) ? values.filter((v) => typeof v === "string") : []);
+    const present = new Set(terms);
+    const learned = [...new Set(strings(state?.learned).filter((term) => present.has(term)))];
     const learning = state
       ? {
           enabled: state.enabled !== false,
-          learned: strings(state.learned).filter((term) => seen.has(termKey(term))),
+          learned,
+          sources: learningSources(learned, state.sources),
           dismissed: strings(state.dismissed),
           pending: Array.isArray(state.pending)
             ? state.pending.filter((item) => typeof item?.term === "string" && [1, 2].includes(item.score)).slice(-128)
@@ -215,6 +198,14 @@ export function openVocabulary(file) {
   }
 
   function write(terms, legacy = cached?.legacy ?? null, learning = cached?.learning ?? defaultLearning) {
+    if (learning !== defaultLearning) {
+      const present = new Set(terms.map(termKey));
+      learning = {
+        ...learning,
+        sources: learningSources(learning.learned, learning.sources),
+        pending: learning.pending.filter((item) => !present.has(termKey(item.term))),
+      };
+    }
     writeVocabularyFile(file, {
       terms,
       ...(learning !== defaultLearning && { learning }),
@@ -240,6 +231,7 @@ export function openVocabulary(file) {
     const { terms, legacy, learning } = read({ fresh: true });
     const ordered = [...terms];
     const learned = new Set(learning.learned.map(termKey));
+    const sources = { ...learning.sources };
     const dismissed = new Set(learning.dismissed);
     const present = new Set(terms.map(termKey));
     const fresh = entries.filter(({ term }) => !present.has(termKey(term)));
@@ -247,16 +239,18 @@ export function openVocabulary(file) {
       throw new LocalizedError(msg("vocabulary.tooMany", { max: MAX_TERMS, room: roomOf(terms), count: fresh.length }));
     }
     // 从后向前恢复，连续删掉的词也能以原来紧随其后的词为锚点。
-    for (const { term, next, automatic, suppressed } of fresh.toReversed()) {
+    for (const { term, next, automatic, suppressed, source } of fresh.toReversed()) {
       const key = termKey(term);
       const at = next === undefined ? -1 : indexOf(ordered, next);
       ordered.splice(at === -1 ? ordered.length : at, 0, term);
       if (automatic) learned.add(key);
+      if (source) sources[dismissedId(key)] = source;
       if (!suppressed) dismissed.delete(dismissedId(key));
     }
     if (fresh.length)
       write(ordered, legacy, {
         ...learning,
+        sources,
         learned: ordered.filter((term) => learned.has(termKey(term))),
         dismissed: [...dismissed],
       });
@@ -266,26 +260,35 @@ export function openVocabulary(file) {
   return {
     /** 词典里的词，按先后。文件坏了抛 LocalizedError，不当成空词典 */
     terms: () => read().terms,
-    learning() {
-      const { enabled, learned } = read().learning;
-      return { enabled, learned: [...learned] };
+    isDismissed: (term) => read().learning.dismissed.includes(dismissedId(termKey(term))),
+    learning({ sources = false } = {}) {
+      const { enabled, learned, sources: stored } = read().learning;
+      const state = { enabled, learned: [...learned] };
+      if (sources) {
+        state.sources = Object.fromEntries(
+          learned.map((term) => [term, stored?.[dismissedId(termKey(term))]]).filter(([, source]) => source),
+        );
+      }
+      return state;
     },
     enableLearning(enabled) {
       if (typeof enabled !== "boolean") throw new TypeError("Expected boolean");
       const { terms, legacy, learning } = read({ fresh: true });
       write(terms, legacy, { ...learning, enabled, pending: enabled ? learning.pending : [] });
     },
-    // 普通听写计 1 分，可能的中文纠正计 2 分，核实过的名称纠正计 3 分。达到 3 分入词典。
+    // 三次独立听写，或两次中文更正，或一次可信专名更正。普通听写不补足更正次数。
     observe(list, score = 1) {
-      if (!list.length) return 0;
+      if (!list.length || ![1, 2, 3].includes(score)) return 0;
       const { terms, legacy, learning } = read({ fresh: true });
       if (!learning.enabled) return 0;
+      const sources = { ...learning.sources };
       if (score === 3 && list.length === 1) {
         const term = checked(list[0]);
         const previous = learning.learned.find((item) => termKey(item) === termKey(term));
         if (previous && term !== previous && terms.includes(previous)) {
           const respell = (items) => items.map((item) => (item === previous ? term : item));
-          write(respell(terms), legacy, { ...learning, learned: respell(learning.learned) });
+          sources[dismissedId(termKey(term))] = "corrected";
+          write(respell(terms), legacy, { ...learning, sources, learned: respell(learning.learned) });
           return 1;
         }
       }
@@ -300,16 +303,22 @@ export function openVocabulary(file) {
         const key = termKey(term);
         if (skip.has(key) || dismissed.has(dismissedId(key))) continue;
         skip.add(key);
+        const previous = pending.get(key);
+        if (score === 1 && previous?.corrected) continue;
         changed = true;
-        const total = (pending.get(key)?.score ?? 0) + score;
         pending.delete(key);
-        if (total < 3) pending.set(key, { term, score: total });
-        else added.push(term);
+        if (score === 2 && !previous?.corrected) pending.set(key, { term, score, corrected: true });
+        else if (score === 1 && previous?.score !== 2) pending.set(key, { term, score: previous ? 2 : 1 });
+        else {
+          added.push(term);
+          sources[dismissedId(key)] = score === 1 ? "repeated" : "corrected";
+        }
         if (added.length === roomOf(terms)) break;
       }
       if (changed)
         write([...terms, ...added], legacy, {
           ...learning,
+          sources,
           learned: [...learning.learned, ...added],
           pending: [...pending.values()].slice(-128),
         });
@@ -339,10 +348,11 @@ export function openVocabulary(file) {
     },
 
     /** 改一个词，位置不变。只改大小写也算改。@returns 规整后的写法 */
-    update(previous, raw) {
+    update(previous, raw, { exact = false } = {}) {
       const { terms } = read({ fresh: true });
       const at = indexOf(terms, previous);
       if (at === -1) throw new LocalizedError(msg("vocabulary.notFound", { term: previous }));
+      if (exact && terms[at] !== previous) throw new LocalizedError(msg("vocabulary.unchanged"));
       const term = checked(raw);
       const clash = indexOf(terms, term);
       if (clash !== -1 && clash !== at) throw new LocalizedError(msg("vocabulary.duplicate", { term: terms[clash] }));
@@ -381,6 +391,7 @@ export function openVocabulary(file) {
                 term,
                 next: terms[index + 1],
                 automatic: learned.has(key),
+                source: learning.sources?.[dismissedId(key)],
                 suppressed: suppressed.has(dismissedId(key)),
               });
           }

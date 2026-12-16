@@ -1,8 +1,9 @@
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { NotRunningError, requestControl } from "../control.mjs";
 import { legacyChord } from "../hotkeys/legacy.mjs";
 import { LocalizedError, msg } from "../i18n/index.mjs";
+import { writeAtomic } from "./atomic-file.mjs";
 import { ensureHome, keyFile, legacyDataDir, oldAppKeyFile } from "./paths.mjs";
 
 // 旧版本留下的东西，第一次运行新版时换成现在的样子：
@@ -118,7 +119,7 @@ const LEGACY_HOTKEY = { from: "hotkey", to: "hotkey.dictate" };
  * 不是旧 id 的值照原样搬过去，由读设置的地方照实报错；本系统绑不了的（Mac 的 fn 到了 Windows 上）由下发前那道退回默认键。
  * 没有文件、文件坏了（读设置时会报）、没有 hotkey 时不动文件。写不进去时报错
  * @param {string} file 设置文件
- * @returns {{ from: string, to: string, value: unknown, stored: unknown } | null} 换了什么，交给调用方记日志；没换是 null
+ * @returns {{ from: string, to: string, value?: string, stored?: string[] } | null} 换了什么，交给调用方记日志；没换是 null
  */
 export function migrateLegacySettings(file) {
   let settings;
@@ -134,9 +135,10 @@ export function migrateLegacySettings(file) {
   const chord = typeof value === "string" ? legacyChord(value) : null;
   const stored = chord === null ? value : [chord];
   try {
-    writeFileSync(file, `${JSON.stringify({ ...rest, [LEGACY_HOTKEY.to]: stored }, null, 2)}\n`);
+    writeAtomic(file, `${JSON.stringify({ ...rest, [LEGACY_HOTKEY.to]: stored }, null, 2)}\n`);
   } catch (error) {
     throw new LocalizedError(msg("storage.settingsMigrateFailed", { file, reason: error.message }), { cause: error });
   }
-  return { ...LEGACY_HOTKEY, value, stored };
+  // 供日志使用的只有已知的旧键名。手填的内容仍按原样保存在设置中。
+  return chord === null ? { ...LEGACY_HOTKEY } : { ...LEGACY_HOTKEY, value, stored };
 }

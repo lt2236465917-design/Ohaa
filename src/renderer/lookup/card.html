@@ -40,12 +40,12 @@
       </symbol>
     </svg>
 
-    <article class="card" id="card" role="dialog" aria-live="polite">
+    <article class="card" id="card" role="dialog" aria-label="Selection translation" data-i18n-aria-label="lookup.card.title" aria-live="polite">
       <header class="head">
-        <span class="choice" id="language" data-region="language">
+        <button type="button" tabindex="-1" class="choice" id="language" data-region="language" aria-haspopup="listbox" aria-controls="menu">
           <span id="language-name"></span>
           <svg class="icon" aria-hidden="true"><use href="#i-chevron-down" /></svg>
-        </span>
+        </button>
         <span class="spacer"></span>
         <button type="button" class="icon-button" id="pin" tabindex="-1" data-region="pin">
           <svg class="icon" aria-hidden="true"><use href="#i-pin" /></svg>
@@ -62,26 +62,26 @@
           <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </header>
-      <div class="menu" id="menu" hidden></div>
+      <div class="menu" id="menu" role="listbox" aria-label="Translate to" data-i18n-aria-label="lookup.card.target" hidden></div>
       <div class="loading" id="loading" role="status" aria-label="Translating" data-i18n-aria-label="lookup.card.translating"><i></i><i></i><i></i></div>
-      <p class="text" id="text"></p>
+      <p class="text" id="text" dir="auto"></p>
       <p class="problem" id="problem">
         <svg class="icon problem-icon" aria-hidden="true"><use href="#i-alert" /></svg>
         <span id="problem-text"></span>
       </p>
       <footer class="foot" id="foot">
-        <span class="button small primary" id="copy" data-region="copy">
+        <button type="button" tabindex="-1" class="button small primary" id="copy" data-region="copy">
           <svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>
           <span id="copy-label" data-i18n="lookup.card.copy">Copy</span>
-        </span>
-        <span class="button small primary" id="keys" data-region="keys">
+        </button>
+        <button type="button" tabindex="-1" class="button small primary" id="keys" data-region="keys">
           <svg class="icon" aria-hidden="true"><use href="#i-key-round" /></svg>
           <span data-i18n="lookup.card.keys">Add key</span>
-        </span>
-        <span class="button small primary" id="retry" data-region="retry">
+        </button>
+        <button type="button" tabindex="-1" class="button small primary" id="retry" data-region="retry">
           <svg class="icon" aria-hidden="true"><use href="#i-rotate-cw" /></svg>
           <span data-i18n="lookup.card.retry">Retry</span>
-        </span>
+        </button>
       </footer>
     </article>
     <script type="module" src="card.mjs"></script>

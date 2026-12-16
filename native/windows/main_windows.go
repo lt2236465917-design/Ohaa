@@ -95,6 +95,9 @@ func keyboardProc(code int32, wParam, lParam uintptr) uintptr {
 			in := normalize(keyInput{vk: info.vkCode, scan: info.scanCode, extended: info.flags&llkhfExtended != 0,
 				down: down, ours: info.extraInfo == ourMark, time: info.time}, scanOfVK)
 			result := recording.onKey(in)
+			if down && !in.ours && !result.swallow && !keyIDOf(in).isModifier() {
+				inputRevision++
+			}
 			report(result)
 			if result.mask {
 				// 就在回调里插（AutoHotkey、handy-keys 也是）。在 Alt、Win 自己按下的回调里插，效果和插在它前面一样（记事本实测），
@@ -116,6 +119,9 @@ func mouseProc(code int32, wParam, lParam uintptr) uintptr {
 		info := (*msLLHookStruct)(unsafe.Pointer(lParam))
 		if info.extraInfo != ourMark {
 			result := clicks.onLeftButton(wParam == wmLButtonDown, float64(info.x), float64(info.y))
+			if wParam == wmLButtonDown && !result.swallow {
+				inputRevision++
+			}
 			report(result)
 			if !clicks.wantsHook() {
 				// 不能在自己的回调里把自己卸掉：回到消息循环里再卸
@@ -304,55 +310,6 @@ func probe(id int, combo binding) []event {
 	return events
 }
 
-// 存剪贴板 → 写入文字 → 模拟 Ctrl+V → 等一会儿 → 还原剪贴板。只有粘贴这一条路，同 macOS 版。
-// 排在剪贴板的活里（clipboardJobs）：等的那一会儿也占着，取选区的模拟复制插不进来
-func paste(id int, text string) {
-	var finish func()
-	onUIThreadWait(func() { finish = startPaste(id, text) })
-	if finish == nil {
-		return
-	}
-	time.Sleep(restoreDelay)
-	onUIThreadWait(finish)
-}
-
-// 贴字的前半段（钩子线程上）：发了 Ctrl+V 的交回后半段（还原、报 pasted），没发出去的当场报完、交回 nil
-func startPaste(id int, text string) func() {
-	if foregroundBlocksInput() {
-		// 系统不让模拟的按键进管理员窗口，而且不报错。把文字留在剪贴板里，让用户自己按 Ctrl+V
-		if err := board.writeText(text, false); err != nil {
-			emit(event{"event": "error", "message": err.Error()})
-		}
-		emit(event{"event": "pasted", "id": id, "ok": false, "reason": "elevated"})
-		return nil
-	}
-	saved, err := board.snapshot()
-	restorable := err == nil
-	if !restorable {
-		// 存不下原来的内容就还原不了：这次的字不标成临时的，留在剪贴板和剪贴板历史（Win+V）里，
-		// 用户原来复制的那份在剪贴板历史里也还找得到
-		emit(event{"event": "error", "message": "存不下剪贴板，贴完不还原：" + err.Error()})
-	}
-	if err := board.writeText(text, restorable); err != nil {
-		emit(event{"event": "error", "message": err.Error()})
-		emit(event{"event": "pasted", "id": id, "ok": false, "reason": "clipboard"})
-		return nil
-	}
-	if !sendKeys([]uint16{vkControl, vkV, vkV, vkControl}, []bool{true, true, false, false}) {
-		// 文字已经在剪贴板里了：不还原，让用户自己按
-		emit(event{"event": "pasted", "id": id, "ok": false, "reason": "send_input"})
-		return nil
-	}
-	return func() {
-		if restorable {
-			if err := board.restore(saved); err != nil {
-				emit(event{"event": "error", "message": "还原不了剪贴板：" + err.Error()})
-			}
-		}
-		emit(event{"event": "pasted", "id": id, "ok": true})
-	}
-}
-
 func handle(line []byte) {
 	cmd, err := parseCommand(line)
 	if err != nil {
@@ -373,13 +330,28 @@ func handle(line []byte) {
 			}
 			emit(boundEvent(rejected))
 		})
-	case "paste":
+	case "target":
+		if cmd.Target != "" {
+			onUIThread(func() { trackTarget(cmd.Target) })
+		}
+	case "drop_target":
+		onUIThread(func() {
+			if currentTarget != nil && currentTarget.token == cmd.Target {
+				currentTarget = nil
+			}
+		})
+	case "paste", "paste_target":
 		if cmd.ID == nil || cmd.Text == nil {
 			emit(event{"event": "error", "message": "paste 需要 id 和 text"})
 			return
 		}
 		id, text := *cmd.ID, *cmd.Text
-		clipboardJobs <- func() { paste(id, text) }
+		if cmd.Cmd == "paste" {
+			cmd.Target = fmt.Sprintf("legacy-%d", id)
+			cmd.Expires = time.Now().Add(2500 * time.Millisecond).UnixMilli()
+			onUIThread(func() { trackTarget(cmd.Target) })
+		}
+		clipboardJobs <- func() { paste(id, text, cmd.Target, cmd.Expires) }
 	case "capture":
 		regions, outside, err := parseCapture(cmd)
 		if err != nil {

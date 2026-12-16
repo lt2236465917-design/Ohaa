@@ -110,7 +110,10 @@ export async function status(args, io) {
   let check = { available: false, behind: [], latest: null };
   let progress = null;
   try {
-    check = await io.updates.check({ runningApp: current?.packaged ? current.pid : null });
+    check = await io.updates.check({
+      runningApp: current?.packaged ? current.pid : null,
+      cacheOnly: current?.mode === "private" || settings.mode.value === "private",
+    });
     progress = io.updates.progress();
   } catch (error) {
     io.err(io.t.text(problemOf(error)));

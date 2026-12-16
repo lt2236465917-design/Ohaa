@@ -66,6 +66,15 @@ export function createLookup({
   let session = null;
   /** 第几次按键：取选区要等一会儿，等回来时又按过了就作废 */
   let presses = 0;
+  let selecting = false;
+
+  function sameEngine(route) {
+    try {
+      return JSON.stringify(engine.current()) === route;
+    } catch {
+      return false;
+    }
+  }
 
   const view = (current) => ({
     id: current.pressId,
@@ -80,6 +89,11 @@ export function createLookup({
   });
 
   function close(reason) {
+    ++presses;
+    if (selecting) {
+      selecting = false;
+      card.selecting?.(false);
+    }
     if (!session) return;
     session.abort?.abort();
     log.info("lookup_closed", { reason, phase: session.phase, pinned: session.pinned });
@@ -89,6 +103,12 @@ export function createLookup({
 
   /** 按这一次的语言译（再）一遍：每一遍一个新 id，历史里各是一条 */
   async function translate(current) {
+    if (session !== current) return;
+    if (busy() || !sameEngine(current.route)) {
+      close("settings");
+      if (!busy()) notify(msg("lookup.routeChanged"));
+      return;
+    }
     current.abort?.abort();
     const abort = new AbortController();
     const lookupId = newId();
@@ -97,11 +117,17 @@ export function createLookup({
     const startedAt = performance.now();
     const language = current.language;
     try {
-      const result = await engine.translate(current.source, { language, lookupId, signal: abort.signal });
+      const result = await engine.translate(current.source, {
+        language,
+        lookupId,
+        signal: abort.signal,
+        revision: current.revision,
+      });
       if (session !== current || abort.signal.aborted) return;
       const { text } = result;
-      const produced = result.language ?? language;
-      if (text === "") throw Object.assign(new Error("模型回了空的译文"), { problem: msg("lookup.empty") });
+      const produced = findLanguage(result.language)?.id ?? language;
+      if (typeof text !== "string" || !text.trim())
+        throw Object.assign(new Error("模型回了空的译文"), { problem: msg("lookup.empty") });
       Object.assign(current, { phase: "done", text, produced });
       card.update(view(current));
       // 只记长度：选中的字、译文都是用户的内容
@@ -122,7 +148,6 @@ export function createLookup({
         language,
         kind,
         ms: Math.round(performance.now() - startedAt),
-        error: String(error?.message ?? error).slice(0, 300),
       });
       Object.assign(current, {
         phase: "error",
@@ -151,26 +176,34 @@ export function createLookup({
         audioFile: null,
         createdAt: now().toISOString(),
       });
-    } catch (error) {
-      log.error("lookup_record_failed", { lookup_id: lookupId, error: String(error?.message ?? error).slice(0, 300) });
+    } catch {
+      log.error("lookup_record_failed", { lookup_id: lookupId });
     }
   }
 
   const ACTIONS = {
     close: () => close("button"),
-    copy: (current) => {
-      if (current.phase !== "done") return;
-      copy(current.text);
-      log.info("lookup_copied", { lookup_id: current.lookupId });
+    copy: async (current) => {
+      if (current.phase !== "done") return false;
+      const { lookupId, text } = current;
+      try {
+        if ((await copy(text)) === false) return false;
+        log.info("lookup_copied", { lookup_id: lookupId });
+        return true;
+      } catch {
+        log.warn("lookup_copy_failed", { lookup_id: lookupId });
+        return false;
+      }
     },
     pin: (current) => {
       current.pinned = !current.pinned;
       card.update(view(current));
     },
     retry: (current) => {
-      if (current.phase === "error") translate(current);
+      if (current.phase === "error" && current.action === "retry") translate(current);
     },
-    keys: () => {
+    keys: (current) => {
+      if (current.phase !== "error" || current.action !== "keys") return;
       close("keys");
       openKeys();
     },
@@ -189,8 +222,29 @@ export function createLookup({
         return;
       }
       close("pressed_again");
-      const press = ++presses;
-      const picked = await selection();
+      const press = presses;
+      selecting = true;
+      card.selecting?.(true);
+      let settings;
+      let route;
+      let picked;
+      try {
+        settings = engine.current();
+        route = JSON.stringify(settings);
+        picked = await selection();
+      } catch {
+        picked = null;
+      }
+      if (press !== presses) return;
+      selecting = false;
+      const source = typeof picked?.text === "string" ? normalize(picked.text) : "";
+      const occupied = busy();
+      if (occupied || !source || source.length > MAX_LOOKUP_CHARS) card.selecting?.(false);
+      if (occupied) return;
+      if (typeof picked?.text !== "string") {
+        notify(msg("lookup.selectionFailed"));
+        return;
+      }
       // 只记长度和方式，不记选中的字
       log.info("lookup_selection", {
         via: picked.via ?? null,
@@ -199,13 +253,6 @@ export function createLookup({
         rect: picked.rect !== null,
         reason: picked.reason ?? null,
       });
-      if (press !== presses) return;
-      // 等选区的这段时间里开始说话了（模拟复制最长要等一两秒）：卡片不出，不抢悬浮条的截取
-      if (busy()) {
-        log.info("lookup_ignored", { reason: "busy" });
-        return;
-      }
-      const source = normalize(picked.text);
       if (source === "") {
         notify(msg(NO_TEXT[picked.reason] ?? (picked.text === "" ? "lookup.selectionFailed" : "lookup.noSelection")));
         return;
@@ -217,7 +264,9 @@ export function createLookup({
       const current = {
         pressId: press,
         source,
-        language: engine.current().to,
+        route,
+        revision: settings.revision,
+        language: settings.to,
         produced: null,
         pinned: false,
         phase: "loading",
@@ -238,21 +287,27 @@ export function createLookup({
      */
     act(action) {
       const current = session;
-      if (!current) return;
-      log.info("lookup_action", { action });
+      if (!current || typeof action !== "string" || action.length > 32) return false;
       if (action.startsWith("pick:")) {
         const language = findLanguage(action.slice("pick:".length));
-        if (language === null || language.id === current.language) return;
+        if (
+          !language ||
+          language.id === current.language ||
+          (current.phase === "done" && language.id === current.produced)
+        )
+          return;
         current.language = language.id;
         translate(current);
         return;
       }
-      ACTIONS[action]?.(current);
+      if (!Object.hasOwn(ACTIONS, action)) return false;
+      log.info("lookup_action", { action });
+      return ACTIONS[action](current);
     },
 
     /** 点了卡片以外的地方：收起，固定了的不收 */
     outside() {
-      if (session && !session.pinned) close("outside");
+      if (selecting || (session && !session.pinned)) close("outside");
     },
 
     /** esc */

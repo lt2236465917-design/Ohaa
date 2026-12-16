@@ -224,7 +224,7 @@ export function createHistory({ getSetup }) {
     } else if (row.refinedText === "") {
       // 原版的说法：hub__history__item__empty__text
       node.dataset.kind = "silent";
-      text.textContent = t("history.silent");
+      text.textContent = t(row.emptyNotice ?? "history.silent");
       copy.dataset.absent = "";
     } else {
       text.textContent = row.refinedText;

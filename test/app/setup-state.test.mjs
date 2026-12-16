@@ -72,7 +72,7 @@ test("按键监听还没启动好：暂时不能用，但不算缺权限", () =>
   assert.deepEqual(summary.missing, []);
 });
 
-test("只缺辅助功能：照样能用，只是要自己按粘贴", () => {
+test("只缺辅助功能：仍可听写，提示主动复制", () => {
   const summary = summarize(withPermissions({ trusted: false }));
   assert.equal(summary.ready, true);
   assert.deepEqual(summary.missing, []);
@@ -171,7 +171,7 @@ test("同一个结论换成英文说：缺的东西、按热键时的那句、�
     ready: false,
     missing: ["OpenAI API key", "microphone access", "Input Monitoring access"],
     blocker: "No OpenAI API key: menu bar icon › Settings",
-    degraded: "No Accessibility access: text goes to the clipboard, press ⌘V",
+    degraded: "Allow Accessibility to insert text automatically, or copy results from History.",
   });
   // 原因是模型回的原话时照原样带上
   const rejected = summarize(withKey({ state: "rejected", cause: "other", problem: "models/x is not found" }), en);

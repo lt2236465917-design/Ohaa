@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { createReadStream, readdirSync, readFileSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import { join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { betaVersionOf } from "../../src/app/release-channel.mjs";
 import { configOf, fingerprint } from "./incidents.mjs";
 
 async function fileHash(file) {
@@ -31,10 +32,21 @@ export async function identifyBuild(app) {
     }
   }
   await tree(contents);
-  return { id: fingerprint(files), version: manifest.version, runtime, root, executable, files: files.length };
+  const beta = betaVersionOf(runtime);
+  if (manifest.ohaaBetaVersion !== undefined && !beta) throw Error("包内 Beta 版本号无效");
+  return {
+    id: fingerprint(files),
+    version: beta ?? manifest.version,
+    baseVersion: manifest.version,
+    channel: beta ? "beta" : "release",
+    runtime,
+    root,
+    executable,
+    files: files.length,
+  };
 }
 
-export async function candidateRunner(build, modelHome) {
+export async function candidateRunner(build, modelHome, { deviceDefaults = false } = {}) {
   const load = (file) => import(pathToFileURL(join(build.runtime, file)));
   const [{ findModel }, { loadTranscriber }, { toSpeech }, { recognizeCandidates }, { dictate }] = await Promise.all([
     load("src/models/catalog.mjs"),
@@ -53,8 +65,7 @@ export async function candidateRunner(build, modelHome) {
         !Array.isArray(vocabulary) ||
         fingerprint(vocabulary) !== cfg.vocabularyHash ||
         strategy.aliasHash ||
-        cfg.backend?.toLowerCase() !== "cpu" ||
-        !Number.isInteger(cfg.threads)
+        (!deviceDefaults && (cfg.backend?.toLowerCase() !== "cpu" || !Number.isInteger(cfg.threads)))
       )
         throw Error("缺少可恢复的词典或当前 ASR 执行器不能复现该配置");
       const model = findModel(cfg.model);
@@ -67,9 +78,9 @@ export async function candidateRunner(build, modelHome) {
         const engine = await loadTranscriber({
           model,
           dir,
-          options: { backend: cfg.backend.toLowerCase(), threads: cfg.threads },
+          options: deviceDefaults ? {} : { backend: cfg.backend.toLowerCase(), threads: cfg.threads },
         });
-        if (engine.backend?.toLowerCase() !== cfg.backend.toLowerCase()) {
+        if (!deviceDefaults && engine.backend?.toLowerCase() !== cfg.backend.toLowerCase()) {
           engine.dispose();
           throw Error("实际转写后端与冻结配置不同");
         }
@@ -95,7 +106,7 @@ export async function candidateRunner(build, modelHome) {
       const text = step.finish(result.text).text;
       return {
         build: build.id,
-        config: configOf({ ...cfg, stage: "asr" }),
+        config: configOf({ ...cfg, stage: "asr", ...(deviceDefaults ? { backend: engine.backend, threads: 0 } : {}) }),
         stage: "asr",
         provenance: "replay",
         row: {

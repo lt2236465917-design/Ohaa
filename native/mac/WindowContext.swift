@@ -171,8 +171,13 @@ private func excerpt(_ info: DesktopWindow, app: AXUIElement, system: AXUIElemen
     return pieces.reversed().joined(separator: "\n")
 }
 
-func windowContext(id: Int) {
-    let send: (String) -> Void = { emit(["event": "window_context", "id": id, "text": $0]) }
+func windowContext(id: Int, target: String? = nil) {
+    let send: (String) -> Void = { contents in
+        DispatchQueue.main.async {
+            let current = target.map(targetIsCurrent) ?? true
+            emit(["event": "window_context", "id": id, "text": current ? contents : ""])
+        }
+    }
     guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return send("") }
     let deadline = now() + 1.8
     let windows = visibleWindows()
@@ -180,7 +185,7 @@ func windowContext(id: Int) {
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.06)
         if let raw = attribute(system, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID(),
-           attribute(unsafeBitCast(raw, to: AXUIElement.self), kAXSubroleAttribute) as? String == "AXSecureTextField" { return send("") }
+           secureField(unsafeBitCast(raw, to: AXUIElement.self)) { return send("") }
         var apps: [pid_t: AXUIElement] = [:]
         for pid in Set(windows.map(\.pid)) {
             let app = AXUIElementCreateApplication(pid)

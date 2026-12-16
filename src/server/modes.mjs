@@ -89,6 +89,7 @@ export const MODES = Object.freeze([
         log,
         // 云端转写自己记账，本机转写这一笔由 local.mjs 记
         model: cloud ? null : route.transcriber,
+        guardEcho: !cloud && asrPolicy?.guardEcho,
         retry: !cloud && (asrPolicy?.retry ?? retryMode()),
         dynamic: !cloud && (asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1"),
         aliases: cloud ? undefined : aliases,
@@ -122,6 +123,7 @@ export const MODES = Object.freeze([
         polisher: null,
         log,
         model: route.transcriber,
+        guardEcho: asrPolicy?.guardEcho,
         retry: asrPolicy?.retry ?? retryMode(),
         dynamic: asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1",
         aliases,

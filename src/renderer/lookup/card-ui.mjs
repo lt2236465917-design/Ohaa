@@ -11,7 +11,12 @@ import { t } from "../shared/i18n.mjs";
  */
 export function drawCard(view, { menuOpen = false } = {}) {
   document.body.dataset.phase = view ? view.phase : "hidden";
-  if (!view) return;
+  if (!view) {
+    $("text").textContent = "";
+    $("problem-text").textContent = "";
+    $("menu").hidden = true;
+    return;
+  }
   const { phase, language, languages = [], text, problem, action, pinned = false } = view;
   $("language-name").textContent = t.text(languageName(language));
   $("language").setAttribute("aria-expanded", String(menuOpen));
@@ -36,7 +41,9 @@ export function drawCard(view, { menuOpen = false } = {}) {
 
   $("loading").hidden = phase !== "loading";
   $("text").hidden = phase !== "done";
-  $("text").textContent = phase === "done" ? text : "";
+  $("text").lang = language;
+  const content = phase === "done" ? text : "";
+  if ($("text").textContent !== content) $("text").textContent = content;
   $("problem").hidden = phase !== "error";
   $("problem-text").textContent = phase === "error" ? t.text(problem) : "";
   $("foot").hidden = phase === "loading";

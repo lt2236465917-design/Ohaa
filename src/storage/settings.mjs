@@ -1,5 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
 import { hotkeySettings } from "../hotkeys/settings.mjs";
 import { alternatives, findLocale, LOCALES, LocalizedError, msg, problemOf, SYSTEM_LOCALE } from "../i18n/index.mjs";
 import { languageName, parseLanguage, LANGUAGES as TARGET_LANGUAGES } from "../languages.mjs";
@@ -23,6 +22,7 @@ import {
 } from "../server/providers/index.mjs";
 import { OUTPUT_SCRIPTS } from "../server/tasks/dictate/index.mjs";
 import { DEFAULT_THEME, findTheme, THEMES } from "../themes/index.mjs";
+import { writeAtomic } from "./atomic-file.mjs";
 
 // 用户能改的几项设置，存在数据目录的 settings.json 里。
 // 取值的顺序：环境变量（只管这一次运行）优先于文件，文件优先于默认值。key 不在这里，它单独加密保存。
@@ -351,6 +351,12 @@ function parseValue(name, value, where) {
     if (typeof text !== "string") throw new LocalizedError(msg("settings.notText"));
     return SETTINGS[name].parse(text);
   } catch (error) {
+    // 地址或请求参数可能误含凭据，报错只指明哪一项、哪里不合规。
+    if (["customUrl", "lookup.customUrl", "customParams", "lookup.customParams"].includes(name)) {
+      throw new LocalizedError(msg("settings.invalidConnection", { where, reason: problemOf(error) }), {
+        cause: error,
+      });
+    }
     throw new LocalizedError(
       msg("settings.invalid", { where, value: JSON.stringify(value), reason: problemOf(error) }),
       {
@@ -367,7 +373,14 @@ function readFile(file) {
     // 开头的 BOM 去掉再读：Windows PowerShell 5.1 的 Set-Content -Encoding utf8、老版记事本存出来的都带，JSON.parse 不认
     stored = JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, ""));
   } catch (error) {
-    throw new LocalizedError(msg("settings.unreadable", { file, reason: error.message }), { cause: error });
+    // SyntaxError 可能带有文件片段。只转述能定位问题的行列号。
+    const at = error instanceof SyntaxError && error.message.match(/\(line (\d+) column (\d+)\)/);
+    const reason = at
+      ? msg("settings.jsonPosition", { line: at[1], column: at[2] })
+      : error instanceof SyntaxError
+        ? msg("settings.jsonInvalid")
+        : error.message;
+    throw new LocalizedError(msg("settings.unreadable", { file, reason }), { cause: error });
   }
   if (stored === null || typeof stored !== "object" || Array.isArray(stored)) {
     throw new LocalizedError(msg("settings.notObject", { file }));
@@ -376,8 +389,7 @@ function readFile(file) {
 }
 
 function writeFile(file, stored) {
-  mkdirSync(dirname(file), { recursive: true });
-  writeFileSync(file, `${JSON.stringify(stored, null, 2)}\n`);
+  writeAtomic(file, `${JSON.stringify(stored, null, 2)}\n`);
 }
 
 /** 这一项现在被哪个环境变量盖着（新名字优先于改名前的）；没有就是 null */
@@ -440,19 +452,33 @@ function checkValue(name, value, settings) {
  * @returns {{ value: string, warnings: object[] }} 规整后的值，和能存但要提醒的话
  */
 export function saveSetting(file, name, value) {
-  const current = settingName(name);
-  const parsed = parseValue(current, value, current);
-  // 和别的项比的那份设置是换上新值以后的：文件里这一项原来写坏了，正是要用这一下改回来
-  const next = { ...readFile(file), [current]: SETTINGS[current].store?.(parsed) ?? parsed };
-  const warnings = SETTINGS[current].check ? checkValue(current, parsed, resolveFrom(next, { file, env: {} })) : [];
+  return saveSettings(file, { [name]: value })[name];
+}
+
+/** 先校验整组设置，再一次换上。模式、厂商、模型和地址不能只存下一半。 */
+export function saveSettings(file, changes) {
+  const next = readFile(file);
+  const entries = Object.entries(changes).map(([name, value]) => {
+    const current = settingName(name);
+    const parsed = parseValue(current, value, current);
+    next[current] = SETTINGS[current].store?.(parsed) ?? parsed;
+    return { name, current, parsed };
+  });
+  const result = {};
+  for (const { name, current, parsed } of entries) {
+    const warnings = SETTINGS[current].check ? checkValue(current, parsed, resolveFrom(next, { file, env: {} })) : [];
+    result[name] = { value: parsed, warnings };
+  }
   writeFile(file, next);
-  return { value: parsed, warnings };
+  return result;
 }
 
 /** 取消一项设置，让它回到默认值。name 可以是改名之前的 */
 export function unsetSetting(file, name) {
   const current = settingName(name);
   const { [current]: _removed, ...rest } = readFile(file);
+  // 默认快捷键可能已被另一个动作使用。还原也需通过组合检查，保留原先可用的绑定。
+  if (SETTINGS[current].check) checkValue(current, SETTINGS[current].default, resolveFrom(rest, { file, env: {} }));
   writeFile(file, rest);
 }
 

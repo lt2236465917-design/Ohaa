@@ -165,6 +165,14 @@ export function CommandMenu({
                 <span>{t("home.copyLast")}</span>
               </Command.Item>
               <Command.Item
+                value={t("delivery.historyOnly")}
+                onSelect={() => closeAndRun(() => onNavigate("history", { outcome: "unconfirmed" }))}
+                className={ITEM_CLASS}
+              >
+                <Clipboard className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>{t("delivery.historyOnly")}</span>
+              </Command.Item>
+              <Command.Item
                 value={t("history.issues")}
                 onSelect={() => closeAndRun(() => onNavigate("history", { outcome: "issues" }))}
                 className={ITEM_CLASS}

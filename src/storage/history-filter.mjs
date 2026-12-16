@@ -11,9 +11,26 @@ export function dayRange(day) {
 }
 
 export const HISTORY_PAGE_SIZE = 40;
-export const OUTCOMES = ["all", "issues", "rerun", "text"];
+export const OUTCOMES = ["all", "issues", "rerun", "text", "unconfirmed"];
+
+// 未出字也可能是主动拦截。只接受约定的结果码，保留原来的空结果筛选和旧记录的显示。
+const EMPTY_NOTICES = new Map([
+  ["transcript_empty", "delivery.unrecognized"],
+  ["polisher_no_content", "delivery.polisherNoContent"],
+  ["polisher_empty", "delivery.polisherEmpty"],
+  ["cleaned_empty", "delivery.cleanedEmpty"],
+  ["transcript_suspect", "delivery.suspect"],
+]);
+
+export function emptyNoticeKey(reason) {
+  return EMPTY_NOTICES.get(reason) ?? null;
+}
 
 export function historyFilter({ query, kinds, day, outcome = "all" } = {}) {
+  if (query != null && typeof query !== "string") throw new TypeError("Invalid history query");
+  if (kinds != null && (!Array.isArray(kinds) || kinds.some((kind) => typeof kind !== "string"))) {
+    throw new TypeError("Invalid history kinds");
+  }
   if (!OUTCOMES.includes(outcome)) throw new TypeError("Invalid history outcome");
   return { query, kinds, outcome, ...dayRange(day) };
 }

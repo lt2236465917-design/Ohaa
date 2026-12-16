@@ -7,6 +7,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  truncateSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -431,6 +432,13 @@ function haveModel(id = "qwen3-asr-0.6b-q8") {
   const model = findModel(id);
   const where = join(paths.modelsDir, id);
   mkdirSync(where, { recursive: true });
+  // 安装状态同时核对文件和收据。用空洞文件模拟有效尺寸，不下载模型。
+  for (const file of Object.values(model.files)) {
+    const target = join(where, file.path);
+    mkdirSync(dirname(target), { recursive: true });
+    writeFileSync(target, "");
+    truncateSync(target, file.size);
+  }
   const files = Object.fromEntries(Object.values(model.files).map((file) => [file.path, file.sha256]));
   writeFileSync(join(where, ".complete.json"), JSON.stringify({ id, revision: model.origin.revision, files }));
 }

@@ -68,10 +68,24 @@ export function SelectTrigger({ className, children, ...props }) {
   );
 }
 
+// Radix 将背景从辅助技术树隐藏。弹层打开期间也让原页面和父弹窗退出键盘导航。
+// 关闭时同步解除，触发按钮才可以接回焦点。未打开时的离屏选项不能影响页面。
+function isolateMenu(node) {
+  if (!node?.isConnected) return;
+  const background = [...document.querySelectorAll('.workspace, [role="dialog"]')].filter(
+    (element) => !element.inert && !element.contains(node),
+  );
+  for (const element of background) element.inert = true;
+  return () => {
+    for (const element of background) element.inert = false;
+  };
+}
+
 export function SelectContent({ className, children, ...props }) {
   return (
     <SelectPrimitive.Portal>
       <SelectPrimitive.Content
+        ref={isolateMenu}
         className={cn(
           "z-[80] max-h-72 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg",
           className,
@@ -104,11 +118,11 @@ export function SelectItem({ className, children, ...props }) {
 }
 
 /** 设置里的下拉：选项是 [值, 文案]。当前值不在列表里时补一行，免得控件空着。 */
-export function ChoiceSelect({ id, value, onValueChange, options, label, disabled, className }) {
+export function ChoiceSelect({ id, value, onValueChange, options, label, disabled, className, ...trigger }) {
   const list = options.some(([optionValue]) => optionValue === value) ? options : [[value, value], ...options];
   return (
     <Select value={value} onValueChange={onValueChange} disabled={disabled}>
-      <SelectTrigger id={id} aria-label={label} className={className}>
+      <SelectTrigger id={id} aria-label={label} className={className} {...trigger}>
         <SelectValue />
       </SelectTrigger>
       <SelectContent>

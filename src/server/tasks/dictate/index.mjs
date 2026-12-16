@@ -1,5 +1,5 @@
 import { Converter } from "opencc-js/cn2t";
-import { textFromModelOutput } from "./output.mjs";
+import { protectMeaning, textFromModelOutput } from "./output.mjs";
 import { polishInput, polishPromptWith } from "./polish-prompt.mjs";
 import { NO_SPEECH_MARK, nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
 import { windowHints } from "./window-context.mjs";
@@ -16,9 +16,20 @@ const CLEAR_SHORT_INPUT =
 const FILLER = /^(?:Uh+|Um+|Hm+|Ah+|Er+|Eh+|Oh+|Na+|Ha+|None|Null)$/i;
 const SHORT_PUNCTUATION = /[。！？!?]$/u;
 
+// 已成形的单个数字、版本号或有明确拼写依据的名称。问号、整句和词典中另有写法的交给整理。
+function literal(transcript, vocabulary, candidate) {
+  const word = transcript.trim().replace(/。$/u, "");
+  if (!word || word.length > 32 || FILLER.test(word)) return false;
+  if (/^(?:[+-]?\d+(?:\.\d+)?%?|v\d+(?:\.\d+){1,4})$/u.test(word)) return true;
+  if (!/^[a-zA-Z][a-zA-Z0-9]{1,31}$/u.test(word)) return false;
+  const known = vocabulary.find((term) => term.toLowerCase() === word.toLowerCase());
+  if (known) return known === word;
+  return /[a-z][A-Z]/u.test(word) || (candidate?.risk === "split_compound" && candidate.selection === "second");
+}
+
 function finishPolish(output, transcript = "") {
   const text = textFromModelOutput(output, transcript);
-  if (text) return done(text);
+  if (text) return done(protectMeaning(transcript, text));
   const raw = transcript.trim();
   if (!raw) return { ...done(""), reason: "transcript_empty" };
   const short = raw.replace(SHORT_PUNCTUATION, "");
@@ -39,6 +50,7 @@ const NATIVE = Object.freeze({
 const POLISH = Object.freeze({
   system: (terms) => polishPromptWith(terms),
   input: polishInput,
+  literal,
   finish: finishPolish,
 });
 
@@ -88,26 +100,35 @@ export const dictate = Object.freeze({
   parameters: Object.freeze([]),
   steps: Object.freeze(["native", "polish", "transcribe"]),
   /** 不认识的字形抛错：服务端报成协议错误，不悄悄按简体做 */
-  bind({ output_script: script = "simplified", window_context: context } = {}) {
+  bind({ output_script: script = "simplified", window_context: context } = {}, allowContext = () => true) {
     if (!Object.hasOwn(SCRIPTS, script)) {
       throw new Error(`output_script 要是 ${OUTPUT_SCRIPTS.join(" / ")} 之一，现在是 ${JSON.stringify(script)}`);
     }
-    const hints = windowHints(context);
-    const task = hints
-      ? {
+    const convert = script === "simplified" ? null : converterOf(script);
+    const task = convert
+      ? Object.freeze({
           ...DICTATION,
-          contextTerms: hints.terms,
-          native: { ...NATIVE, reminder: hints.reference + TASK_REMINDER },
-          polish: { ...POLISH, input: (transcript) => hints.reference + polishInput(transcript) },
-        }
+          native: converted(NATIVE, convert),
+          polish: converted(POLISH, convert),
+          transcribe: converted(TRANSCRIBE, convert),
+        })
       : DICTATION;
-    if (script === "simplified") return task;
-    const convert = converterOf(script);
+    const hints = context && allowContext() ? windowHints(context) : null;
+    if (!hints) return task;
+    // 不把摘录提前拼进请求。转码、转写期间都可能关闭看屏听写或进入安全输入。
+    const reference = () => (allowContext() ? hints.reference : "");
     return Object.freeze({
       ...task,
-      native: converted(task.native, convert),
-      polish: converted(task.polish, convert),
-      transcribe: converted(TRANSCRIBE, convert),
+      get contextTerms() {
+        return allowContext() ? hints.terms : undefined;
+      },
+      native: {
+        ...task.native,
+        get reminder() {
+          return reference() + TASK_REMINDER;
+        },
+      },
+      polish: { ...task.polish, input: (transcript) => reference() + polishInput(transcript) },
     });
   },
 });

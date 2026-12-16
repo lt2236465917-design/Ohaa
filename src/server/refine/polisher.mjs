@@ -34,8 +34,13 @@ export function createPolisher({
 }) {
   const described = (error) => toModelError(error, { provider: endpoint, apiKey, classify });
   const metered = createMeter({ provider: endpoint, log, onCall });
-  const withTimeout = (signal) => {
-    const timeout = AbortSignal.timeout(timeoutMs);
+  const withTimeout = (signal, deadline) => {
+    signal?.throwIfAborted();
+    // 沿用这段录音的剩余时间，给失败通知和找回原文留出回程。过期时不再发起计费请求。
+    const remaining =
+      deadline == null ? timeoutMs : Math.min(timeoutMs, Math.floor(deadline - performance.now() - 150));
+    if (remaining <= 0) throw new DOMException("Deadline exceeded", "TimeoutError");
+    const timeout = AbortSignal.timeout(remaining);
     return signal ? AbortSignal.any([signal, timeout]) : timeout;
   };
 
@@ -51,12 +56,12 @@ export function createPolisher({
 
     /**
      * @param {string} transcript 转出来的原文
-     * @param {{ task: object, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[] }} options
+     * @param {{ task: object, signal?: AbortSignal, audioId?: string, vocabulary?: readonly string[], deadline?: number }} options
      *   task：这一次的任务；vocabulary：用户词典，按先后（按大模型提示词的上限挑好，交给任务写进系统提示词）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品；原文是空的、
      *   或者模型判断没有要输入的内容时 text 是空字符串
      */
-    async polish(transcript, { task, signal, audioId = null, vocabulary = [] }) {
+    async polish(transcript, { task, signal, audioId = null, vocabulary = [], deadline }) {
       // 没转出字（静音、只有噪声）就不必花这一次请求
       if (transcript.trim() === "") return { text: "", source: null };
       const terms = fitTerms(vocabulary, PROMPT_VOCABULARY);
@@ -64,14 +69,15 @@ export function createPolisher({
         log.info("vocabulary_fitted", { audio_id: audioId, hop: "polish", sent: terms.length, of: vocabulary.length });
       }
       try {
+        const requestSignal = withTimeout(signal, deadline);
         const reply = await metered("dictation", audioId, () =>
           client.complete({
             system: task.polish.system(terms),
             user: task.polish.input(transcript),
-            signal: withTimeout(signal),
+            signal: requestSignal,
           }),
         );
-        signal?.throwIfAborted();
+        requestSignal.throwIfAborted();
         if (reply.problem) throw new LocalizedError(reply.problem);
         return task.polish.finish(reply.text ?? "", transcript);
       } catch (error) {

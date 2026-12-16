@@ -74,6 +74,9 @@ private func seenBefore(_ key: EventKey) -> Bool {
     return false
 }
 
+// 只计数，不保留任何键值。用户已做下一次操作时，不能把他的复制认成模拟复制。
+private(set) var inputRevision: UInt64 = 0
+
 /// 一个键盘事件交给匹配器，报它说的事件，按需开关吞键 tap。返回吞不吞
 private func feed(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if suspended || event.getIntegerValueField(.eventSourceUserData) == ourEventTag { return false }
@@ -104,6 +107,8 @@ private func feed(_ type: CGEventType, _ event: CGEvent) -> Bool {
     } else {
         outcome = matcher.onKey(code, down: down, timeMs: time)
     }
+    // 按下听写结束键属于本次操作。只有实际传给前台应用的输入才让目标失效。
+    if type == .keyDown && !outcome.swallow { inputRevision &+= 1 }
     for event in outcome.events { emit(event.json) }
     settleSwallowTap()
     // 修饰键一律不吞（匹配器也不会说吞）
@@ -193,6 +198,7 @@ private let onSwallowEvent: CGEventTapCallBack = { _, type, event, _ in
     case .leftMouseDown:
         guard capturing else { return pass }
         guard let region = regionAt(event.location) else {
+            inputRevision &+= 1
             // 划词卡片要"点别处收起"：块外按下报一次 outside，这一下照常放行
             if reportOutside { emit(["event": "click", "id": "outside"]) }
             return pass

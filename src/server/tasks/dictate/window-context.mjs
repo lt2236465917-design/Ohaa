@@ -1,3 +1,5 @@
+import { sensitiveText } from "../../../vocabulary/discover.mjs";
+
 // 窗口原文只留在本次任务里。听音频 / 润色模型接收引用文本，纯转写模型只接收少量词汇。
 const MAX_UNITS = 2400;
 const segmenter = new Intl.Segmenter("zh", { granularity: "word" });
@@ -7,9 +9,16 @@ const STOP = new Set(
   ),
 );
 
-export function windowHints(value) {
-  if (typeof value !== "string") return null;
+// 敏感标签和对应内容可能分属不同的可见节点，整次略过。主进程在返回页面前
+// 先筛一次，服务端也独立把关，避免旧客户端直接把同样的摘录交给模型。
+export function screenReference(value) {
+  if (typeof value !== "string") return "";
   const text = value.slice(0, MAX_UNITS).trim();
+  return sensitiveText(text) ? "" : text;
+}
+
+export function windowHints(value) {
+  const text = screenReference(value);
   if (!text) return null;
   const candidates = new Map();
   for (const { segment, isWordLike } of segmenter.segment(text)) {

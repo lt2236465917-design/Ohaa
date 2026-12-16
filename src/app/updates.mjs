@@ -30,6 +30,7 @@ export function relevantFailure(progress, current, now = new Date()) {
  * @param {() => { on: (event: string, listener: (code: number | null) => void) => void }} options.launch
  *   起更新进程（交回子进程，退出时报一声）。起不来就抛
  * @param {() => void} options.onChange 要显示的东西变了：让窗口、菜单栏重画
+ * @param {() => boolean} [options.manualOnly] 本地识别时只在用户主动检查时联网
  * @param {string} options.logFile 更新进程说的话记在哪：它没留下记录就退出时，告诉用户去哪看
  */
 export function createAppUpdates({
@@ -40,6 +41,7 @@ export function createAppUpdates({
   log,
   logFile,
   beta = false,
+  manualOnly = () => false,
   now = () => new Date(),
   every = setInterval,
   stopEvery = clearInterval,
@@ -50,6 +52,7 @@ export function createAppUpdates({
       describe,
       check: async () => describe(),
       afterLaunch: () => false,
+      dispose() {},
       start: () => {
         throw new LocalizedError(msg("preferences.update.beta"));
       },
@@ -67,6 +70,10 @@ export function createAppUpdates({
   /** 这次启动前刚由 App 更新好的版本：设置里说一句"已更新到" */
   let justUpdated = null;
   let watcher = null;
+  let quietTimer = null;
+  let disposed = false;
+  let revision = 0;
+  let checkedManually = false;
 
   /**
    * update.json 里现在记着的（中断的算没完成）。读不了（权限、被占着）不能拖垮 App：
@@ -92,6 +99,7 @@ export function createAppUpdates({
     else if (relevantFailure(recorded, version, now())) progress = recorded;
     return {
       fromSource: updates.self === null,
+      ...(manualOnly() && !checkedManually ? { manualOnly: true } : {}),
       current: version,
       latest: check?.latest ?? null,
       checkedAt: check?.checkedAt ?? null,
@@ -108,25 +116,32 @@ export function createAppUpdates({
 
   /** 有没有新版本。force：用户点了检查，真去问；不然按共用的记录，一天最多问一次 */
   async function refresh({ force = false } = {}) {
-    if (updates.self === null) return;
+    if (disposed || checking || updates.self === null) return;
+    const current = ++revision;
     checking = force;
     if (force) onChange();
     try {
-      check = await updates.check({ force });
+      const result = await updates.check({ force, cacheOnly: !force && manualOnly() });
+      if (current !== revision) return;
+      check = result;
+      if (force) checkedManually = !check.problem;
       checkProblem = force ? check.problem : null;
     } catch (error) {
+      if (current !== revision) return;
       // 读不了家目录里的记录这类：顺带的检查不打扰人，记下来；用户点的照实说
       log.warn("update_check_failed", { error: String(error?.message ?? error) });
       if (force) checkProblem = problemOf(error);
     } finally {
-      checking = false;
-      onChange();
+      if (current === revision) {
+        checking = false;
+        onChange();
+      }
     }
   }
 
   /** 更新进行中盯着 update.json：有变化就重画；做完了（没把这个 App 换掉的情形）停下、按新的记录再看一次有没有新版本 */
   function watch() {
-    if (watcher !== null) return;
+    if (disposed || watcher !== null) return;
     let last = JSON.stringify(recordedProgress());
     watcher = every(() => {
       const seen = recordedProgress();
@@ -173,8 +188,16 @@ export function createAppUpdates({
       }
       if (recorded?.state === "running") watch();
       refresh().catch(() => {});
-      every(() => refresh().catch(() => {}), QUIET_CHECK_EVERY_MS);
+      quietTimer ??= every(() => refresh().catch(() => {}), QUIET_CHECK_EVERY_MS);
       return announce;
+    },
+
+    dispose() {
+      disposed = true;
+      revision++;
+      if (watcher !== null) stopEvery(watcher);
+      if (quietTimer !== null) stopEvery(quietTimer);
+      watcher = quietTimer = null;
     },
 
     /** 开始更新：另起一个进程去做。已经在更新了（命令行或者刚才点过）就不再起 */

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { LANGUAGES } from "../../languages.mjs";
 import { floatAboveAll, floatingWindowOptions, showAboveAll } from "../on-top.mjs";
 import { placeCard } from "./place.mjs";
 
@@ -15,6 +16,39 @@ const CARD_WIDTH = 384;
 const INITIAL_HEIGHT = 640;
 /** 小帮手截了 10 分钟没人说松开会自己松开（防父进程出岔子）。卡片固定着可以一直开着，隔一会儿再说一遍 */
 const CAPTURE_REFRESH_MS = 5 * 60_000;
+const REGIONS = new Set([
+  "card",
+  "language",
+  "pin",
+  "close",
+  "copy",
+  "keys",
+  "retry",
+  ...LANGUAGES.map(({ id }) => `pick:${id}`),
+]);
+
+function validLayout({ height, regions }) {
+  return (
+    Number.isFinite(height) &&
+    height > 0 &&
+    height <= INITIAL_HEIGHT &&
+    Array.isArray(regions) &&
+    regions.length > 0 &&
+    regions.length <= REGIONS.size &&
+    regions.at(-1)?.id === "card" &&
+    regions.every(
+      (r) =>
+        REGIONS.has(r?.id) &&
+        [r.x, r.y, r.width, r.height].every(Number.isFinite) &&
+        r.width > 0 &&
+        r.height > 0 &&
+        r.x >= PAD - 1 &&
+        r.y >= PAD - 1 &&
+        r.x + r.width <= CARD_WIDTH + PAD + 1 &&
+        r.y + r.height <= height + PAD + 1,
+    )
+  );
+}
 
 /**
  * @param {object} options
@@ -25,7 +59,7 @@ const CAPTURE_REFRESH_MS = 5 * 60_000;
  * @param {object} options.webPreferences
  * @param {boolean} options.windows 是不是 Windows（坐标换算）
  * @param {(regions: object[] | null) => void} options.capture 让小帮手截这几块（屏幕坐标、小帮手那一套）；null 是不截了
- * @param {(action: string) => void} options.onAct 卡片上点了什么（controller.mjs 的 act）
+ * @param {(action: string) => Promise<boolean> | boolean | void} options.onAct 卡片上点了什么（controller.mjs 的 act）
  * @param {() => void} options.onGone 页面崩了（开着的那一张该收起）
  * @param {{ info: Function, warn: Function, error: Function }} options.log
  */
@@ -59,7 +93,6 @@ export function createCardWindow({
   window.setIgnoreMouseEvents(true, { forward: true });
   // 同悬浮条：浮在一切之上，露出来时再顶一次（app/on-top.mjs）
   floatAboveAll(window, { mac: !windows });
-  window.loadFile(join(sourceDir, "renderer", "lookup", "card.html"));
 
   /** 这一张卡片摆在哪：选区的框（DIP），不知道选区时是按下那一刻的鼠标位置；没开着是 null */
   let anchor = null;
@@ -68,9 +101,13 @@ export function createCardWindow({
   let refreshTimer = null;
   /** 最近一次交给小帮手的几块（屏幕坐标），隔一会儿重说一遍用 */
   let captured = null;
+  let latest = null;
+  let revision = 0;
+  let copying = null;
+  let lastReload = 0;
 
   const send = (channel, payload) => {
-    if (!window.isDestroyed()) window.webContents.send(channel, payload);
+    if (!window.isDestroyed() && !window.webContents.isDestroyed()) window.webContents.send(channel, payload);
   };
 
   /** 小帮手给的选区框 → DIP：Windows 上是物理像素 */
@@ -78,8 +115,13 @@ export function createCardWindow({
   /** 窗口里的一块 → 小帮手的屏幕坐标 */
   function toScreen({ id, x, y, width, height }) {
     const origin = window.getBounds();
-    const rect = { x: origin.x + x, y: origin.y + y, width, height };
-    return { id, ...(windows ? screen.dipToScreenRect(window, rect) : rect) };
+    const rect = {
+      x: origin.x + Math.round(x * size.zoom),
+      y: origin.y + Math.round(y * size.zoom),
+      width: Math.ceil(width * size.zoom),
+      height: Math.ceil(height * size.zoom),
+    };
+    return { id: `${revision}.${id}`, ...(windows ? screen.dipToScreenRect(window, rect) : rect) };
   }
 
   /** 按选区和卡片的大小摆窗口；第一次摆好才露出来（免得先在旧位置闪一下） */
@@ -90,10 +132,10 @@ export function createCardWindow({
       : screen.getDisplayNearestPoint(anchor.pointer);
     const spot = placeCard({ selection: anchor.selection, pointer: anchor.pointer, size, workArea: display.workArea });
     window.setBounds({
-      x: Math.round(spot.x - PAD),
-      y: Math.round(spot.y - PAD),
-      width: CARD_WIDTH + 2 * PAD,
-      height: Math.ceil(size.height + 2 * PAD),
+      x: Math.round(spot.x - PAD * size.zoom),
+      y: Math.round(spot.y - PAD * size.zoom),
+      width: Math.ceil(size.width + 2 * PAD * size.zoom),
+      height: Math.ceil(size.height + 2 * PAD * size.zoom),
     });
     if (!window.isVisible()) showAboveAll(window);
   }
@@ -103,53 +145,82 @@ export function createCardWindow({
     refreshTimer = null;
   }
 
-  ipcMain.on("lookup:layout", (event, layout) => {
-    if (event.sender !== window.webContents || !anchor) return;
-    if (!Number.isFinite(layout?.height) || !Array.isArray(layout.regions)) {
+  function publish(view) {
+    if (!anchor || window.isDestroyed()) return;
+    latest = { ...view, revision: ++revision };
+    captured = null;
+    if (!window.webContents.isLoadingMainFrame()) send("lookup:view", latest);
+  }
+
+  function owns(event, payload) {
+    return (
+      latest &&
+      payload?.revision === revision &&
+      !window.isDestroyed() &&
+      event.sender === window.webContents &&
+      event.senderFrame === window.webContents.mainFrame
+    );
+  }
+
+  function layoutChanged(event, layout) {
+    if (!owns(event, layout)) return;
+    if (!validLayout(layout)) {
       log.error("lookup_layout_invalid", { type: typeof layout });
+      onGone();
       return;
     }
-    size = { width: CARD_WIDTH, height: layout.height };
+    const zoom = window.webContents.getZoomFactor();
+    size = { width: CARD_WIDTH * zoom, height: layout.height * zoom, zoom };
     place();
-    // 摆好以后按新的位置换算按钮；"点别处收起"要小帮手报块外的按下
     captured = layout.regions.map(toScreen);
     capture(captured);
-    if (!refreshTimer) refreshTimer = setInterval(() => captured && capture(captured), CAPTURE_REFRESH_MS);
+    if (captured && !refreshTimer) refreshTimer = setInterval(() => captured && capture(captured), CAPTURE_REFRESH_MS);
+  }
+  function scrollChanged(event, payload) {
+    if (!owns(event, payload) || typeof payload.on !== "boolean") return;
+    window.setIgnoreMouseEvents(!payload.on, { forward: true });
+  }
+  ipcMain.on("lookup:layout", layoutChanged);
+  ipcMain.on("lookup:scroll", scrollChanged);
+  window.webContents.on("did-finish-load", () => {
+    if (latest) send("lookup:view", latest);
   });
-  ipcMain.on("lookup:act", (event, action) => {
-    if (event.sender !== window.webContents || typeof action !== "string") return;
-    onAct(action);
-  });
-  // 译文长、指针停在译文上：让窗口收鼠标，滚轮才滚得动（按下照样被小帮手截着，不会抢焦点）
-  ipcMain.on("lookup:scroll", (event, on) => {
-    if (event.sender !== window.webContents || window.isDestroyed()) return;
-    window.setIgnoreMouseEvents(!on, { forward: true });
-  });
-  // 页面崩了不重新加载的话，之后每次划词都等不到它报位置，卡片永远出不来，模型却照调、历史照记
   window.webContents.on("render-process-gone", (_event, details) => {
     log.error("lookup_card_gone", { reason: details.reason });
-    capture(null);
     onGone();
-    if (!window.isDestroyed()) window.webContents.reload();
+    if (window.isDestroyed() || details.reason === "clean-exit" || Date.now() - lastReload < 10_000) return;
+    lastReload = Date.now();
+    window.webContents.reload();
   });
+  window.on("closed", () => {
+    ipcMain.removeListener("lookup:layout", layoutChanged);
+    ipcMain.removeListener("lookup:scroll", scrollChanged);
+    stopRefresh();
+    onGone();
+  });
+  window.loadFile(join(sourceDir, "renderer", "lookup", "card.html"));
 
   return {
+    // 等选区时也接收取消和外部点击，不截走任何鼠标区域。
+    selecting: (on) => capture(on ? [] : null),
     /**
      * 开一张卡片
      * @param {object} view controller.mjs 的样子
      * @param {{ rect: { x: number, y: number, width: number, height: number } | null }} where 选区的框（小帮手的屏幕坐标）
      */
     show(view, { rect }) {
-      anchor = { selection: rect ? toDip(rect) : null, pointer: screen.getCursorScreenPoint() };
+      if (window.isDestroyed()) return onGone();
+      const valid =
+        rect && [rect.x, rect.y, rect.width, rect.height].every(Number.isFinite) && rect.width >= 0 && rect.height >= 0;
+      anchor = { selection: valid ? toDip(rect) : null, pointer: screen.getCursorScreenPoint() };
       size = null;
       window.setIgnoreMouseEvents(true, { forward: true });
-      send("lookup:view", view);
+      publish(view);
     },
-    update(view) {
-      send("lookup:view", view);
-    },
+    update: publish,
     hide() {
       anchor = null;
+      latest = null;
       size = null;
       captured = null;
       stopRefresh();
@@ -164,9 +235,24 @@ export function createCardWindow({
     localeChanged(locale) {
       send("locale:changed", locale);
     },
-    /** 小帮手截到卡片上的一下点击：交给页面（展开语言、选一项这类只在页面里的事它自己办，别的再报 lookup:act） */
-    click(id) {
-      send("lookup:click", id);
+    /** 只接受小帮手从当前画面截到的点击。页面负责选单和反馈，没有复制或发起翻译的权限。 */
+    async click(token) {
+      if (!latest || !captured?.some((r) => r.id === token)) return;
+      const id = token.slice(token.indexOf(".") + 1);
+      if (id === "language" || id === "card" || id.startsWith("pick:")) {
+        send("lookup:click", { revision, id });
+        if (!id.startsWith("pick:")) return;
+      }
+      if (id !== "copy") return onAct(id);
+      if (copying === revision) return;
+      const source = revision;
+      copying = source;
+      try {
+        const copied = (await onAct(id)) === true;
+        if (latest && source === revision) send("lookup:click", { revision, id, copied });
+      } finally {
+        if (copying === source) copying = null;
+      }
     },
     destroy() {
       stopRefresh();

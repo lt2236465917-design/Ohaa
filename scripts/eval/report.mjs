@@ -25,6 +25,29 @@ const fmt = (k, v) =>
 const table = (head, rows) =>
   `<div><table><thead><tr>${head.map((x) => `<th>${htmlEscape(x)}</th>`).join("")}</tr></thead><tbody>${rows.map((row) => `<tr>${row.map((x) => `<td>${htmlEscape(x)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
 const display = (r) => (r.error ? "（失败）" : r.text || "（空白）");
+export function evaluateRuns({ data, runs, ids, labels, judgments, key, strict = true }) {
+  if (!runs.length || runs.some((r) => r.stage !== runs[0].stage)) throw Error("请只比较相同阶段的结果");
+  const legacyLabels =
+    strict && runs[0].stage !== "asr"
+      ? {
+          ...labels,
+          answers: Object.fromEntries(
+            Object.entries(labels.answers).flatMap(([id, answer]) => (answer.intended ? [[id, answer.intended]] : [])),
+          ),
+        }
+      : labels;
+  if (legacyLabels !== labels) validate(data, runs[0], labels);
+  const sets = runs.map((r) => score(data, r, legacyLabels));
+  const regressions = sets[1]
+    ? sets[0].filter((r, i) => ["退步", "新增失败"].includes(change(r, sets[1][i]))).map((r) => r.id)
+    : [];
+  return {
+    legacyLabels,
+    sets,
+    regressions,
+    strict: strict ? strictReport({ data, runs, ids, labels, judgments, key, regressions, sets }) : null,
+  };
+}
 export async function present({ action, name, other, opts, data, read, save, key, path, runPath }) {
   const write = (file, html) => {
     if (opts["report-dir"]) mkdirSync(opts["report-dir"], { recursive: true, mode: 0o700 });
@@ -68,18 +91,16 @@ export async function present({ action, name, other, opts, data, read, save, key
   const labels = opts.labels ? read(opts.labels) : empty;
   const ids = action === "compare" ? [name, other] : [name];
   const runs = ids.map(load);
-  if (runs.some((r) => r.stage !== runs[0].stage)) throw Error("请只比较相同阶段的结果");
-  const legacyLabels =
-    opts.strict && runs[0].stage !== "asr"
-      ? {
-          ...labels,
-          answers: Object.fromEntries(
-            Object.entries(labels.answers).flatMap(([id, answer]) => (answer.intended ? [[id, answer.intended]] : [])),
-          ),
-        }
-      : labels;
-  if (legacyLabels !== labels) validate(data, runs[0], labels);
-  const sets = runs.map((r) => score(data, r, legacyLabels));
+  if (opts.judgments && !opts.strict) throw Error("裁决文件须配合 --strict");
+  const { legacyLabels, sets, regressions, strict } = evaluateRuns({
+    data,
+    runs,
+    ids,
+    labels,
+    key,
+    strict: Boolean(opts.strict),
+    judgments: opts.judgments ? read(opts.judgments) : null,
+  });
   const a = sets[0],
     b = sets[1],
     groups = ["全部", ...new Set(a.map((r) => r.group))];
@@ -99,20 +120,6 @@ export async function present({ action, name, other, opts, data, read, save, key
     (b ?? a)[i].missed?.join(", ") ?? "—",
   ]);
   const changed = details.filter((row) => row[2] !== "一致");
-  const regressions = details.filter((row) => ["退步", "新增失败"].includes(row[2])).map((row) => row[0]);
-  if (opts.judgments && !opts.strict) throw Error("裁决文件须配合 --strict");
-  const strict = opts.strict
-    ? strictReport({
-        data,
-        runs,
-        ids,
-        labels,
-        judgments: opts.judgments ? read(opts.judgments) : null,
-        key,
-        regressions,
-        sets,
-      })
-    : null;
   const confirmed = summary[0].confirmed;
   const title = ids.join(" → "),
     stem =
@@ -180,7 +187,7 @@ ${strict ? `${renderStrict(strict, table, htmlEscape)}\n` : ""}<details><summary
     if (confirmed < a.length) console.log("准确性仍需人工确认");
   }
   if (opts.gate) {
-    if (!b || confirmed !== a.length) throw Error("回归检查需要两份结果及全量确认的答案");
+    if (!b || !a.length || confirmed !== a.length) throw Error("回归检查需要两份非空结果及全量确认的答案");
     if (strict?.required.length) throw Error(`严格回归检查仍有 ${strict.required.length} 条待核`);
     if (regressions.length || strict?.strictRegressions.length || b.some((r) => r.error)) process.exitCode = 2;
   }

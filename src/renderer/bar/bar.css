@@ -240,6 +240,9 @@ body[data-shown="false"] .shell {
 }
 
 .control {
+  border: 0;
+  padding: 0;
+  appearance: none;
   flex: none;
   display: grid;
   place-items: center;
@@ -367,9 +370,13 @@ body[data-view="finishing"] .mid {
   display: none;
 }
 
-body[data-view="finishing"] .confirm {
+body[data-view="finishing"]:where(:not([data-original])) .confirm {
   color: var(--bar-muted);
   background: var(--bar-ghost);
+}
+
+body[data-original] .processing {
+  font-weight: var(--weight-medium);
 }
 
 body[data-view="finishing"] .processing {
@@ -490,6 +497,10 @@ body[data-view="notice"] .warning {
 }
 
 /* 确认词典：左边不要，右边要。中间那句挤在两个圆按钮之间，不占声波的位置 */
+body[data-view="learn"] .shell {
+  max-width: var(--bar-message-max);
+}
+
 body[data-view="learn"] .mid {
   display: none;
 }
@@ -501,6 +512,12 @@ body[data-view="learn"] .message {
   max-width: none;
   order: 1;
   padding: 0 var(--space-1);
+}
+
+body[data-view="learn"] .message span {
+  -webkit-line-clamp: unset;
+  text-wrap: balance;
+  text-align: center;
 }
 
 body[data-view="learn"] .warning {

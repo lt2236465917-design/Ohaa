@@ -1,5 +1,5 @@
 import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ThemeSwatches } from "@/components/theme-swatch";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, Label, Select, SelectContent, SelectItem, SelectTrigger, Switch } from "@/components/ui/form";
@@ -44,6 +44,8 @@ function recordBlocker(setup) {
 export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refresh, hotkeyEvent }) {
   const [notes, setNotes] = useState({});
   const [busy, setBusy] = useState(false);
+  const [inspection, setInspection] = useState(null);
+  const pending = useRef(new Set());
   if (!setup) return null;
   const permissions = window.ohaa.platform === "win32" ? ["microphone"] : ["microphone", "listen", "trusted"];
 
@@ -55,13 +57,36 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   }
 
   async function change(id, task, failKey, param = "reason") {
-    const result = await attempt(task);
-    noteOf(
-      id,
-      result.ok ? (result.result?.note ?? null) : t(failKey, { [param]: problemText(result.problem) }),
-      result.ok ? "" : "problem",
-    );
-    await refresh();
+    if (pending.current.has(id)) return;
+    pending.current.add(id);
+    const delay = setTimeout(() => noteOf(id, t("preferences.saving")), 300);
+    try {
+      const result = await attempt(task);
+      await refresh();
+      noteOf(
+        id,
+        result.ok ? (result.result?.note ?? null) : t(failKey, { [param]: problemText(result.problem) }),
+        result.ok ? "" : "problem",
+      );
+    } finally {
+      clearTimeout(delay);
+      pending.current.delete(id);
+    }
+  }
+
+  async function inspectPermission(name) {
+    if (pending.current.has("permissions")) return;
+    pending.current.add("permissions");
+    setInspection({ busy: true });
+    try {
+      const result = await attempt(() =>
+        name ? window.ohaa.openPrivacySettings(name) : window.ohaa.recheckPermissions({ permissionsOnly: true }),
+      );
+      await refresh();
+      setInspection({ name, failed: !result.ok, reason: problemText(result.problem) });
+    } finally {
+      pending.current.delete("permissions");
+    }
   }
 
   async function saveTranslate(next) {
@@ -89,14 +114,31 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
       (setup.update.available || setup.update.progress?.state === "failed"),
   };
 
+  const checking = permissions.some((name) => setup.permissions[name] == null);
+  const hasGap = permissions.some((name) =>
+    name === "microphone" ? setup.permissions.microphone !== "granted" : setup.permissions[name] !== true,
+  );
+  const permissionNote = !inspection
+    ? null
+    : inspection.busy
+      ? { text: t("permissions.checking") }
+      : inspection.failed
+        ? { text: inspection.reason || t("permissions.failed"), tone: "problem" }
+        : !hasGap
+          ? { text: t("onboarding.permissions.ready") }
+          : checking && setup.helper === "starting"
+            ? { text: t("permissions.checking") }
+            : { text: t(inspection.name ? "onboarding.permissions.return" : "permissions.retry") };
+  const availableLanguages = setup.translate.choices.filter((id) => !setup.translate.to.includes(id));
+
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="flex h-[min(41rem,88vh)] w-[min(100%-3rem,48rem)] flex-col overflow-hidden p-0">
+      <DialogContent className="settings-dialog flex h-[min(41rem,88vh)] w-[min(100%-3rem,48rem)] flex-col overflow-hidden p-0">
         <DialogTitle className="sr-only">{t("preferences.title")}</DialogTitle>
         <DialogDescription className="sr-only">{t("preferences.sections")}</DialogDescription>
         <Tabs orientation="vertical" value={pane} onValueChange={onPane} className="flex min-h-0 flex-1">
           <TabsList
-            className="flex w-48 shrink-0 flex-col items-stretch gap-1 border-r border-border bg-muted/45 p-3"
+            className="settings-tabs flex w-44 shrink-0 flex-col items-stretch gap-1 border-r border-border bg-muted/45 p-3"
             aria-label={t("preferences.sections")}
           >
             {PANES.map(([id, key, Icon]) => (
@@ -107,7 +149,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
               </TabsTrigger>
             ))}
           </TabsList>
-          <div key={pane} className="page-enter min-h-0 flex-1 overflow-y-auto px-6 py-5">
+          <div key={pane} className="page-enter settings-pane min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5">
             <TabsContent value="general">
               <h2 className="mb-4 text-lg font-semibold">{t("preferences.general")}</h2>
               <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.experience")}</h3>
@@ -120,6 +162,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 >
                   <Switch
                     id="live-preview"
+                    aria-describedby="summary-live-preview"
                     checked={Boolean(setup.livePreview)}
                     onCheckedChange={(value) =>
                       change("preview", () => window.ohaa.setLivePreview(value), "preferences.livePreviewFailed")
@@ -134,6 +177,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 >
                   <Switch
                     id="bar-hint"
+                    aria-describedby="summary-bar-hint"
                     checked={setup.barHint === "on"}
                     onCheckedChange={(value) =>
                       change("hint", () => window.ohaa.setBarHint(value ? "on" : "off"), "preferences.barHintFailed")
@@ -143,12 +187,12 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 <Row
                   label={t("preferences.saveRecordings")}
                   description={t("preferences.saveRecordingsDesc")}
-                  wrapDescription
                   htmlFor="save-recordings"
                   note={notes.recordings}
                 >
                   <Switch
                     id="save-recordings"
+                    aria-describedby="summary-save-recordings"
                     checked={Boolean(setup.saveRecordings)}
                     onCheckedChange={(value) =>
                       change(
@@ -164,12 +208,12 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                     label={t("preferences.windowContext")}
                     description={t("preferences.windowContextDesc")}
                     descriptionTitle={t("settings.describe.windowContext")}
-                    wrapDescription
                     htmlFor="window-context"
                     note={notes.context}
                   >
                     <Switch
                       id="window-context"
+                      aria-describedby="summary-window-context"
                       checked={Boolean(setup.windowContext)}
                       onCheckedChange={(value) =>
                         change("context", () => window.ohaa.setWindowContext(value), "preferences.windowContextFailed")
@@ -240,11 +284,18 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 blocker={recordBlocker(setup)}
                 onChanged={refresh}
                 hotkeyEvent={hotkeyEvent}
+                onPermissions={() => {
+                  onPane("permissions");
+                  requestAnimationFrame(() => document.querySelector('.settings-tabs [aria-selected="true"]')?.focus());
+                }}
               />
             </TabsContent>
             <TabsContent value="translation">
               <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
               <h3 className="mt-4 text-sm font-medium">{t("actions.translate.name")}</h3>
+              {setup.plaza?.mode === "private" && (
+                <p className="mt-1 text-xs text-muted-foreground">{t("preferences.privateTranslate")}</p>
+              )}
               <p className="mt-3 text-xs text-muted-foreground">{t("preferences.translateTo")}</p>
               <div className="settings-group mt-1">
                 {setup.translate.to.map((id, index) => (
@@ -257,6 +308,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                         <Button
                           size="sm"
                           variant="ghost"
+                          aria-label={t("preferences.makeDefault", { language: t(`languages.${id}`) })}
                           onClick={() => saveTranslate([id, ...setup.translate.to.filter((other) => other !== id)])}
                         >
                           {t("preferences.translateMakeDefault")}
@@ -273,7 +325,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                     )}
                   </div>
                 ))}
-                {setup.translate.to.length < setup.translate.max ? (
+                {setup.translate.to.length < setup.translate.max && availableLanguages.length > 0 ? (
                   <div className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
                     <Label htmlFor="translate-add">{t("preferences.translateAddRow")}</Label>
                     <Select
@@ -288,13 +340,11 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                         <span className="text-muted-foreground">{t("preferences.translateChoose")}</span>
                       </SelectTrigger>
                       <SelectContent>
-                        {setup.translate.choices
-                          .filter((id) => !setup.translate.to.includes(id))
-                          .map((id) => (
-                            <SelectItem key={id} value={id}>
-                              {t(`languages.${id}`)}
-                            </SelectItem>
-                          ))}
+                        {availableLanguages.map((id) => (
+                          <SelectItem key={id} value={id}>
+                            {t(`languages.${id}`)}
+                          </SelectItem>
+                        ))}
                       </SelectContent>
                     </Select>
                   </div>
@@ -302,6 +352,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
               </div>
               <Note note={notes.translate} />
               <h3 className="mt-6 text-sm font-medium">{t("actions.lookup.name")}</h3>
+              <p className="mt-1 text-xs text-muted-foreground">{t("preferences.lookupSeparate")}</p>
               <div className="settings-group mt-2">
                 <Row label={t("preferences.translateTo")} htmlFor="lookup-to" note={notes.lookup}>
                   <ChoiceSelect
@@ -345,10 +396,18 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                     }
                   />
                 </Row>
-                <Row label={t("preferences.localModelMemory")} htmlFor="memory" note={notes.memory}>
+                <Row
+                  label={t("preferences.localModelMemory")}
+                  htmlFor="memory"
+                  note={notes.memory}
+                  description={t(
+                    setup.local.memory.value === "resident" ? "preferences.residentDesc" : "preferences.memoryDesc",
+                  )}
+                >
                   <ChoiceSelect
                     className={SELECT_W}
                     id="memory"
+                    aria-describedby="summary-memory"
                     label={t("preferences.localModelMemory")}
                     value={setup.local.memory.value}
                     options={setup.local.memory.choices.map((id) => [id, t(`localModelMemories.${id}`)])}
@@ -431,8 +490,15 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                     </Button>
                   ) : null}
                 </Row>
-                <Row label={t("preferences.source")}>
-                  <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.openHomepage()}>
+                <Row label={t("preferences.source")} note={notes.homepage}>
+                  <Button
+                    className={BUTTON_W}
+                    variant="secondary"
+                    onClick={async () => {
+                      const result = await attempt(() => window.ohaa.openHomepage());
+                      noteOf("homepage", result.ok ? null : problemText(result.problem), "problem");
+                    }}
+                  >
                     GitHub
                   </Button>
                 </Row>
@@ -444,32 +510,48 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                 {permissions.map((name) => {
                   const [label, tone, action] = permissionText(name, setup.permissions[name], t);
                   return (
-                    <div key={name} className="flex items-center justify-between gap-4 border-b border-border/70 py-3">
-                      <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
-                      <span className="flex items-center gap-3">
-                        <span
-                          className={cn(
-                            "text-sm",
-                            tone === "problem" && "text-destructive",
-                            tone === "ok" && "text-foreground",
-                          )}
-                        >
-                          {label}
-                        </span>
-                        <Button
-                          className={BUTTON_W}
-                          variant="secondary"
-                          onClick={() => window.ohaa.openPrivacySettings(name)}
-                        >
-                          {action}
-                        </Button>
-                      </span>
+                    <div
+                      key={name}
+                      className="settings-row flex items-center justify-between gap-4 border-b border-border/70 py-3"
+                    >
+                      <div>
+                        <div className="flex flex-wrap items-baseline gap-x-3">
+                          <span className="text-sm font-medium">{t(`permissions.${name}`)}</span>
+                          <span
+                            className={cn("text-xs", tone === "problem" ? "text-destructive" : "text-muted-foreground")}
+                          >
+                            {label}
+                          </span>
+                        </div>
+                        <p className="mt-1 text-xs text-muted-foreground" id={`purpose-${name}`}>
+                          {t(name === "microphone" ? "permissions.purpose" : `onboarding.permissions.${name}`)}
+                        </p>
+                      </div>
+                      <Button
+                        className={BUTTON_W}
+                        variant={tone === "problem" ? "secondary" : "ghost"}
+                        aria-label={t("permissions.open", { name: t(`permissions.${name}`), action })}
+                        aria-describedby={`purpose-${name}`}
+                        aria-disabled={inspection?.busy}
+                        onClick={() => inspectPermission(name)}
+                      >
+                        {action}
+                      </Button>
                     </div>
                   );
                 })}
               </div>
-              <div className="mt-4 flex justify-end">
-                <Button className={BUTTON_W} variant="secondary" onClick={() => window.ohaa.recheckPermissions()}>
+              <div className="settings-row mt-4 flex items-center justify-between gap-4">
+                <div>
+                  <Note note={permissionNote} />
+                </div>
+                <Button
+                  className={BUTTON_W}
+                  variant="secondary"
+                  aria-busy={inspection?.busy}
+                  aria-disabled={inspection?.busy}
+                  onClick={() => inspectPermission()}
+                >
                   {t("preferences.recheck")}
                 </Button>
               </div>
@@ -482,15 +564,16 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
   );
 }
 
-function Row({ label, description, descriptionTitle, wrapDescription = false, htmlFor, note, children }) {
+function Row({ label, description, descriptionTitle, htmlFor, note, children }) {
   return (
     <div className="border-b border-border/70 py-3">
-      <div className="flex items-center justify-between gap-4">
+      <div className="settings-row flex items-center justify-between gap-4">
         <div className="min-w-0">
           {htmlFor ? <Label htmlFor={htmlFor}>{label}</Label> : <p className="text-sm font-medium">{label}</p>}
           {description ? (
             <p
-              className={cn("text-[length:var(--text-micro)] text-muted-foreground", !wrapDescription && "truncate")}
+              className="mt-0.5 text-xs text-muted-foreground wrap-anywhere"
+              id={htmlFor ? `summary-${htmlFor}` : undefined}
               title={descriptionTitle ?? (typeof description === "string" ? description : undefined)}
             >
               {description}
@@ -508,7 +591,11 @@ function Note({ note }) {
   if (!note?.text) return null;
   return (
     <p
-      className={cn("mt-1 truncate text-xs", note.tone === "problem" ? "text-destructive" : "text-muted-foreground")}
+      role={note.tone === "problem" ? "alert" : "status"}
+      className={cn(
+        "mt-1 text-xs wrap-anywhere",
+        note.tone === "problem" ? "text-destructive" : "text-muted-foreground",
+      )}
       title={note.text}
     >
       {note.text}

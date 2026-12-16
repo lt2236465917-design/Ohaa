@@ -11,6 +11,7 @@ package main
 import (
 	"fmt"
 	"time"
+	"unsafe"
 )
 
 const (
@@ -21,9 +22,7 @@ const (
 	modifierWait = time.Second
 	// 发了 Ctrl+C 以后最多等多久剪贴板变：应用一般几十毫秒内就写好了
 	copyWait = 400 * time.Millisecond
-	// 到点没变先回没选中，再多盯这么久：慢的应用（远程桌面、正忙的 IDE）过了点才写进剪贴板，写了就还原
-	lateCopyWait = 1500 * time.Millisecond
-	pollStep     = 15 * time.Millisecond
+	pollStep = 15 * time.Millisecond
 
 	vkC = 0x43
 )
@@ -37,11 +36,29 @@ var selectionTurn = make(chan struct{}, 1)
 
 // 在一个 goroutine 里取，取完回一条 selection。不挡着读标准输入，也不挡着钩子线程
 func handleSelection(id int) {
+	var focus windowFocus
+	var revision uint64
+	started := time.Now()
+	var generation int
+	var sequence uintptr
+	onUIThreadWait(func() {
+		focus = foregroundFocus()
+		revision = inputRevision
+		generation = captureGeneration
+		sequence = clipboardSequence()
+	})
+	// 只在钩子线程比较。取消或等修饰键时用户自己复制过，就不再发 Ctrl+C。
+	canStart := func() bool { return generation == captureGeneration && sequence == clipboardSequence() }
 	go func() {
 		selectionTurn <- struct{}{}
 		defer func() { <-selectionTurn }()
-		started := time.Now()
-		result := readSelection()
+		expired := func() bool { return time.Since(started) > 2800*time.Millisecond }
+		result := readSelection(focus, revision, expired, canStart)
+		onUIThreadWait(func() {
+			if generation != captureGeneration || inputRevision != revision || focus != foregroundFocus() || time.Since(started) > 3300*time.Millisecond {
+				result = selection{Via: result.Via, Reason: "failed"}
+			}
+		})
 		e := selectionEvent(id, result)
 		// 用了多久：父进程记日志用（选中的文字不进日志，长度、位置有没有、用时都在这一条里）
 		e["ms"] = time.Since(started).Milliseconds()
@@ -49,22 +66,34 @@ func handleSelection(id int) {
 	}()
 }
 
-func readSelection() selection {
+func readSelection(focus windowFocus, revision uint64, expired, canStart func() bool) selection {
 	if foregroundBlocksInput() {
 		// 管理员窗口：UIA 问不进去，模拟的 Ctrl+C 也会被系统悄悄拦下
 		return selection{Via: "uia", Reason: "elevated"}
 	}
-	reading, err := uiaRead(uiaTimeout)
+	if expired() || focus.focus == 0 || focus != foregroundFocus() {
+		return selection{Via: "uia", Reason: "failed"}
+	}
+	reading, err := uiaRead(uiaTimeout, false)
+	if reading.protected || focus != foregroundFocus() {
+		return selection{Via: "uia", Reason: "failed"}
+	}
 	if err == errUIATimeout {
 		// 前台应用卡住了：它也不会理模拟的 Ctrl+C，不再试
 		emit(event{"event": "error", "message": fmt.Sprintf("取选区时 UI Automation %d 毫秒没回，前台应用可能卡住了", uiaTimeout.Milliseconds())})
 		return selection{Via: "uia", Reason: "failed"}
 	}
 	if err != nil {
-		// 意料之外的失败照实报，能模拟复制的再试一次，不让这一次白按
+		// 未核实控件和密码状态时无需尝试模拟复制。
 		emit(event{"event": "error", "message": "取选区时 UI Automation 出错：" + err.Error()})
 	}
+	if err != nil || reading.runtimeID == "" || expired() {
+		return selection{Via: "uia", Reason: "failed"}
+	}
 	if reading.text != "" {
+		if !sameSelectionOwner(reading.runtimeID) {
+			return selection{Via: "uia", Reason: "failed"}
+		}
 		result := selection{Text: reading.text, Via: "uia"}
 		if rect, ok := unionRects(reading.rects); ok {
 			result.Rect = &rect
@@ -74,28 +103,55 @@ func readSelection() selection {
 	if !copyFallbackAllowed(err == nil && reading.pattern, foregroundClass()) {
 		return selection{Via: "uia", Reason: "none"}
 	}
-	return copySelection()
+	return copySelection(focus, revision, reading.runtimeID, expired, canStart)
 }
 
 // ---------- 模拟复制 ----------
 
-// 模拟复制取选区：拿不到位置。排在剪贴板的活里，回了结果以后可能还占着一会儿（等晚到的复制好还原）
-func copySelection() selection {
-	waitModifiersReleased()
+// 超时就放弃；用户之后的复制不能被当成迟到的选区。
+func copySelection(focus windowFocus, revision uint64, original string, expired, canStart func() bool) selection {
+	if !waitModifiersReleased() {
+		return selection{Via: "copy", Reason: "failed"}
+	}
 	reply := make(chan selection, 1)
-	clipboardJobs <- func() { copyInTurn(reply) }
+	clipboardJobs <- func() { copyInTurn(reply, focus, revision, original, expired, canStart) }
 	return <-reply
 }
 
-func copyInTurn(reply chan<- selection) {
+func sameSelectionOwner(original string) bool {
+	current, err := uiaRead(350*time.Millisecond, true)
+	return err == nil && !current.protected && current.runtimeID == original
+}
+
+func clipboardFrom(window uintptr) bool {
+	owner, _, _ := procGetClipboardOwner.Call()
+	if owner == 0 {
+		return false
+	}
+	var expected, actual uint32
+	procGetWindowThreadProcess.Call(window, uintptr(unsafe.Pointer(&expected)))
+	procGetWindowThreadProcess.Call(owner, uintptr(unsafe.Pointer(&actual)))
+	return expected != 0 && expected == actual
+}
+
+func copyInTurn(reply chan<- selection, focus windowFocus, revision uint64, original string, expired, canStart func() bool) {
+	if expired() || !sameSelectionOwner(original) {
+		reply <- selection{Via: "copy", Reason: "failed"}
+		return
+	}
 	var saved []clipboardEntry
 	var sequence uintptr
 	var stopped *selection
 	onUIThreadWait(func() {
+		if focus != foregroundFocus() || inputRevision != revision {
+			stopped = &selection{Via: "copy", Reason: "failed"}
+			return
+		}
 		if foregroundBlocksInput() {
 			stopped = &selection{Via: "copy", Reason: "elevated"}
 			return
 		}
+		sequence = clipboardSequence()
 		var err error
 		if saved, err = board.snapshot(); err != nil {
 			// 存不下就还原不了：不能为了取个选区把用户剪贴板里的东西换掉
@@ -103,7 +159,10 @@ func copyInTurn(reply chan<- selection) {
 			stopped = &selection{Via: "copy", Reason: "failed"}
 			return
 		}
-		sequence, _, _ = procGetClipboardSequenceNumber.Call()
+		if expired() || !canStart() || sequence == 0 || sequence != clipboardSequence() || focus != foregroundFocus() || inputRevision != revision {
+			stopped = &selection{Via: "copy", Reason: "failed"}
+			return
+		}
 		if !sendKeys([]uint16{vkControl, vkC, vkC, vkControl}, []bool{true, true, false, false}) {
 			emit(event{"event": "error", "message": "取选区：模拟 Ctrl+C 没发出去"})
 			stopped = &selection{Via: "copy", Reason: "failed"}
@@ -113,24 +172,25 @@ func copyInTurn(reply chan<- selection) {
 		reply <- *stopped
 		return
 	}
-	restore := func() {
-		if err := board.restore(saved); err != nil {
-			emit(event{"event": "error", "message": "取选区：还原不了剪贴板：" + err.Error()})
-		}
-	}
-
 	if !clipboardChanges(sequence, copyWait) {
-		// 没选中（大多数应用这时 Ctrl+C 什么都不做），或者应用不认 Ctrl+C、慢了
 		reply <- selection{Via: "copy", Reason: "none"}
-		if clipboardChanges(sequence, lateCopyWait) {
-			onUIThreadWait(restore)
-		}
 		return
 	}
+	copied := clipboardSequence()
 	var result selection
 	onUIThreadWait(func() {
+		if copied == 0 || copied != clipboardSequence() || focus != foregroundFocus() || !clipboardFrom(focus.active) || inputRevision != revision {
+			result = selection{Via: "copy", Reason: "failed"}
+			return
+		}
 		text, err := board.readText()
-		restore()
+		if clipboardSequence() != copied || focus != foregroundFocus() {
+			result = selection{Via: "copy", Reason: "failed"}
+			return
+		}
+		if restoreErr := board.restoreIfCurrent(saved, copied); restoreErr != nil {
+			emit(event{"event": "error", "message": "取选区后未能还原剪贴板"})
+		}
 		if err != nil {
 			emit(event{"event": "error", "message": "取选区：复制出来了，但读不出剪贴板：" + err.Error()})
 			result = selection{Via: "copy", Reason: "failed"}
@@ -153,8 +213,8 @@ func clipboardChanges(sequence uintptr, limit time.Duration) bool {
 	return false
 }
 
-// 等 Alt、Ctrl、Shift、Win 都松开，最多等 modifierWait；等不到也照发（用户一直按着，只能这样）
-func waitModifiersReleased() {
+// 修饰键一直按住时不发，避免发出别的快捷键。
+func waitModifiersReleased() bool {
 	modifiers := []uintptr{vkLMenu, vkRMenu, vkLControl, vkRControl, vkLShift, vkRShift, vkLWin, vkRWin}
 	for waited := time.Duration(0); waited < modifierWait; waited += pollStep {
 		held := false
@@ -165,8 +225,9 @@ func waitModifiersReleased() {
 			}
 		}
 		if !held {
-			return
+			return true
 		}
 		time.Sleep(pollStep)
 	}
+	return false
 }

@@ -95,10 +95,10 @@ body[data-phase="hidden"] .card {
   background: var(--fill-selected);
 }
 
-/* 语言选单：一格一种，四列，不用滚 */
+/* 两个较长的英文名称各占半行，16 种语言都能读全。 */
 .menu {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-1);
   padding-bottom: var(--space-1);
   border-bottom: 1px solid var(--line);
@@ -116,6 +116,18 @@ body[data-phase="hidden"] .card {
   text-overflow: ellipsis;
   border-radius: var(--radius-full);
   transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+:lang(en).menu {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+:lang(en).menu .menu-item {
+  grid-column: span 2;
+}
+
+:lang(en).menu .menu-item:nth-child(-n + 4) {
+  grid-column: span 3;
 }
 
 .menu-item:hover {
@@ -136,6 +148,10 @@ body[data-phase="hidden"] .card {
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.menu:not([hidden]) ~ .text {
+  max-height: 7rem;
 }
 
 .loading {
@@ -164,6 +180,9 @@ body[data-phase="hidden"] .card {
 
 .problem {
   display: flex;
+  max-height: 9rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
   align-items: flex-start;
   gap: var(--space-2);
   margin: 0;

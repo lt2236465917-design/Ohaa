@@ -1,14 +1,17 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { lstatSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { findModel, MODELS } from "../models/catalog.mjs";
 import { CHAT_VENDORS } from "../server/chat/vendors.mjs";
-import { describeRoute, keyVendorsOf, taskProblem } from "../server/modes.mjs";
+import { describeRoute, keyVendorsOf, taskProblem, usesLocalModel } from "../server/modes.mjs";
 import { PROVIDERS } from "../server/providers/index.mjs";
 import { findTask } from "../server/tasks/index.mjs";
 import { findVendor } from "../server/vendors.mjs";
+import { emptyNoticeKey } from "../storage/history-filter.mjs";
 import { patchSettings, resolveSettings, routeOf, SETTINGS } from "../storage/settings.mjs";
+import { emptyNotice } from "./delivery.mjs";
 import { hopsOf, needsOf } from "./model-plaza.mjs";
 
 // 历史里"换个模型重跑"：拿存下来的录音按另一条路线再跑一次，结果另存一条，记下重跑自哪条（统计不数它）。
@@ -50,14 +53,18 @@ const parametersOf = (row, settings) =>
  * 历史里一条记录的录音：记录在、录音文件也在才有。回放和重跑共用
  * @param {{ history: { get(id: string): object | null }, recordingsDir: string }} where
  * @param {string} id
- * @returns {{ row: object, file: string }}
+ * @returns {{ row: object, file: string, stamp: string }}
  */
 export function recordingOf({ history, recordingsDir }, id) {
   const row = history.get(id);
   if (row === null) throw new LocalizedError(msg("history.notFound"));
-  const file = row.audioFile === null ? null : join(recordingsDir, row.audioFile);
-  if (file === null || !existsSync(file)) throw new LocalizedError(msg("history.noRecording"));
-  return { row, file };
+  const name = row.audioFile;
+  if (!name || typeof name !== "string" || /[\\/:]/u.test(name)) throw new LocalizedError(msg("history.noRecording"));
+  const file = join(recordingsDir, name);
+  const stat = lstatSync(file, { throwIfNoEntry: false });
+  if (!stat?.isFile()) throw new LocalizedError(msg("history.noRecording"));
+  const stamp = JSON.stringify([name, stat.dev, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs]);
+  return { row, file, stamp };
 }
 
 /**
@@ -109,9 +116,30 @@ export function createRerun({
     try {
       return vocabulary();
     } catch (error) {
-      log.warn("vocabulary_unavailable", { error: String(error?.message ?? error) });
+      log.warn("vocabulary_unavailable", { error: error?.problem?.key ?? error?.name });
       return [];
     }
+  }
+
+  // 桌面只开一个确认框。确认信息只留在主进程，复用旧按钮无法再次发送。
+  let review = null;
+  let active = null;
+  const expired = () => ({ ok: false, problem: msg("rerun.changed") });
+  const cancelled = () => ({ ok: false, cancelled: true, problem: msg("rerun.cancelled") });
+
+  const canSkipVocabulary = (row) =>
+    row.kind === "dictate" && row.status === "completed" && !row.refinedText && row.emptyNotice === "delivery.suspect";
+
+  function matches(plan, id, mode, changes, current, recording) {
+    if (!plan || id !== plan.id || plan.stamp !== recording.stamp) return false;
+    if (!Object.hasOwn(plan.modes, mode) || plan.canSkipVocabulary !== canSkipVocabulary(recording.row)) return false;
+    const fields = plan.modes[mode].settings;
+    if (!fields.every(({ name, choices }) => choices.some(({ value }) => changes[name] === value))) return false;
+    if (current.mode.value !== plan.mode) return false;
+    if (mode === "local" && changes.polish.startsWith("custom/")) {
+      return current.customUrl.value === plan.url && current.customParams.value === plan.params;
+    }
+    return true;
   }
 
   return {
@@ -121,7 +149,7 @@ export function createRerun({
      * @param {string} id
      */
     options(id) {
-      const { row } = recordingOf({ history, recordingsDir }, id);
+      const { row, stamp } = recordingOf({ history, recordingsDir }, id);
       const task = taskOf(row);
       const current = settings();
       const known = state();
@@ -137,107 +165,158 @@ export function createRerun({
           return problemOf(error);
         }
       };
-      return {
+      const modes = Object.fromEntries(
+        Object.entries(CHOICES).map(([mode, fields]) => [
+          mode,
+          {
+            problem: problemOfMode(mode),
+            settings: fields.map((field) => {
+              const chosen = current[field.name].value;
+              const values = field.values.includes(chosen) ? field.values : [chosen, ...field.values];
+              return {
+                name: field.name,
+                role: field.role,
+                current: chosen,
+                choices: values.map((value) => choiceOf(mode, field, value)),
+              };
+            }),
+          },
+        ]),
+      );
+      review = {
+        reviewId: randomUUID(),
+        id,
+        stamp,
+        canSkipVocabulary: canSkipVocabulary(row),
+        modes,
         mode: current.mode.value,
-        modes: Object.fromEntries(
-          Object.entries(CHOICES).map(([mode, fields]) => [
-            mode,
-            {
-              problem: problemOfMode(mode),
-              settings: fields.map((field) => {
-                const chosen = current[field.name].value;
-                const values = field.values.includes(chosen) ? field.values : [chosen, ...field.values];
-                return {
-                  name: field.name,
-                  role: field.role,
-                  current: chosen,
-                  choices: values.map((value) => choiceOf(mode, field, value)),
-                };
-              }),
-            },
-          ]),
-        ),
+        url: current.customUrl.value,
+        params: current.customParams.value,
+      };
+      return {
+        mode: review.mode,
+        modes,
+        reviewId: review.reviewId,
+        ...(review.canSkipVocabulary ? { canSkipVocabulary: true } : {}),
+        customOrigin: review.url ? new URL(review.url).origin : null,
       };
     },
 
-    /**
-     * 按选的方式和那几项设置重跑，结果另存一条（录音还是原来那个文件）。选项这里再验一遍，不靠页面。
-     * 跑到一半失败的也存一条：已经回了话的那几跳记过账，钱要有处可查
-     * @param {{ id: string, mode: string, settings?: Record<string, string> }} request
-     * @returns {Promise<{ ok: true, id: string } | { ok: false, problem: object }>}
-     */
-    async run({ id, mode, settings: changes = {} }) {
-      let row;
-      let file;
-      let route;
-      let bound;
-      let apiKeys;
-      try {
-        ({ row, file } = recordingOf({ history, recordingsDir }, id));
-        const current = settings();
-        const foreign = Object.keys(changes).find((name) => !CHOICES[mode]?.some((field) => field.name === name));
-        if (foreign) throw new TypeError(`重跑时 ${mode} 方式换不了 ${foreign}`);
-        route = routeOf(patchSettings(current, { mode, ...changes }), mode);
-        const task = taskOf(row);
-        const [need] = needsOf(route, state());
-        const problem = taskProblem(route, task) ?? (need ? needProblem(need) : null);
-        if (problem) return { ok: false, problem };
-        bound = task.bind(parametersOf(row, current));
-        apiKeys = Object.fromEntries(keyVendorsOf(route).map(({ id: vendor }) => [vendor, keys.keyOf(vendor)?.apiKey]));
-      } catch (error) {
-        return { ok: false, problem: problemOf(error) };
-      }
+    cancel(reviewId) {
+      if (!reviewId || active?.reviewId !== reviewId) return false;
+      active.controller.abort();
+      return true;
+    },
 
-      const entry = {
-        id: uuid(),
-        kind: row.kind,
-        outputLanguage: row.outputLanguage,
-        duration: row.duration,
-        audioFile: row.audioFile,
-        // 重跑的再重跑，记的还是说出来的那一条
-        rerunOf: row.rerunOf ?? row.id,
-      };
-      const startedAt = performance.now();
-      const facts = () => ({
-        from: id,
-        to: entry.id,
-        route: describeRoute(route),
-        ms: Math.round(performance.now() - startedAt),
-      });
+    dispose() {
+      review = null;
+      active?.controller.abort();
+    },
+
+    /** 桌面请求需要来自最近一次展示的选项。内部直接调用仍校验路线和录音。 */
+    async run({ id, mode, settings: changes = {}, reviewId, skipVocabulary = false }) {
+      if (active) return { ok: false, problem: msg("rerun.busy") };
+      const plan = reviewId === undefined ? null : review;
+      if (reviewId !== undefined && (!plan || plan.reviewId !== reviewId)) return expired();
+      if (typeof skipVocabulary !== "boolean" || (skipVocabulary && !plan?.canSkipVocabulary)) return expired();
+      review = null;
+      const controller = new AbortController();
+      active = { reviewId, controller };
       try {
-        const result = await service.refineOnce({
-          route,
-          keys: apiKeys,
-          audio: readFileSync(file),
-          task: bound,
-          mimeType: "audio/webm",
-          audioId: entry.id,
-          vocabulary: vocabularyNow(),
-        });
-        history.add({
-          ...entry,
-          status: "completed",
-          refinedText: result.text,
-          sourceText: row.kind === "translate" ? result.source : null,
-          error: null,
-          createdAt: now().toISOString(),
-        });
-        log.info("history_rerun", facts());
-        return { ok: true, id: entry.id };
-      } catch (error) {
-        const problem = problemOf(error);
-        history.add({
-          ...entry,
-          status: "failed",
-          refinedText: "",
-          error: describe(problem),
-          createdAt: now().toISOString(),
-        });
-        log.warn("history_rerun_failed", { ...facts(), error: String(error?.message ?? error) });
-        return { ok: false, problem };
+        return await perform({ id, mode, changes, plan, skipVocabulary, signal: controller.signal });
       } finally {
-        changed();
+        active = null;
       }
     },
   };
+
+  async function perform({ id, mode, changes, plan, skipVocabulary, signal }) {
+    let row;
+    let audio;
+    let route;
+    let bound;
+    let apiKeys;
+    try {
+      const source = recordingOf({ history, recordingsDir }, id);
+      row = source.row;
+      if (plan && !matches(plan, id, mode, changes, settings(), source)) return expired();
+      const foreign = Object.keys(changes).find((name) => !CHOICES[mode]?.some((field) => field.name === name));
+      if (foreign) throw new TypeError(`重跑时 ${mode} 方式换不了 ${foreign}`);
+      audio = await readFile(source.file, { signal });
+      signal.throwIfAborted();
+      const current = settings();
+      const latest = recordingOf({ history, recordingsDir }, id);
+      if (source.stamp !== latest.stamp || (plan && !matches(plan, id, mode, changes, current, latest)))
+        return expired();
+      route = routeOf(patchSettings(current, { mode, ...changes }), mode);
+      if (skipVocabulary && !usesLocalModel(route)) return expired();
+      const task = taskOf(row);
+      const [need] = needsOf(route, state());
+      const problem = taskProblem(route, task) ?? (need ? needProblem(need) : null);
+      if (problem) return { ok: false, problem };
+      bound = task.bind(parametersOf(row, current));
+      apiKeys = Object.fromEntries(keyVendorsOf(route).map(({ id: vendor }) => [vendor, keys.keyOf(vendor)?.apiKey]));
+    } catch (error) {
+      return signal.aborted ? cancelled() : { ok: false, problem: problemOf(error) };
+    }
+
+    const entry = {
+      id: uuid(),
+      kind: row.kind,
+      outputLanguage: row.outputLanguage,
+      duration: row.duration,
+      audioFile: row.audioFile,
+      // 重跑的再重跑，记的还是说出来的那一条
+      rerunOf: row.rerunOf ?? row.id,
+    };
+    const startedAt = performance.now();
+    const facts = () => ({
+      from: id,
+      to: entry.id,
+      route: describeRoute(route),
+      ms: Math.round(performance.now() - startedAt),
+    });
+    let result;
+    let problem;
+    try {
+      result = await service.refineOnce({
+        route,
+        keys: apiKeys,
+        audio,
+        task: bound,
+        signal,
+        mimeType: "audio/webm",
+        audioId: entry.id,
+        // 用户明确重跑已拦截的录音时，避免把导致复述的词表再次交给同一模型。
+        vocabulary: skipVocabulary ? [] : vocabularyNow(),
+      });
+    } catch (error) {
+      if (signal.aborted) return cancelled();
+      problem = error?.problem ?? msg("rerun.interrupted");
+      log.warn("history_rerun_failed", { ...facts(), code: error?.kind ?? error?.name });
+    }
+    if (signal.aborted) return cancelled();
+    const text = result?.text?.trim() ? result.text : "";
+    try {
+      history.add({
+        ...entry,
+        status: problem ? "failed" : "completed",
+        refinedText: text,
+        sourceText: row.kind === "translate" ? (result?.source ?? null) : null,
+        error: problem ? describe(problem) : null,
+        ...(!text && emptyNoticeKey(result?.reason) ? { emptyReason: result.reason } : {}),
+        createdAt: now().toISOString(),
+      });
+      if (problem) return { ok: false, problem };
+      log.info("history_rerun", facts());
+      if (!text) return { ok: false, problem: emptyNotice(result?.reason) };
+      return { ok: true, id: entry.id };
+    } catch (error) {
+      // 不再重写一条失败记录或重发模型请求。给当前窗口一次手动复制的机会。
+      log.warn("history_rerun_not_saved", { ...facts(), code: error?.code ?? error?.name });
+      return { ok: false, problem: msg("delivery.notSaved"), ...(text ? { unsaved: text } : {}) };
+    } finally {
+      changed();
+    }
+  }
 }

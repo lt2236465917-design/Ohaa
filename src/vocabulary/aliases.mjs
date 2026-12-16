@@ -25,6 +25,20 @@ function safeToApply({ from, to }) {
   return (suffix && to.toLowerCase().endsWith(suffix.toLowerCase())) || CODE_LIKE.test(from);
 }
 
+// 只合并本人确认过的名称断词或缩写，例如 Git Hub → GitHub、P D F → PDF。
+// 词典里的词本身不触发纠错。
+const INITIALS = /^(?:[A-Z] ){1,2}[A-Z]$/;
+const joinedName = ({ from, to }) =>
+  (/^[A-Z][a-z]+ [A-Z][A-Za-z]+$/.test(from) || INITIALS.test(from)) && from.replaceAll(" ", "") === to;
+const NAME_EDGE = /[\p{Script=Han}\s，。、？！：；（）“”‘’「」《》,.!?;()]/u;
+
+// A P P L E 按字母拼读时，即便确认过 APP 也不能只合并前三个字母。
+function adjacentLetter(text, index, step) {
+  let i = index;
+  while (/[ \t]/.test(text[i])) i += step;
+  return i !== index && /[A-Za-z]/.test(text[i] ?? "") && !/[A-Za-z0-9]/.test(text[i + step] ?? "");
+}
+
 export function applyAliases(text, aliases) {
   if (!text || !aliases.length) return text;
   const grouped = new Map();
@@ -36,7 +50,9 @@ export function applyAliases(text, aliases) {
     group.push(alias);
     grouped.set(key, group);
   }
-  const candidates = [...grouped.values()].filter((group) => group.length === 1 && safeToApply(group[0]));
+  const candidates = [...grouped.values()].filter(
+    (group) => group.length === 1 && (safeToApply(group[0]) || joinedName(group[0])),
+  );
   if (!candidates.length) return text;
   const escapePattern = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replaceAll(" ", "[ \\t]+");
   const alternatives = candidates
@@ -46,5 +62,20 @@ export function applyAliases(text, aliases) {
     `(?<!${WORD_EDGE})(?<!${WORD_EDGE}\\.)(?:${alternatives.join("|")})(?!${WORD_EDGE}|\\.${WORD_EDGE})`,
     "giu",
   );
-  return text.replace(pattern, (part) => grouped.get(aliasKey(part.replace(/[ \t]+/g, " ")))?.[0]?.to ?? part);
+  return text.replace(pattern, (part, index) => {
+    const alias = grouped.get(aliasKey(part))?.[0];
+    if (!alias) return part;
+    // 大小写和空格必须完全吻合，路径、代码中的片段与连续拼读保留原文。
+    if (joinedName(alias)) {
+      const end = index + part.length;
+      if (
+        part !== alias.from ||
+        (index && !NAME_EDGE.test(text[index - 1])) ||
+        (end < text.length && !NAME_EDGE.test(text[end])) ||
+        (INITIALS.test(part) && (adjacentLetter(text, index - 1, -1) || adjacentLetter(text, end, 1)))
+      )
+        return part;
+    }
+    return alias.to;
+  });
 }

@@ -109,6 +109,7 @@ export function describeUpdate(update, t) {
       icon: "i-check",
     };
   }
+  if (update.manualOnly) return { ...view, text: t("preferences.update.manualOnly", { version: current }) };
   // 还没问到过最新版本（没网、刚装好）：只说现在的版本
   if (latest === null) return { ...view, text: `v${current}` };
   return { ...view, text: t("preferences.update.upToDate", { version: current }), tone: "ok", icon: "i-check" };

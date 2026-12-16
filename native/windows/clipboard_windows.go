@@ -107,32 +107,59 @@ func (c *clipboard) snapshot() ([]clipboardEntry, error) {
 	}
 	defer c.close()
 	var entries []clipboardEntry
+	var bitmap, dib bool
 	for format := uint32(0); ; {
 		next, _, _ := procEnumClipboardFormats.Call(uintptr(format))
 		if next == 0 {
 			break
 		}
 		format = uint32(next)
-		if isHandleFormat(format) {
+		if format == 2 { // CF_BITMAP 可从 CF_DIB / CF_DIBV5 恢复
+			bitmap = true
 			continue
+		}
+		if isHandleFormat(format) {
+			return nil, errors.New("剪贴板中有无法还原的格式")
 		}
 		handle, _, _ := procGetClipboardData.Call(uintptr(format))
 		if handle == 0 {
-			continue
+			return nil, errors.New("无法读取剪贴板格式")
 		}
-		if data, ok := globalBytes(handle); ok {
-			entries = append(entries, clipboardEntry{format, data})
+		data, ok := globalBytes(handle)
+		if !ok {
+			return nil, errors.New("无法保存剪贴板内容")
 		}
+		if format == 8 || format == 17 {
+			dib = true
+		}
+		entries = append(entries, clipboardEntry{format, data})
+	}
+	if bitmap && !dib {
+		return nil, errors.New("无法保存剪贴板图片")
 	}
 	return entries, nil
 }
 
 func (c *clipboard) restore(entries []clipboardEntry) error {
+	return c.restoreIfCurrent(entries, 0)
+}
+
+// 打开后再核对，检查和清空之间不能让另一个进程写进来。0 只供原生自检使用。
+func (c *clipboard) restoreIfCurrent(entries []clipboardEntry, expected uintptr) error {
 	if err := c.open(); err != nil {
 		return err
 	}
 	defer c.close()
-	procEmptyClipboard.Call()
+	if expected != 0 && clipboardSequence() != expected {
+		return nil
+	}
+	return c.replace(entries)
+}
+
+func (c *clipboard) replace(entries []clipboardEntry) error {
+	if ok, _, _ := procEmptyClipboard.Call(); ok == 0 {
+		return errors.New("不能还原剪贴板")
+	}
 	restored := 0
 	for _, entry := range entries {
 		if c.put(entry.format, entry.data) {
@@ -156,12 +183,24 @@ func utf16Bytes(text string) []byte {
 
 // 写入文字。transient：标上"临时的"，剪贴板历史、云同步、剪贴板管理工具都不记它（贴完马上就还回去了）
 func (c *clipboard) writeText(text string, transient bool) error {
+	return c.writeAt(text, transient, 0, nil)
+}
+
+func (c *clipboard) writeAt(text string, transient bool, expected uintptr, saved []clipboardEntry) error {
 	if err := c.open(); err != nil {
 		return err
 	}
 	defer c.close()
-	procEmptyClipboard.Call()
+	if expected != 0 && clipboardSequence() != expected {
+		return errors.New("剪贴板已变化")
+	}
+	if ok, _, _ := procEmptyClipboard.Call(); ok == 0 {
+		return errors.New("不能写入剪贴板")
+	}
 	if !c.put(cfUnicodeText, utf16Bytes(text)) {
+		if expected != 0 {
+			_ = c.replace(saved)
+		}
 		return errors.New("写不进剪贴板")
 	}
 	if transient {

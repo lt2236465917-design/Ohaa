@@ -84,7 +84,7 @@ export function createRefiner({
       try {
         await metered("cache", null, () => client.prepare({ systemPrompt: promptFor(task, vocabulary) }));
       } catch (error) {
-        log.warn("prompt_cache_failed", { provider: provider.id, error: described(error).detail.slice(0, 300) });
+        log.warn("prompt_cache_failed", { provider: provider.id, cause: described(error).kind });
       }
     },
 

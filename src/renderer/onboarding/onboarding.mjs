@@ -3,8 +3,8 @@ import { h, svg } from "../shared/dom.mjs";
 import { recordBlocker } from "../shared/hotkey-editor.mjs";
 import { localize, t } from "../shared/i18n.mjs";
 import { meterLevels, openMicrophone } from "../shared/level-meter.mjs";
-import { describeError, permissionGranted } from "../shared/setup-text.mjs";
-import { FEATURES, PERMISSIONS, permissionsOff, stepDone, stepsFor } from "./flow.mjs";
+import { describeError, permissionGranted, permissionText } from "../shared/setup-text.mjs";
+import { engineReady, FEATURES, PERMISSIONS, permissionsOff, stepDone, stepsFor } from "./flow.mjs";
 import { actionOfChord, createGesture, helperPassed } from "./key-check.mjs";
 import { createScene, PLAY_MS } from "./scene.mjs";
 
@@ -27,10 +27,32 @@ let step = null;
 /** 快捷键那一步按到了哪几个功能 */
 const passed = new Set();
 
+let request = 0;
 async function refresh() {
-  setup = await window.ohaa.getSetup();
-  render();
+  const id = ++request;
+  try {
+    const next = await window.ohaa.getSetup();
+    if (id !== request) return;
+    if (setup && step === "permissions" && !permissionsReady() && permissionsOff(next) === 0) {
+      $("permission-message").textContent = t("onboarding.permissions.ready");
+    }
+    setup = next;
+    $("setup-error").hidden = true;
+    render();
+  } catch (error) {
+    if (id !== request) return;
+    $("setup-error").textContent = describeError(error);
+    $("setup-error").hidden = false;
+  }
 }
+
+const permissionsReady = () => !STEPS.includes("permissions") || permissionsOff(setup) === 0;
+const ready = () => setup.summary?.ready === true && permissionsReady();
+const finish = (options) =>
+  window.ohaa.finishOnboarding(options).catch((error) => {
+    $("setup-error").textContent = describeError(error);
+    $("setup-error").hidden = false;
+  });
 
 /** 这个功能现在装着的组合：画键帽、演示按的都是第一个；一个都没有（划词翻译能清空）是 [] */
 const chordOf = (feature) => setup.hotkeyActions.find((action) => action.id === feature)?.inEffect[0] ?? [];
@@ -58,6 +80,7 @@ function renderGroups() {
           type: "button",
           "data-state": i < index ? "done" : i === index ? "current" : "todo",
           "aria-current": i === index ? "step" : "false",
+          id: `group-${each}`,
           text: t(`onboarding.groups.${each}`),
           onclick: () => go(each),
         }),
@@ -77,13 +100,18 @@ let playing = FEATURES[0];
 let loopRun = 0;
 
 function renderFeatures() {
+  const focused = $("key-tests").contains(document.activeElement) && document.activeElement.id;
   $("key-tests").replaceChildren(
     ...FEATURES.map((feature) => {
       const current = feature === playing;
       return h(
-        "li",
+        "button",
         {
+          type: "button",
           class: "key-test",
+          id: `preview-${feature}`,
+          "aria-label": t("onboarding.preview", { feature: actionName(feature) }),
+          "aria-pressed": String(current),
           "data-feature": feature,
           "aria-current": current ? "true" : null,
           "data-playing": current ? "" : null,
@@ -96,6 +124,7 @@ function renderFeatures() {
       );
     }),
   );
+  if (focused) $(focused)?.focus({ preventScroll: true });
 }
 
 /** 没人动时三项一项接一项轮着放；点了哪一项就只循环放那一项。离开这一步就停 */
@@ -108,7 +137,7 @@ async function loop(start, { pinned = false } = {}) {
     playing = feature;
     renderFeatures();
     const finished = await scene.play(feature, { onPress: () => flash(feature) });
-    if (!finished || ticket !== loopRun) return;
+    if (!finished || ticket !== loopRun || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     if (!pinned) index = (index + 1) % FEATURES.length;
   }
 }
@@ -139,8 +168,10 @@ const notes = new Map();
 const helperHears = () => setup.helper === "running" && setup.permissions.listen === true;
 
 function renderKeys() {
+  $("next").disabled = Boolean(recording);
   // 还没按到的头一个：键帽一明一暗，等人按
-  const next = FEATURES.find((feature) => !passed.has(feature));
+  const focused = $("key-rows").contains(document.activeElement) && document.activeElement.id;
+  const next = passed.has("dictate") ? null : "dictate";
   $("key-rows").replaceChildren(
     ...FEATURES.map((feature) => {
       const live = recording?.feature === feature ? recording : null;
@@ -165,16 +196,23 @@ function renderKeys() {
         caps,
         h(
           "span",
-          { class: "key-row-state" },
-          passed.has(feature)
-            ? done(t("onboarding.keys.passed"))
-            : h("span", { class: "hint-text", text: t("onboarding.keys.press") }),
+          { class: "key-row-state", role: "status" },
+          live
+            ? h("span", { class: "hint-text", text: t("onboarding.keys.pending") })
+            : passed.has(feature)
+              ? done(t("onboarding.keys.passed"))
+              : h("span", {
+                  class: "hint-text",
+                  text: t(feature === "dictate" ? "onboarding.keys.press" : "onboarding.keys.optional"),
+                }),
         ),
         h("button", {
           type: "button",
           class: "button ghost small",
+          id: `key-${feature}`,
+          "aria-label": t(live ? "onboarding.keys.stop" : "onboarding.keys.replace", { feature: actionName(feature) }),
           "data-recording": live ? "" : null,
-          text: t("onboarding.keys.change"),
+          text: t(live ? "onboarding.keys.cancel" : "onboarding.keys.change"),
           onclick: () => (live ? stopRecording("reclick") : startRecording(feature)),
         }),
         note ? h("p", { class: "key-row-note", role: "status", text: t.text(note) }) : null,
@@ -182,6 +220,7 @@ function renderKeys() {
     }),
   );
   lightHeld();
+  if (focused) $(focused)?.focus({ preventScroll: true });
 }
 
 /** 按着的键：同一个键的键帽一起亮；小帮手说正按着哪个功能，那一行的键帽全亮（被它吞掉的键窗口看不到） */
@@ -232,6 +271,9 @@ window.ohaa.onHotkeyRecording((payload) => {
     recording = { ...recording, codes: payload.codes, reason: payload.reason };
   } else {
     recording = null;
+    if (payload.reason === "changed") notes.set(feature, t("hotkeyRecord.changed"));
+    if (payload.reason === "timeout") notes.set(feature, t("hotkeyRecord.timeout"));
+    if (payload.reason === "helper") notes.set(feature, t("hotkeyRecord.helperStopped"));
     // 存好了：换了键，得重新按一下
     if (payload.state === "saved") {
       passed.delete(feature);
@@ -301,7 +343,26 @@ function syncCapture() {
 
 const PERMISSION_ICONS = { microphone: "i-mic", listen: "i-keyboard", trusted: "i-person-standing" };
 
+async function checkPermission(name) {
+  const message = $("permission-message");
+  const button = $("recheck");
+  if (button.disabled) return;
+  button.disabled = true;
+  message.textContent = t("permissions.checking");
+  try {
+    if (name) await window.ohaa.openPrivacySettings(name);
+    else await window.ohaa.recheckPermissions({ permissionsOnly: true });
+    await refresh();
+    message.textContent = permissionsReady() ? t("onboarding.permissions.ready") : t("onboarding.permissions.return");
+  } catch {
+    message.textContent = t("onboarding.permissions.failed");
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderGrants() {
+  $("recheck").hidden = permissionsReady() && !$("permission-message").textContent;
   $("grants").replaceChildren(
     ...PERMISSIONS.map((name) => {
       const granted = permissionGranted(name, setup.permissions[name]);
@@ -311,15 +372,22 @@ function renderGrants() {
         state = h("button", {
           type: "button",
           class: "button",
-          text: t("onboarding.permissions.allow"),
-          onclick: () => window.ohaa.openPrivacySettings(name),
+          id: `grant-${name}`,
+          text: permissionText(name, setup.permissions[name], t)[2],
+          "aria-label": t("onboarding.permissions.open", { name: t(`permissions.${name}`) }),
+          onclick: () => checkPermission(name),
         });
       } else state = done(t("onboarding.permissions.on"));
       return h(
         "li",
         { "data-permission": name, "data-granted": String(granted === true) },
         svg(PERMISSION_ICONS[name], "icon row-icon"),
-        h("p", { class: "grant-primary", text: t(`permissions.${name}`) }),
+        h(
+          "div",
+          {},
+          h("p", { class: "grant-primary", text: t(`permissions.${name}`) }),
+          h("span", { class: "grant-detail", text: t(`onboarding.permissions.${name}`) }),
+        ),
         granted === true ? check(name) : h("span"),
         state,
       );
@@ -340,36 +408,54 @@ let meter = null;
 let stream = null;
 /** 第几次打开麦克风：等麦克风回来时对不上号的就是过时了的（人已经离开了这一步） */
 let meterRun = 0;
+let opening = false;
 
 /** 权限那一步、麦克风开着：那一行的几根条跟着音量动 */
 async function startMeter() {
-  if (meter !== null || stream !== null) return;
+  if (opening || meter !== null || stream !== null) return;
+  opening = true;
   const run = ++meterRun;
   let opened;
   try {
     opened = await openMicrophone();
-  } catch (error) {
-    // 开不了不拦着往下走：那一行照样写着"已开启"，原因记下来
-    console.warn("测麦克风时打不开", describeError(error));
+  } catch {
+    if (run === meterRun) {
+      $("permission-message").textContent = t("onboarding.permissions.noDevice");
+      $("recheck").hidden = false;
+    }
     return;
+  } finally {
+    if (run === meterRun) opening = false;
   }
   if (run !== meterRun) {
     for (const track of opened.getTracks()) track.stop();
     return;
   }
   stream = opened;
-  meter = meterLevels(stream, (level) => {
-    const bars = $("level")?.children;
-    if (!bars) return;
-    // 说话的音量一般只到满格的一两成，放大一点才看得出在动
-    const loud = Math.min(1, level * 4);
-    [...bars].forEach((bar, i) => {
-      bar.style.setProperty("--h", (0.18 + loud * LEVEL_SHAPE[i] * (0.7 + Math.random() * 0.3)).toFixed(3));
+  function lostDevice() {
+    if (run !== meterRun) return;
+    stopMeter();
+    $("permission-message").textContent = t("onboarding.permissions.noDevice");
+    $("recheck").hidden = false;
+  }
+  for (const track of stream.getTracks()) track.addEventListener("ended", lostDevice, { once: true });
+  try {
+    meter = meterLevels(stream, (level) => {
+      const bars = $("level")?.children;
+      if (!bars) return;
+      // 说话的音量一般只到满格的一两成，放大一点才看得出在动
+      const loud = Math.min(1, level * 4);
+      [...bars].forEach((bar, i) => {
+        bar.style.setProperty("--h", (0.18 + loud * LEVEL_SHAPE[i] * (0.7 + Math.random() * 0.3)).toFixed(3));
+      });
     });
-  });
+  } catch {
+    lostDevice();
+  }
 }
 
 function stopMeter() {
+  opening = false;
   meterRun += 1;
   meter?.stop();
   meter = null;
@@ -382,7 +468,14 @@ function stopMeter() {
 /** 只列还没做完的：快捷键没按全、权限没开全（只在 Mac 上），各行一个回去的链接；全都做完就不列了 */
 function renderSummary() {
   const off = permissionsOff(setup);
-  const untested = FEATURES.filter((feature) => !passed.has(feature)).length;
+  const untested = passed.has("dictate") ? 0 : 1;
+  const configured = engineReady(setup);
+  $("engine-title").textContent = t(configured ? "onboarding.engine.saved" : "onboarding.engine.title");
+  $("engine-note").textContent = t(configured ? "onboarding.engine.configured" : "onboarding.engine.hint");
+  $("go-engine").textContent = t(
+    configured ? (ready() ? "onboarding.practice" : "onboarding.home") : "onboarding.engine.go",
+  );
+  $("later").textContent = t(configured ? "onboarding.engine.go" : "onboarding.engine.later");
   const row = (icon, name, text, target) =>
     h(
       "li",
@@ -456,12 +549,15 @@ function go(next) {
   history.replaceState(null, "", `?step=${step}`);
   enter[step]?.();
   render();
+  const first = step === "engine" ? $("go-engine") : step === "permissions" && $("grants").querySelector("button");
+  (first || $("next")).focus({ preventScroll: true });
 }
 
 const goBy = (offset) => go(STEPS[Math.min(STEPS.length - 1, Math.max(0, STEPS.indexOf(step) + offset))]);
 
 function render() {
   if (setup === null || step === null) return;
+  const focused = document.activeElement.id;
   syncCapture();
   renderGroups();
   renderWhere();
@@ -480,21 +576,52 @@ function render() {
   $("skip-all").hidden = step === "engine";
   const next = $("next");
   next.hidden = step === "engine";
-  // 这一步做完了"继续"是主按钮，没做完写"稍后配置"（照样能往下走）；欢迎那一步的"继续"就是"开始"
-  const finished = stepDone(step, { passed, setup });
-  next.textContent =
-    step === "welcome" ? t("onboarding.splash.start") : t(finished ? "onboarding.next" : "onboarding.skip");
-  next.classList.toggle("primary", finished);
+  // 完整检测仍保留三个功能。进入第一次听写只需主快捷键，翻译可随后再试。
+  const finished = stepDone(step, { passed, setup }) || (step === "keys" && passed.has("dictate"));
+  const direct = (step === "welcome" || step === "permissions") && ready();
+  $("skip-all").textContent = t(direct ? "onboarding.checkKeys" : "onboarding.skipAll");
+  next.textContent = t(
+    direct
+      ? "onboarding.practice"
+      : step === "welcome"
+        ? "onboarding.splash.start"
+        : step === "keys"
+          ? engineReady(setup)
+            ? ready()
+              ? "onboarding.practice"
+              : "onboarding.home"
+            : "onboarding.engine.go"
+          : finished
+            ? "onboarding.next"
+            : "onboarding.checkKeys",
+  );
+  next.classList.toggle("primary", direct || finished || step === "keys");
+  if (focused && document.activeElement === document.body) {
+    ($(focused) || $("grants").querySelector("button") || next).focus({ preventScroll: true });
+  }
 }
 
 // ---------- 用户的操作 ----------
 
+function openDestination() {
+  if (engineReady(setup)) return finish({ practice: ready() });
+  return finish({ engine: true });
+}
+
 $("back").addEventListener("click", () => goBy(-1));
-$("next").addEventListener("click", () => goBy(1));
-$("skip-all").addEventListener("click", () => window.ohaa.finishOnboarding());
-$("later").addEventListener("click", () => window.ohaa.finishOnboarding());
-// 去引擎页：主窗口打开引擎页，弹出推荐组合
-$("go-engine").addEventListener("click", () => window.ohaa.finishOnboarding({ engine: true }));
+$("recheck").addEventListener("click", () => checkPermission());
+$("next").addEventListener("click", () => {
+  if (!setup) return refresh();
+  if (step === "keys" || ready()) return openDestination();
+  if (step === "welcome" && permissionsReady()) return go("keys");
+  goBy(1);
+});
+$("skip-all").addEventListener("click", () => {
+  if (setup && step !== "keys" && ready()) return go("keys");
+  finish();
+});
+$("later").addEventListener("click", () => finish(engineReady(setup) ? { engine: true } : {}));
+$("go-engine").addEventListener("click", openDestination);
 
 // ---------- 主进程来的 ----------
 

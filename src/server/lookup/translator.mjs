@@ -60,14 +60,17 @@ export function createTranslator({
      */
     async translate(text, { language, lookupId, signal }) {
       if (text.trim() === "") return { text: "", language: language.id };
+      const budget = withTimeout(signal);
       const once = async (target) => {
+        budget.throwIfAborted();
         const reply = await metered("lookup", lookupId, () =>
           client.complete({
             system: lookupPrompt(target),
             user: lookupInput(text, target),
-            signal: withTimeout(signal),
+            signal: budget,
           }),
         );
+        budget.throwIfAborted();
         if (reply.problem) throw new LocalizedError(reply.problem);
         return translationOf(reply.text, target);
       };

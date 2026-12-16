@@ -9,16 +9,13 @@
  */
 export const TYPING_WPM = 40;
 
-/** 一个字算一个的文字：汉字、日文假名、韩文。别的语言按词数 */
-const CHARACTER_SCRIPTS = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
-/** 一个词：字母数字连在一起的一串，中间可以夹撇号或小数点（don't、3.6） */
-const WORD = /[\p{L}\p{N}]+(?:['’.][\p{L}\p{N}]+)*/gu;
-
-/** 一段话有多少字：汉字、假名、谚文一个字算一个，别的一个词算一个，标点不算 */
+// 汉字、假名和谚文逐字算，其他字母和数字按词算。先从词中减掉逐字算的文字，
+// 一次匹配即可处理 abc中def、don't、3.6，不为每条历史再造一份去掉汉字的正文。
+const CHARACTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/v;
+const PART = String.raw`[[\p{L}\p{N}]--${CHARACTER.source}]`;
+const TOKEN = new RegExp(`${CHARACTER.source}|${PART}+(?:['’.]${PART}+)*`, "gv");
 export function countWords(text) {
-  const characters = text.match(CHARACTER_SCRIPTS)?.length ?? 0;
-  const words = text.replace(CHARACTER_SCRIPTS, " ").match(WORD)?.length ?? 0;
-  return characters + words;
+  return text.match(TOKEN)?.length ?? 0;
 }
 
 const pad = (number) => String(number).padStart(2, "0");

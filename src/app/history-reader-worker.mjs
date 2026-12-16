@@ -26,6 +26,7 @@ parentPort.on("message", ({ id, type, options }) => {
       result = {
         insights: insights(history.dictations({ kinds: SPOKEN_ACTIONS }), { now }),
         usage: usageReport(history, { now }),
+        unconfirmed: history.lastUnconfirmed(),
       };
     } else throw new TypeError("Unknown history query");
     parentPort.postMessage({ id, result });

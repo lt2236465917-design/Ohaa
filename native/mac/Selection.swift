@@ -9,6 +9,7 @@
 //   text 为空时带 reason（none 没选中 / not_trusted 没有辅助功能权限 / failed），不带 rect
 
 import AppKit
+import Carbon.HIToolbox
 
 /// 一行 JSON 别太大：选得再多也只交出前这么多个 UTF-16 单元（同 Windows 版）
 let maxSelectionUnits = 65536
@@ -18,10 +19,8 @@ private let axTimeout: Float = 0.5
 private let releaseWait: TimeInterval = 1.0
 /// 模拟 ⌘C 之后等剪贴板变化最多多久
 private let copyWait: TimeInterval = 0.4
-/// 到点没变先回没选中，再多盯这么久：慢的应用（远程桌面、忙着的 Electron）过了点才写进剪贴板，写了就还原
-private let lateCopyWait: TimeInterval = 1.5
 /// 问辅助功能的那条线：一次问一个
-private let axQueue = DispatchQueue(label: "ohaa.selection")
+let axQueue = DispatchQueue(label: "ohaa.selection", qos: .userInitiated)
 // 只在 axQueue 上读写。标识随焦点输入框变化，不回传进程、窗口标题等信息。
 private var lastField: AXUIElement?
 private var fieldId = UUID().uuidString
@@ -70,13 +69,13 @@ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return value
 }
 
-private func focusedElement() -> AXUIElement? {
+func focusedElement(timeout: Float = axTimeout) -> AXUIElement? {
     let system = AXUIElementCreateSystemWide()
-    AXUIElementSetMessagingTimeout(system, axTimeout)
+    AXUIElementSetMessagingTimeout(system, timeout)
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
           CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     let element = value as! AXUIElement
-    AXUIElementSetMessagingTimeout(element, axTimeout)
+    AXUIElementSetMessagingTimeout(element, timeout)
     return element
 }
 
@@ -102,13 +101,13 @@ private func selectionBounds(_ element: AXUIElement) -> CGRect? {
 private let heldModifiers: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]
 
 /// 合成的 ⌘C 带上自己的记号，匹配器认出来不当成用户按的键（同 Paste.swift 的 ⌘V）
-private func postCommandC() {
+private func postCommandC(to pid: pid_t) {
     let source = CGEventSource(stateID: .combinedSessionState)
     source?.userData = ourEventTag
     for keyDown in [true, false] {
         let event = CGEvent(keyboardEventSource: source, virtualKey: cKeyCode, keyDown: keyDown)
         event?.flags = .maskCommand
-        event?.post(tap: .cghidEventTap)
+        event?.postToPid(pid)
     }
 }
 
@@ -125,38 +124,61 @@ private func poll(every interval: TimeInterval = 0.02, for limit: TimeInterval, 
     tick()
 }
 
-/// 模拟 ⌘C 从剪贴板取选中的字（主线程上）：先等修饰键松开（还按着右⌥ 时有的应用把 ⌘C 当成 ⌥⌘C），
-/// 再排进剪贴板的活里：存剪贴板、记 changeCount，发 ⌘C，等剪贴板变了读出字，再还原。
-/// 剪贴板没变就是没选中（或者这个应用不让复制、慢了）：先回空的，再多盯一会儿，晚到的也还原
-private func copySelection(_ done: @escaping (String) -> Void) {
+/// 只有同一前台应用、仍是本次选区、用户没有继续输入时才用模拟复制。
+/// 超时就结束，不能再拿下一次手动复制的内容当作迟到的选区去还原。
+private func copySelection(pid: pid_t, original: AXUIElement, range: NSRange?,
+                           canStart: @escaping () -> Bool,
+                           valid: @escaping () -> Bool, done: @escaping (String) -> Void) {
     poll(for: releaseWait, until: {
         CGEventSource.flagsState(.hidSystemState).intersection(heldModifiers).isEmpty
-    }) { _ in
+    }) { released in
+        guard released, valid(), canStart() else { return done("") }
         clipboardJobs.add { finished in
-            let pasteboard = NSPasteboard.general
-            let saved = snapshotPasteboard(pasteboard)
-            let before = pasteboard.changeCount
-            postCommandC()
-            poll(for: copyWait, until: { pasteboard.changeCount != before }) { changed in
-                if changed {
-                    let text = pasteboard.string(forType: .string) ?? ""
-                    restorePasteboard(pasteboard, from: saved)
-                    done(text)
-                    return finished()
-                }
-                done("")
-                poll(for: lateCopyWait, until: { pasteboard.changeCount != before }) { late in
-                    if late { restorePasteboard(pasteboard, from: saved) }
-                    finished()
+            // 等修饰键和前一件剪贴板工作结束后，原来的控件或选区可能已经切换。
+            axQueue.async {
+                let same = focusedElement(timeout: 0.12).map {
+                    CFEqual($0, original) && !secureField($0) && selectedRange($0) == range
+                } == true
+                DispatchQueue.main.async {
+                    guard same, valid(), canStart() else {
+                        done("")
+                        return finished()
+                    }
+                    copyNow(pid: pid, canStart: canStart, valid: valid, done: done, finished: finished)
                 }
             }
         }
     }
 }
 
+private func copyNow(pid: pid_t, canStart: @escaping () -> Bool, valid: @escaping () -> Bool, done: @escaping (String) -> Void,
+                     finished: @escaping () -> Void) {
+    let pasteboard = NSPasteboard.general
+    let before = pasteboard.changeCount
+    guard let saved = snapshotPasteboard(pasteboard), valid(), canStart(), pasteboard.changeCount == before else {
+        done("")
+        return finished()
+    }
+    postCommandC(to: pid)
+    poll(for: copyWait, until: { pasteboard.changeCount != before }) { changed in
+        defer { finished() }
+        guard changed, valid() else { return done("") }
+        let copied = pasteboard.changeCount
+        let text = pasteboard.string(forType: .string) ?? ""
+        guard valid(), pasteboard.changeCount == copied else { return done("") }
+        restorePasteboard(pasteboard, from: saved, ifUnchanged: copied)
+        done(text)
+    }
+}
+
 // MARK: - selection 命令
 
+// 主线程：收起卡片或开始另一轮后，旧的选区不能再发 ⌘C。
+private var selectionID: Int?
+func cancelSelection() { selectionID = nil }
+
 func selection(id: Int) {
+    selectionID = id
     let started = Date()
     let elapsed = { Int(Date().timeIntervalSince(started) * 1000) }
     guard AXIsProcessTrusted() else {
@@ -164,15 +186,41 @@ func selection(id: Int) {
         emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "not_trusted", ms: 0))
         return
     }
+    let revision = inputRevision
+    let clipboardVersion = NSPasteboard.general.changeCount
+    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, !IsSecureEventInputEnabled() else {
+        return emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "failed", ms: elapsed()))
+    }
+    let canStart = {
+        selectionID == id && NSPasteboard.general.changeCount == clipboardVersion
+    }
+    let valid = {
+        NSWorkspace.shared.frontmostApplication?.processIdentifier == pid && revision == inputRevision
+            && AXIsProcessTrusted() && !IsSecureEventInputEnabled()
+    }
     axQueue.async {
-        if let focused = focusedElement(), let text = selectedText(focused), !text.isEmpty {
-            emit(selectionEvent(id: id, text: text, rect: selectionBounds(focused), via: "ax", reason: nil, ms: elapsed()))
-            return
-        }
+        let focused = focusedElement()
+        let safe = focused.map { belongsTo($0, pid) && !secureField($0) } ?? false
+        let initialRange = safe ? focused.flatMap(selectedRange) : nil
+        let text = safe ? focused.flatMap(selectedText) : nil
+        let bounds = text?.isEmpty == false ? focused.flatMap(selectionBounds) : nil
+        let same = safe && focusedElement().map { CFEqual($0, focused) && !secureField($0) && selectedRange($0) == initialRange } == true
         DispatchQueue.main.async {
-            copySelection { text in
-                // 复制拿不到位置
-                emit(selectionEvent(id: id, text: text, rect: nil, via: "copy", reason: nil, ms: elapsed()))
+            guard selectionID == id, valid(), same, let focused, elapsed() < 2700 else {
+                return emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "failed", ms: elapsed()))
+            }
+            if let text, !text.isEmpty {
+                return emit(selectionEvent(id: id, text: text, rect: bounds, via: "ax", reason: nil, ms: elapsed()))
+            }
+            // 只有插入光标时，部分编辑器会把整行复制出来，不能当作用户主动选中的文字。
+            if initialRange?.length == 0 || (text == "" && initialRange == nil) {
+                return emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "none", ms: elapsed()))
+            }
+            copySelection(pid: pid, original: focused, range: initialRange, canStart: canStart,
+                          valid: { valid() && elapsed() < 3150 }) { text in
+                // 发出复制才取消时仍要有条件地还原剪贴板，但不回传文字。
+                let selected = selectionID == id ? text : ""
+                emit(selectionEvent(id: id, text: selected, rect: nil, via: "copy", reason: nil, ms: elapsed()))
             }
         }
     }
@@ -216,7 +264,7 @@ private func bundleIdentifier(_ element: AXUIElement) -> String? {
 }
 
 /// 读焦点输入框的整段文字。密码框和终端不读。读不到就带 reason，不拿剪贴板去猜整段
-func field(id: Int) {
+func field(id: Int, target: String? = nil) {
     guard AXIsProcessTrusted() else {
         emit(fieldEvent(id: id, text: "", reason: "not_trusted", truncated: false))
         return
@@ -226,7 +274,11 @@ func field(id: Int) {
             emit(fieldEvent(id: id, text: "", reason: "unread", truncated: false))
             return
         }
-        if attribute(focused, kAXSubroleAttribute) as? String == "AXSecureTextField" {
+        if let target, !sameTargetField(target, focused) {
+            emit(fieldEvent(id: id, text: "", reason: "changed", truncated: false))
+            return
+        }
+        if secureField(focused) {
             emit(fieldEvent(id: id, text: "", reason: "secure", truncated: false))
             return
         }

@@ -1,4 +1,4 @@
-import { Pencil, Trash2 } from "lucide-react";
+import { Check, Pencil, Pin, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Loading, Retry } from "@/components/load-state";
 import { SearchField } from "@/components/search-field";
@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/overlay";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
+import { useSubmission } from "@/lib/use-submission";
 import { cn } from "@/lib/utils";
 import { PageHeader } from "@/shell";
 import { limitDetail, limitText, matchTerms } from "../../../hub/vocabulary.mjs";
@@ -32,22 +33,27 @@ export function Vocabulary({ initial, say }) {
   const [source, setSource] = useState("all");
   const [adding, setAdding] = useState(false);
   const generation = useRef(0);
-  const updating = useRef(null);
+  const [savingTerm, submitEdit] = useSubmission();
   const [addOpen, setAddOpen] = useState(Boolean(initial?.add));
   const [problem, setProblem] = useState("");
+  const [added, setAdded] = useState("");
+  const [editProblem, setEditProblem] = useState("");
+  const editor = useRef(null);
+  const list = useRef(null);
   const [error, setError] = useState("");
   const [dialog, setDialog] = useState(null);
   const [savingLearning, setSavingLearning] = useState(false);
   const [supportOpen, setSupportOpen] = useState(false);
   const editingRef = useRef(null);
   const addInputRef = useRef(null);
+  const correctionsSummary = useRef(null);
+  const importButton = useRef(null);
   editingRef.current = editing;
 
   const reload = useCallback(async () => {
     const request = ++generation.current;
-    if (editingRef.current) return;
     const result = await attempt(() => window.ohaa.getVocabulary());
-    if (request !== generation.current || editingRef.current) return;
+    if (request !== generation.current) return;
     if (!result.ok) {
       setError(t("vocabulary.loadError", { reason: problemText(result.problem) }));
       return;
@@ -88,7 +94,10 @@ export function Vocabulary({ initial, say }) {
   counts.manual = counts.all - counts.automatic;
   const shown = source === "all" ? matching : matching.filter((term) => learned.has(term) === (source === "automatic"));
   const visibleSelection = new Set(shown.filter((term) => selected.has(term)));
-  const first = data?.terms.length === 0;
+  // 编辑使用词条本身作 React 的 key。筛选或后台刷新不应卸载未保存的输入框，
+  // 也不应挡住独立的学习开关回执。选中数和批量操作仍只针对筛选结果。
+  const rows = editing && !shown.includes(editing) ? [editing, ...shown] : shown;
+  const first = data?.terms.length === 0 && !editing;
   const leaves = data?.current?.hops?.some((hop) => hop.platform !== "local" && hop.kind !== null);
   const localText = data ? t(`vocabulary.local.${leaves ? "cloud" : "device"}`) : "";
 
@@ -100,10 +109,12 @@ export function Vocabulary({ initial, say }) {
       return;
     }
     setAdding(true);
+    setAdded("");
     const result = await attempt(() => window.ohaa.addTerm(value));
     setAdding(false);
     if (!result.ok) {
       setProblem(problemText(result.problem));
+      requestAnimationFrame(() => addInputRef.current?.focus());
       return;
     }
     setDraft("");
@@ -111,36 +122,71 @@ export function Vocabulary({ initial, say }) {
     setQuery("");
     setSource("all");
     setSelected(new Set());
-    say(t("vocabulary.toast.added", { term: result.result ?? value.trim() }));
+    setAdded(result.result ?? value.trim());
     await reload();
     // 弹窗不关、输入框继续要焦点：连着加好几个词
-    addInputRef.current?.focus();
+    requestAnimationFrame(() => addInputRef.current?.focus());
   }
 
   function closeAdd() {
     setAddOpen(false);
+    setAdded("");
     setDraft("");
     setProblem("");
   }
 
-  async function saveEdit(term, value) {
-    if (updating.current || editingRef.current !== term) return;
-    if (value.trim() === term) {
-      editingRef.current = null;
-      setEditing(null);
-      return;
-    }
-    updating.current = term;
-    const result = await attempt(() => window.ohaa.updateTerm(term, value));
-    updating.current = null;
-    if (!result.ok) {
-      say(problemText(result.problem));
-      return;
-    }
+  function restoreFocus(term) {
+    requestAnimationFrame(() => {
+      if (document.activeElement !== document.body) return;
+      const target = Array.from(list.current?.querySelectorAll("[data-edit]") ?? []).find(
+        (button) => button.dataset.edit === term,
+      );
+      (target ?? document.querySelector(".vocabulary-filter [aria-pressed=true]"))?.focus();
+    });
+  }
+
+  function stopEdit(term) {
     editingRef.current = null;
     setEditing(null);
-    say(t("vocabulary.toast.updated", { term: result.result ?? value.trim() }));
-    await reload();
+    setEditProblem("");
+    restoreFocus(term);
+  }
+
+  async function saveEdit(term, value, keep = false) {
+    if (savingTerm || (!keep && editingRef.current !== term)) return;
+    if (!keep && value.trim() === term) {
+      stopEdit(term);
+      return;
+    }
+    return submitEdit(async () => {
+      const result = await attempt(() => window.ohaa.updateTerm(term, value));
+      if (!result.ok) {
+        const message = problemText(result.problem);
+        if (!keep && editor.current) {
+          setEditProblem(message);
+          editor.current.focus();
+        } else {
+          stopEdit(term);
+          say(message, { tone: "error" });
+        }
+        return;
+      }
+      const saved = result.result ?? value.trim();
+      stopEdit(saved);
+      say(t(keep ? "vocabulary.learning.kept" : "vocabulary.toast.updated", { term: saved }));
+      await reload();
+      restoreFocus(saved);
+    });
+  }
+
+  function badge(term) {
+    if (!learned.has(term)) return <span className="text-xs text-muted-foreground">{t("vocabulary.manual")}</span>;
+    const origin = data.learning.sources?.[term];
+    return (
+      <span className="tag">
+        {t(`vocabulary.learning.${["corrected", "repeated"].includes(origin) ? origin : "learned"}`)}
+      </span>
+    );
   }
 
   async function remove(terms) {
@@ -149,9 +195,9 @@ export function Vocabulary({ initial, say }) {
       say(problemText(result.problem), { tone: "error" });
       return;
     }
-    setDialog(null);
     setSelected(new Set());
     await reload();
+    setDialog(null);
     const { removed, token } = result.result;
     if (!removed) {
       say(t("vocabulary.unchanged"));
@@ -193,7 +239,7 @@ export function Vocabulary({ initial, say }) {
       say(problemText(result.problem));
       return;
     }
-    if (result.result) setDialog({ kind: "import", preview: result.result });
+    if (result.result) setDialog({ kind: "import", preview: result.result, trigger: importButton.current });
   }
 
   async function confirmImport(preview) {
@@ -203,8 +249,21 @@ export function Vocabulary({ initial, say }) {
       return;
     }
     say(t("vocabulary.toast.imported", { count: result.result ?? preview.terms.length }));
-    setDialog(null);
     await reload();
+    setDialog(null);
+  }
+
+  async function applyDialog() {
+    if (dialog.kind === "import") return confirmImport(dialog.preview);
+    if (dialog.kind === "remove") return remove(dialog.terms);
+    const { from, to } = dialog.alias;
+    const result = await attempt(() => window.ohaa.changeAlias(from, to, null));
+    if (!result.ok) {
+      say(problemText(result.problem), { tone: "error" });
+      return;
+    }
+    await reload();
+    setDialog(null);
   }
 
   function toggle(term) {
@@ -242,7 +301,13 @@ export function Vocabulary({ initial, say }) {
         }
         tools={
           <>
-            <Button variant="secondary" disabled={Boolean(blocked)} title={blocked ?? ""} onClick={startImport}>
+            <Button
+              ref={importButton}
+              variant="secondary"
+              disabled={Boolean(blocked)}
+              title={blocked ?? ""}
+              onClick={startImport}
+            >
               {t("vocabulary.import")}
             </Button>
             {first ? null : (
@@ -286,14 +351,23 @@ export function Vocabulary({ initial, say }) {
             {t("vocabulary.learning.enable")}
           </label>
           <p id="learning-description" className="mt-1 pr-12 text-sm leading-relaxed text-muted-foreground">
-            {t("vocabulary.learning.description")}
+            {t(data.learning.enabled ? "vocabulary.learning.description" : "vocabulary.learning.disabled")}
           </p>
-          {data?.corrections && !blocked ? (
+          {data.corrections?.problem ? (
+            <Retry message={problemText(data.corrections.problem)} onRetry={reload} />
+          ) : data.corrections && !blocked ? (
             <details className="mt-3 border-t border-border pt-3">
-              <summary className="cursor-pointer text-sm font-medium">
+              <summary ref={correctionsSummary} className="cursor-pointer text-sm font-medium">
                 {t("vocabulary.aliases.title")} · {data.corrections.aliases.length}
               </summary>
-              <Corrections {...data.corrections} reload={reload} say={say} />
+              <Corrections
+                {...data.corrections}
+                reload={reload}
+                say={say}
+                onRemove={(alias, trigger) =>
+                  setDialog({ kind: "correction", alias, trigger, fallback: correctionsSummary.current })
+                }
+              />
             </details>
           ) : null}
         </div>
@@ -317,7 +391,7 @@ export function Vocabulary({ initial, say }) {
                 setSelected(new Set());
               }}
             />
-            <fieldset className="segmented m-0 border-0" aria-label={t("vocabulary.sources")}>
+            <fieldset className="vocabulary-filter segmented m-0 border-0" aria-label={t("vocabulary.sources")}>
               {["all", "automatic", "manual"].map((id) => (
                 <button
                   key={id}
@@ -346,23 +420,36 @@ export function Vocabulary({ initial, say }) {
               <Button
                 size="sm"
                 variant="destructive"
-                onClick={() => setDialog({ kind: "remove", terms: [...visibleSelection] })}
+                onClick={(event) =>
+                  setDialog({ kind: "remove", terms: [...visibleSelection], trigger: event.currentTarget })
+                }
               >
                 {t("vocabulary.selection.delete")}
               </Button>
             </div>
           ) : null}
-          {shown.length === 0 ? (
+          {rows.length === 0 ? (
             <Empty>
               <EmptyTitle>{t("vocabulary.noResults")}</EmptyTitle>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setSource("all");
+                  setQuery("");
+                  setSelected(new Set());
+                }}
+              >
+                {t("vocabulary.reset")}
+              </Button>
             </Empty>
           ) : (
             <div className="card">
-              <ul className="-mx-2" aria-label={t("vocabulary.title")}>
-                {shown.map((term) => (
+              <ul className="-mx-2" ref={list} aria-label={t("vocabulary.title")}>
+                {rows.map((term) => (
                   <li
                     key={term}
-                    className="group flex items-center gap-3 rounded-[var(--radius-control)] px-2 py-2 transition-colors hover:bg-[var(--fill-hover)]"
+                    className="group flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[var(--radius-control)] px-2 py-1.5 transition-colors hover:bg-[var(--fill-hover)] focus-within:bg-[var(--fill-hover)]"
                   >
                     <input
                       type="checkbox"
@@ -377,61 +464,125 @@ export function Vocabulary({ initial, say }) {
                       onChange={() => toggle(term)}
                     />
                     {editing === term ? (
-                      <input
-                        className="h-8 min-w-0 flex-1 bg-transparent text-sm outline-none"
-                        defaultValue={term}
+                      <form
+                        className="flex min-w-0 flex-1 flex-wrap items-center gap-1"
                         aria-label={`${t("vocabulary.edit")} ${term}`}
-                        title={t("vocabulary.editHint")}
-                        ref={(element) => {
-                          if (!element || element.dataset.ready === "1") return;
-                          element.dataset.ready = "1";
-                          element.focus();
-                          element.select();
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          if (editor.current) saveEdit(term, editor.current.value);
                         }}
-                        onKeyDown={(event) => {
-                          if (event.nativeEvent.isComposing) return;
-                          if (event.key === "Enter") saveEdit(term, event.currentTarget.value);
-                          if (event.key === "Escape" && !updating.current) {
-                            editingRef.current = null;
-                            setEditing(null);
-                            reload();
-                          }
+                        onBlur={(event) => {
+                          if (!event.currentTarget.contains(event.relatedTarget) && editor.current)
+                            saveEdit(term, editor.current.value);
                         }}
-                        onBlur={(event) => saveEdit(term, event.currentTarget.value)}
-                      />
+                      >
+                        <Input
+                          className="h-8 min-w-0 flex-1 rounded-md px-2"
+                          defaultValue={term}
+                          readOnly={savingTerm}
+                          aria-busy={savingTerm}
+                          aria-label={`${t("vocabulary.edit")} ${term}`}
+                          title={t("vocabulary.editHint")}
+                          aria-invalid={Boolean(editProblem)}
+                          aria-describedby={editProblem ? "edit-error" : undefined}
+                          onChange={() => setEditProblem("")}
+                          ref={(element) => {
+                            editor.current = element;
+                            if (!element || element.dataset.ready === "1") return;
+                            element.dataset.ready = "1";
+                            element.focus();
+                            element.select();
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.nativeEvent.isComposing) return;
+                            if (event.key === "Escape" && !savingTerm) {
+                              stopEdit(term);
+                              reload();
+                            }
+                          }}
+                        />
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          disabled={savingTerm}
+                          aria-label={t("vocabulary.save")}
+                          title={t("vocabulary.save")}
+                          type="submit"
+                        >
+                          <Check className="size-4" aria-hidden="true" />
+                        </Button>
+                        <Button
+                          size="icon-sm"
+                          variant="ghost"
+                          aria-label={t("common.cancel")}
+                          title={t("common.cancel")}
+                          disabled={savingTerm}
+                          onClick={() => {
+                            if (!savingTerm) stopEdit(term);
+                          }}
+                        >
+                          <X className="size-4" aria-hidden="true" />
+                        </Button>
+                        {editProblem && (
+                          <p role="alert" id="edit-error" className="basis-full break-words text-sm text-destructive">
+                            {editProblem}
+                          </p>
+                        )}
+                      </form>
                     ) : (
-                      <span className="min-w-0 flex-1 truncate text-sm">{term}</span>
+                      <>
+                        <span className="min-w-0 flex-1 truncate text-sm" title={term}>
+                          {term}
+                        </span>
+                        {badge(term)}
+                        <span
+                          className={cn(
+                            "flex min-w-[5.75rem] items-center justify-end gap-1 transition-opacity",
+                            !learned.has(term) && "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
+                          )}
+                        >
+                          {learned.has(term) && (
+                            <Button
+                              size="icon-sm"
+                              variant="ghost"
+                              disabled={savingTerm}
+                              aria-label={`${t("vocabulary.learning.keep")} ${term}`}
+                              title={t("vocabulary.learning.keep")}
+                              onClick={() => saveEdit(term, term, true)}
+                            >
+                              <Pin className="size-3.5" aria-hidden="true" />
+                            </Button>
+                          )}
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            disabled={savingTerm}
+                            data-edit={term}
+                            aria-label={`${t("vocabulary.edit")} ${term}`}
+                            title={`${t("vocabulary.edit")} ${term}`}
+                            onClick={() => {
+                              if (!savingTerm) {
+                                setEditProblem("");
+                                setEditing(term);
+                              }
+                            }}
+                          >
+                            <Pencil className="size-3.5" aria-hidden="true" />
+                          </Button>
+                          <Button
+                            size="icon-sm"
+                            variant="ghost"
+                            aria-label={`${t("vocabulary.delete")} ${term}`}
+                            title={`${t("vocabulary.delete")} ${term}`}
+                            onClick={(event) =>
+                              setDialog({ kind: "remove", terms: [term], trigger: event.currentTarget })
+                            }
+                          >
+                            <Trash2 className="size-3.5" aria-hidden="true" />
+                          </Button>
+                        </span>
+                      </>
                     )}
-                    {learned.has(term) ? <span className="tag">{t("vocabulary.learning.learned")}</span> : null}
-                    <span
-                      className={cn(
-                        "flex items-center gap-1 transition-opacity",
-                        editing === term
-                          ? "opacity-100"
-                          : "opacity-0 group-focus-within:opacity-100 group-hover:opacity-100",
-                      )}
-                    >
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`${t("vocabulary.edit")} ${term}`}
-                        title={`${t("vocabulary.edit")} ${term}`}
-                        onClick={() => {
-                          if (!updating.current) setEditing(term);
-                        }}
-                      >
-                        <Pencil className="size-3.5" aria-hidden="true" />
-                      </Button>
-                      <Button
-                        size="icon-sm"
-                        variant="ghost"
-                        aria-label={`${t("vocabulary.delete")} ${term}`}
-                        title={`${t("vocabulary.delete")} ${term}`}
-                        onClick={() => setDialog({ kind: "remove", terms: [term] })}
-                      >
-                        <Trash2 className="size-3.5" aria-hidden="true" />
-                      </Button>
-                    </span>
                   </li>
                 ))}
               </ul>
@@ -456,12 +607,15 @@ export function Vocabulary({ initial, say }) {
                 element.dataset.ready = "1";
                 element.focus();
               }}
-              disabled={adding}
+              readOnly={adding}
+              aria-invalid={Boolean(problem)}
+              aria-describedby={problem ? "add-error" : undefined}
               value={draft}
               placeholder={t("vocabulary.addDialog.placeholder")}
               aria-label={t("vocabulary.composer.placeholder")}
               onChange={(event) => {
                 setDraft(event.target.value);
+                setAdded("");
                 if (problem) setProblem("");
               }}
               onKeyDown={(event) => {
@@ -472,15 +626,20 @@ export function Vocabulary({ initial, say }) {
             {initial?.term && draft === initial.term && !problem ? (
               <p className="mt-2 text-xs text-muted-foreground">{t("vocabulary.fromSelection")}</p>
             ) : null}
+            {added ? (
+              <p className="mt-2 break-words text-sm" role="status">
+                {t("vocabulary.toast.added", { term: added })}
+              </p>
+            ) : null}
             {problem ? (
-              <p className="mt-2 truncate text-sm text-destructive" title={problem}>
+              <p role="alert" id="add-error" className="mt-2 break-words text-sm text-destructive" title={problem}>
                 {problem}
               </p>
             ) : null}
           </div>
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={closeAdd}>
-              {t("vocabulary.dialogs.cancel")}
+              {t(added ? "common.close" : "vocabulary.dialogs.cancel")}
             </Button>
             <Button disabled={adding} onClick={add}>
               {t("vocabulary.add")}
@@ -490,12 +649,12 @@ export function Vocabulary({ initial, say }) {
         </DialogContent>
       </Dialog>
       <SupportDialog open={supportOpen} data={data} onClose={() => setSupportOpen(false)} />
-      <VocabDialog dialog={dialog} onClose={() => setDialog(null)} onRemove={remove} onImport={confirmImport} />
+      <VocabDialog dialog={dialog} onClose={() => setDialog(null)} onApply={applyDialog} fallback={importButton} />
     </section>
   );
 }
 
-function Corrections({ aliases, enabled, reload, say }) {
+function Corrections({ aliases, enabled, reload, say, onRemove }) {
   const [busy, setBusy] = useState(false);
   async function change(run) {
     setBusy(true);
@@ -532,7 +691,7 @@ function Corrections({ aliases, enabled, reload, say }) {
             className="flex flex-wrap items-center justify-between gap-2 py-1.5 text-sm"
             key={`${alias.from}:${alias.to}`}
           >
-            <span>
+            <span className="min-w-0 wrap-anywhere">
               {alias.from} → {alias.to}
             </span>
             <span className="flex gap-2">
@@ -540,6 +699,7 @@ function Corrections({ aliases, enabled, reload, say }) {
                 variant="outline"
                 size="sm"
                 disabled={busy}
+                aria-label={`${t(`vocabulary.aliases.${alias.enabled ? "disableOne" : "enableOne"}`)} ${alias.from} → ${alias.to}`}
                 onClick={() => change(() => window.ohaa.changeAlias(alias.from, alias.to, !alias.enabled))}
               >
                 {t(`vocabulary.aliases.${alias.enabled ? "disableOne" : "enableOne"}`)}
@@ -548,7 +708,8 @@ function Corrections({ aliases, enabled, reload, say }) {
                 variant="ghost"
                 size="sm"
                 disabled={busy}
-                onClick={() => change(() => window.ohaa.changeAlias(alias.from, alias.to, null))}
+                aria-label={`${t("vocabulary.delete")} ${alias.from} → ${alias.to}`}
+                onClick={(event) => onRemove(alias, event.currentTarget)}
               >
                 {t("vocabulary.delete")}
               </Button>
@@ -607,25 +768,52 @@ function SupportDialog({ open, data, onClose }) {
   );
 }
 
-function VocabDialog({ dialog, onClose, onRemove, onImport }) {
+function dialogLabels({ kind, preview, alias, terms }) {
+  if (kind === "import")
+    return {
+      title: t("vocabulary.dialogs.import.title"),
+      description: preview.terms.length
+        ? t("vocabulary.dialogs.import.found", { file: preview.fileName, count: preview.terms.length })
+        : t("vocabulary.dialogs.import.none", { file: preview.fileName }),
+      confirm: t("vocabulary.dialogs.import.confirm", { count: preview.terms.length }),
+    };
+  if (kind === "correction")
+    return {
+      title: t("vocabulary.aliases.remove", alias),
+      description: t("vocabulary.aliases.removeDetail"),
+      confirm: t("plaza.remove.confirm"),
+    };
+  const path = terms.length === 1 ? "vocabulary.dialogs.remove" : "vocabulary.dialogs.removeMany";
+  return {
+    title: t(`${path}.title`, { count: terms.length }),
+    description: t(`${path}.description`, { term: terms[0] }),
+    confirm: t(`${path}.confirm`),
+  };
+}
+
+function VocabDialog({ dialog, onClose, onApply, fallback }) {
+  const [busy, submit] = useSubmission();
   if (!dialog) return null;
-  const importing = dialog.kind === "import";
-  const preview = dialog.preview;
-  const title = importing
-    ? t("vocabulary.dialogs.import.title")
-    : dialog.terms.length === 1
-      ? t("vocabulary.dialogs.remove.title")
-      : t("vocabulary.dialogs.removeMany.title", { count: dialog.terms.length });
-  const description = importing
-    ? preview.terms.length
-      ? t("vocabulary.dialogs.import.found", { file: preview.fileName, count: preview.terms.length })
-      : t("vocabulary.dialogs.import.none", { file: preview.fileName })
-    : dialog.terms.length === 1
-      ? t("vocabulary.dialogs.remove.description", { term: dialog.terms[0] })
-      : t("vocabulary.dialogs.removeMany.description");
+  const importing = dialog.kind === "import",
+    preview = dialog.preview;
+  const { title, description, confirm } = dialogLabels(dialog);
+  function returnFocus(event) {
+    // 取消回到原按钮。删除后原按钮已卸载，回到纠错标题或当前筛选。
+    const target =
+      dialog.trigger?.isConnected && !dialog.trigger.disabled
+        ? dialog.trigger
+        : (dialog.fallback ?? document.querySelector(".vocabulary-filter [aria-pressed=true]") ?? fallback.current);
+    if (!target?.isConnected) return;
+    event.preventDefault();
+    requestAnimationFrame(() => target.focus());
+  }
   return (
-    <Dialog open onOpenChange={(next) => !next && onClose()}>
-      <DialogContent aria-labelledby="vocab-dialog-title">
+    <Dialog open onOpenChange={(next) => !next && !busy && onClose()}>
+      <DialogContent
+        aria-labelledby="vocab-dialog-title"
+        onCloseAutoFocus={returnFocus}
+        className="max-h-[calc(100vh-2rem)] overflow-y-auto wrap-anywhere"
+      >
         <DialogTitle id="vocab-dialog-title">{title}</DialogTitle>
         <DialogDescription>{description}</DialogDescription>
         {importing && preview.terms.length > 0 ? (
@@ -652,22 +840,19 @@ function VocabDialog({ dialog, onClose, onRemove, onImport }) {
           </p>
         ) : null}
         <div className="mt-4 flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>
+          <Button variant="ghost" disabled={busy} onClick={onClose}>
             {t("vocabulary.dialogs.cancel")}
           </Button>
-          {importing ? (
-            <Button disabled={preview.terms.length === 0} onClick={() => onImport(preview)}>
-              {t("vocabulary.dialogs.import.confirm", { count: preview.terms.length })}
-            </Button>
-          ) : (
-            <Button variant="destructive" onClick={() => onRemove(dialog.terms)}>
-              {dialog.terms.length === 1
-                ? t("vocabulary.dialogs.remove.confirm")
-                : t("vocabulary.dialogs.removeMany.confirm")}
-            </Button>
-          )}
+          <Button
+            variant={importing ? "default" : "destructive"}
+            disabled={busy || (importing && !preview.terms.length)}
+            aria-busy={busy}
+            onClick={() => submit(onApply)}
+          >
+            {confirm}
+          </Button>
         </div>
-        <DialogClose label={t("common.close")} />
+        {!busy && <DialogClose label={t("common.close")} />}
       </DialogContent>
     </Dialog>
   );

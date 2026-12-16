@@ -33,7 +33,8 @@ contextBridge.exposeInMainWorld("ohaa", {
   config: () => ipcRenderer.invoke("config:get"),
 
   // 悬浮条
-  onInput: (callback) => ipcRenderer.on("input", (_event, payload) => callback(payload)),
+  onInput: (callback) => subscribe("input", callback),
+  onInterrupt: (callback) => subscribe("bar:interrupt", callback),
   onNotice: (callback) => ipcRenderer.on("notice", (_event, message) => callback(message)),
   onVocabOffer: (callback) => ipcRenderer.on("vocab:offer", (_event, term) => callback(term)),
   onBarControls: (callback) => ipcRenderer.on("bar:controls", (_event, enabled) => callback(enabled)),
@@ -49,18 +50,21 @@ contextBridge.exposeInMainWorld("ohaa", {
   reportFailure: (payload) => ipcRenderer.invoke("dictation:failed", payload),
 
   // 划词卡片（src/app/lookup/card-window.mjs）：主进程交来这一次的样子、截到的点击；页面报卡片多高、要截哪几块，
-  // 点了什么，指针在不在要滚动的译文上
-  onLookupView: (callback) => ipcRenderer.on("lookup:view", (_event, view) => callback(view)),
-  onLookupClick: (callback) => ipcRenderer.on("lookup:click", (_event, id) => callback(id)),
+  // 指针在不在要滚动的译文上。执行动作只由主进程接收小帮手的点击。
+  onLookupView: (callback) => subscribe("lookup:view", callback),
+  onLookupClick: (callback) => subscribe("lookup:click", callback),
   lookupLayout: (layout) => ipcRenderer.send("lookup:layout", layout),
-  lookupAct: (action) => ipcRenderer.send("lookup:act", action),
-  lookupScroll: (on) => ipcRenderer.send("lookup:scroll", on),
+  lookupScroll: (state) => ipcRenderer.send("lookup:scroll", state),
 
   onHotkeysChanged: (callback) => ipcRenderer.on("bar:hotkeys", (_event, hotkeys) => callback(hotkeys)),
   onBarHint: (callback) => ipcRenderer.on("bar:hint", (_event, value) => callback(value)),
 
   // 主窗口：首页、历史记录
   dashboard: () => ipcRenderer.invoke("home:dashboard"),
+  focusPractice: (token) => ipcRenderer.send("practice:focus", token),
+  onPracticeBegin: (callback) => subscribe("practice:begin", callback),
+  onPracticeInsert: (callback) => subscribe("practice:insert", callback),
+  confirmPractice: (id, token, ok) => ipcRenderer.send("practice:confirm", id, token, ok),
   historyPage: (filter) => ipcRenderer.invoke("history:page", filter),
   copyLatestDictation: () => ipcRenderer.invoke("history:copy-latest"),
   appInfo: () => ipcRenderer.invoke("app:info"),
@@ -69,9 +73,10 @@ contextBridge.exposeInMainWorld("ohaa", {
   exportHistory: (filter) => ipcRenderer.invoke("history:export", filter),
   // 回放：给一条历史记录的 id，回录音的字节
   historyAudio: (id) => ipcRenderer.invoke("history:audio", id),
-  // 重跑：能选什么；按选的方式和设置再跑一次 { id, mode, settings }（app/rerun.mjs）
+  // 重跑：能选什么；按选的方式和设置再跑一次 { id, mode, settings, reviewId, skipVocabulary }（app/rerun.mjs）
   rerunOptions: (id) => ipcRenderer.invoke("history:rerun-options", id),
   rerunHistory: (request) => ipcRenderer.invoke("history:rerun", request),
+  cancelRerun: (reviewId) => ipcRenderer.invoke("history:rerun-cancel", reviewId),
   usageReport: () => ipcRenderer.invoke("usage:report"),
   insights: () => ipcRenderer.invoke("insights:get"),
   copyText: (text) => ipcRenderer.invoke("clipboard:write", text),
@@ -132,7 +137,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   checkTranscriber: (id) => ipcRenderer.invoke("setup:check-transcriber", id),
   openKeyPage: (provider) => ipcRenderer.invoke("setup:open-key-page", provider),
   openPrivacySettings: (permission) => ipcRenderer.invoke("setup:open-privacy", permission),
-  recheckPermissions: () => ipcRenderer.invoke("setup:recheck"),
+  recheckPermissions: (options) => ipcRenderer.invoke("setup:recheck", options),
   setOpenAtLogin: (enabled) => ipcRenderer.invoke("setup:set-open-at-login", enabled),
   // 录键（docs/hotkey-research.md 5.6）：index 是换掉第几个组合，null 是加一个；结果经 onHotkeyRecording 报回来
   recordHotkey: (action, index, token) => ipcRenderer.invoke("hotkey:record", action, index, token),

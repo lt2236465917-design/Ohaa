@@ -53,7 +53,15 @@ export const routeWith = (io, mode, changes = {}) => routeOf(patchSettings(curre
  * @returns {Promise<boolean>} 有 key 了没有
  */
 export async function ensureKey(io, vendor, changes) {
-  if (keySourceFor(io, vendor, await io.daemon.status()) !== null) return true;
+  const source = keySourceFor(io, vendor, await io.daemon.status());
+  if (source !== null) {
+    if (vendor.id !== "custom" || !changes?.customUrl || changes.customUrl === currentSettings(io).customUrl.value)
+      return true;
+    if (source === "env" || !io.interactive) {
+      io.err(io.t(source === "env" ? "plaza.keyForm.environment" : "plaza.keyForm.otherAddress"));
+      return false;
+    }
+  }
   await refuseLegacyDaemon(io, vendor);
   if (!io.interactive) {
     io.err(io.t("cli.model.noKeyNonInteractive", { provider: vendor.name, id: vendor.id }));
