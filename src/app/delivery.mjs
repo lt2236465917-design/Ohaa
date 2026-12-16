@@ -126,8 +126,10 @@ export function createDelivery({
       });
       if (!text) return { notice: emptyNotice(payload.reason) };
       const retained = (reason) => {
-        const key =
-          reason === "changed" ? "targetChanged" : reason === "clipboard_changed" ? "clipboardChanged" : "unconfirmed";
+        let key = "unconfirmed";
+        if (reason === "changed") key = "targetChanged";
+        if (reason === "target_unavailable") key = "targetUnavailable";
+        if (reason === "clipboard_changed") key = "clipboardChanged";
         return { notice: msg(`delivery.${key}`), undelivered: true };
       };
       let result;
