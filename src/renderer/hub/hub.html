@@ -308,7 +308,7 @@
           <!-- 密钥：配置项不进树，单独一张从窗口右边滑出的面板（engine/keys.mjs） -->
           <dialog class="sheet" id="keys-sheet" aria-labelledby="keys-title">
             <header class="sheet-head">
-              <h2 class="sheet-title" id="keys-title" data-i18n="plaza.keys.title">Keys</h2>
+              <h2 class="sheet-title" id="keys-title" data-i18n="plaza.keys.title">API keys</h2>
               <p class="sheet-meta" id="keys-meta"></p>
               <button type="button" class="icon-button sheet-close" id="keys-close" data-i18n-aria-label="common.close" data-i18n-title="common.close">
                 <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
@@ -398,7 +398,7 @@
           <!-- 空的时候一个标题、一句说明、一个"新词"（导入在标题行，不再摆第二份）；搜不到时只有一句 -->
           <div class="vocab-empty" id="vocabulary-empty" hidden>
             <p class="vocab-empty-title" id="vocabulary-empty-title"></p>
-            <p class="vocab-empty-text" id="vocabulary-empty-text" data-i18n="vocabulary.empty.text">Add names or product terms dictation often gets wrong. They'll be typed exactly as written here.</p>
+            <p class="vocab-empty-text" id="vocabulary-empty-text" data-i18n="vocabulary.empty.text">Add names, brands or terms that Ohaa often mishears to help improve recognition.</p>
             <button type="button" class="button primary vocab-empty-add" id="vocabulary-empty-add">
               <svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg><span data-i18n="vocabulary.add">Add</span>
             </button>
@@ -478,7 +478,7 @@
           <p class="setting-note" id="language-note" role="status" hidden></p>
           <!-- 听写成品的中文字形：原生和整理两步的提示词要求写简体，繁体在成品交出去那一步转（server/tasks/dictate） -->
           <div class="setting">
-            <label class="setting-title" for="output-script" data-i18n="preferences.outputScript">Output script</label>
+            <label class="setting-title" for="output-script" data-i18n="preferences.outputScript">Chinese text in dictation</label>
             <select class="select" id="output-script"></select>
           </div>
           <p class="setting-note" id="output-script-note" role="status" hidden></p>
@@ -625,7 +625,7 @@
     <!-- 重跑：拿这条录音换个模型再跑一次，结果另存一条（history-rerun.mjs）。上面选识别方式，下面一行一项能换的模型 -->
     <dialog class="dialog" id="history-rerun" aria-labelledby="history-rerun-title">
       <form method="dialog" class="dialog-form" id="history-rerun-form">
-        <h2 class="dialog-title" id="history-rerun-title" data-i18n="history.rerun">Rerun</h2>
+        <h2 class="dialog-title" id="history-rerun-title" data-i18n="history.rerun">Transcribe again</h2>
         <div class="segmented" id="history-rerun-modes" role="radiogroup" data-indicator="history-rerun-modes" data-i18n-aria-label="plaza.columns.modes">
           <span class="indicator" aria-hidden="true"></span>
         </div>
@@ -633,7 +633,7 @@
         <p class="dialog-text" id="history-rerun-needs" hidden></p>
         <footer class="dialog-foot">
           <button type="button" class="button ghost" id="history-rerun-cancel" data-i18n="common.cancel">Cancel</button>
-          <button type="submit" class="button primary" id="history-rerun-run" data-i18n="history.rerun">Rerun</button>
+          <button type="submit" class="button primary" id="history-rerun-run" data-i18n="history.rerun">Transcribe again</button>
         </footer>
       </form>
     </dialog>

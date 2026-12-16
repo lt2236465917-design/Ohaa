@@ -1,3 +1,4 @@
+import { X } from "lucide-react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
@@ -316,7 +317,7 @@ function Chord({ action, codes, live, onStart, onRemove, blocked = false }) {
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 rounded-full bg-muted px-1",
+        "chord-group inline-flex items-center gap-1 rounded-[var(--radius-control)] px-1",
         (live?.reason || live?.tooMany || problem) && "ring-1 ring-destructive",
       )}
       title={problem ? t.text(problem.reason) : undefined}
@@ -324,7 +325,7 @@ function Chord({ action, codes, live, onStart, onRemove, blocked = false }) {
     >
       <button
         type="button"
-        className="inline-flex min-h-7 items-center gap-1 rounded-full px-1 disabled:cursor-not-allowed"
+        className="chord-edit inline-flex min-h-7 items-center gap-1 rounded-[var(--radius-control)] px-1 disabled:cursor-not-allowed"
         data-chord=""
         aria-pressed={Boolean(live)}
         aria-describedby={live || problem ? `notice-${action.id}` : undefined}
@@ -352,12 +353,12 @@ function Chord({ action, codes, live, onStart, onRemove, blocked = false }) {
       {removable && onRemove ? (
         <button
           type="button"
-          className="min-h-6 min-w-6 rounded-full text-sm text-muted-foreground hover:bg-background hover:text-destructive"
+          className="chord-clear remove-action grid min-h-6 min-w-6 place-items-center rounded-[var(--radius-control)] text-muted-foreground"
           data-hotkey-keep=""
           aria-label={t("hotkeyRecord.remove", { chord: text })}
           onClick={onRemove}
         >
-          ×
+          <X aria-hidden="true" className="size-3.5" />
         </button>
       ) : null}
     </span>

@@ -1,7 +1,9 @@
 import { lookupView } from "../../../hub/engine/lookup-view.mjs";
-import { itemName, MODE_ROLES, makerName, plazaView } from "../../../hub/engine/plaza-view.mjs";
+import { itemName, MODE_ROLES, makerName, modeName, plazaView } from "../../../hub/engine/plaza-view.mjs";
+import { needText } from "../../../hub/route-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 import { t } from "./i18n.js";
+import { attempt, problemText } from "./talk.js";
 
 export const voiceRoles = (mode) => MODE_ROLES[mode] ?? [];
 
@@ -13,6 +15,34 @@ export function optionId(group, item) {
 
 export function localItems(plaza) {
   return plaza.shelves.transcribe.find((group) => group.kind === "local")?.items ?? [];
+}
+
+// 从搜索、引擎和推荐方案切换后都以刷新后的配置为准。选中一种方式并不表示已经能听写。
+export async function changeMode(mode, { refresh, say, preset }) {
+  const result = await attempt(() => window.ohaa.setMode(mode, preset?.settings));
+  const next = await refresh();
+  if (!result.ok) {
+    say(`${t("home.mode.failed")} · ${problemText(result.problem)}`, { tone: "error" });
+    return false;
+  }
+  if (result.result?.note) say(t.text(result.result.note));
+  else if (next?.plaza?.mode === mode) {
+    const { plaza } = next;
+    const way = plaza.ways[mode];
+    const platformOf = (id) => plaza.platforms.find((item) => item.id === id) ?? { id, name: id };
+    const downloadOf = (id) => localItems(plaza).find((item) => item.choice === id)?.download;
+    const missing = way.needs.map((need) => {
+      if (need.kind === "download" && !downloadOf(need.model)) return t("home.mode.downloadFirst");
+      return needText(need, { hops: way.hops, platformOf, downloadOf });
+    });
+    const label =
+      preset && !missing.length && !way.problem
+        ? t("presets.enabled", { name: t(`presets.items.${preset.id}.name`) })
+        : t("home.mode.switched", { mode: modeName(mode) });
+    const detail = way.problem ? t.text(way.problem) : missing.join(" · ");
+    say([label, detail].filter(Boolean).join(" · "), { tone: detail || !next.summary?.ready ? "default" : "success" });
+  }
+  return true;
 }
 
 function effortsOf(view, group, item, role) {

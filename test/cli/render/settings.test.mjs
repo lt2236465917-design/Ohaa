@@ -38,7 +38,7 @@ test("设置逐项列出现在的值、从哪来、能填什么，后面是文�
   assert.match(text, /customParams\s+默认/);
   assert.match(text, /modelSource\s+cn\s+魔搭 · 默认/);
   assert.match(text, /cn \/ original/);
-  assert.match(text, /localModelMemory\s+resident\s+常驻内存 · 默认/);
+  assert.match(text, /localModelMemory\s+resident\s+一直保留在内存中 · 默认/);
   assert.match(text, /resident \/ 1m \/ 5m \/ 10m \/ 30m/);
   assert.match(text, /acceleration\s+auto\s+自动 · 默认/);
   assert.match(text, /auto \/ cpu/);

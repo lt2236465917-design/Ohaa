@@ -6,25 +6,59 @@ import * as TabsPrimitive from "@radix-ui/react-tabs";
 import * as TooltipPrimitive from "@radix-ui/react-tooltip";
 import { cva } from "class-variance-authority";
 import { X } from "lucide-react";
+import { useRef } from "react";
 import { cn } from "@/lib/utils";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
 export function DialogTitle({ className, ...props }) {
-  return <DialogPrimitive.Title className={cn("pr-8 text-base font-semibold", className)} {...props} />;
+  return (
+    <DialogPrimitive.Title
+      className={cn("dialog-title pr-8 text-lg font-semibold tracking-tight", className)}
+      {...props}
+    />
+  );
 }
 
 export function DialogDescription({ className, ...props }) {
-  return <DialogPrimitive.Description className={cn("mt-1 text-sm text-muted-foreground", className)} {...props} />;
+  return (
+    <DialogPrimitive.Description
+      className={cn("dialog-description mt-1 text-sm text-muted-foreground", className)}
+      {...props}
+    />
+  );
 }
 
-export function DialogContent({ className, children, ...props }) {
+export function DialogContent({ className, children, fallbackFocusId, initialFocusId, ...props }) {
+  // 受控弹窗不一定有 DialogTrigger。只在焦点落回页面时归还，避免抢走下一个弹窗的焦点。
+  const opener = useRef(null);
+  function restoreFocus(event) {
+    if (document.activeElement !== document.body || document.querySelector('[role="dialog"][data-state="open"]'))
+      return;
+    const trigger = opener.current;
+    const target =
+      trigger?.isConnected && trigger !== document.body
+        ? trigger
+        : fallbackFocusId && document.getElementById(fallbackFocusId);
+    if (!target) return;
+    event.preventDefault();
+    target.focus();
+  }
   return (
     <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="dialog-shade fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[3px]" />
+      <DialogPrimitive.Overlay className="dialog-shade fixed inset-0 z-50 bg-[var(--scrim)] backdrop-blur-[5px]" />
       <DialogPrimitive.Content
+        onOpenAutoFocus={(event) => {
+          opener.current = document.activeElement;
+          const field = initialFocusId && document.getElementById(initialFocusId);
+          if (field && !field.disabled) {
+            event.preventDefault();
+            field.focus();
+          }
+        }}
+        onCloseAutoFocus={restoreFocus}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 w-[min(100%-2rem,40rem)] -translate-x-1/2 -translate-y-1/2 rounded-3xl border border-border bg-background p-6 shadow-xl",
+          "dialog-panel fixed top-1/2 left-1/2 z-50 w-[min(100%-2rem,40rem)] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-card)] bg-popover p-6",
           className,
         )}
         {...props}
@@ -38,10 +72,13 @@ export function DialogContent({ className, children, ...props }) {
 export function DialogClose({ label, className }) {
   return (
     <DialogPrimitive.Close
-      className={cn("absolute top-4 right-4 rounded-full p-2 text-muted-foreground hover:bg-muted", className)}
+      className={cn(
+        "dialog-close absolute top-6 right-5 grid size-[var(--control-sm)] place-items-center rounded-[var(--radius-control)] text-muted-foreground",
+        className,
+      )}
       aria-label={label}
     >
-      <X className="size-4" />
+      <X className="size-4" aria-hidden="true" />
     </DialogPrimitive.Close>
   );
 }
@@ -73,7 +110,7 @@ export function HoverCardContent({ className, ...props }) {
     <HoverCardPrimitive.Portal>
       <HoverCardPrimitive.Content
         className={cn(
-          "z-[80] rounded-2xl border border-border bg-popover p-3 text-popover-foreground shadow-lg",
+          "z-[80] rounded-[var(--radius-block)] border border-border bg-popover p-3 text-popover-foreground shadow-[var(--shadow-popover)]",
           className,
         )}
         sideOffset={8}
@@ -93,10 +130,7 @@ export const TabsList = ({ className, ...props }) => (
 );
 export const TabsTrigger = ({ className, ...props }) => (
   <TabsPrimitive.Trigger
-    className={cn(
-      "rounded-full px-3 py-2 text-left text-sm text-muted-foreground data-[state=active]:bg-[var(--fill-selected)] data-[state=active]:font-medium data-[state=active]:text-foreground",
-      className,
-    )}
+    className={cn("rounded-[var(--radius-block)] px-3 py-2 text-left text-sm text-muted-foreground", className)}
     {...props}
   />
 );

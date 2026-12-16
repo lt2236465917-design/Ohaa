@@ -1,19 +1,29 @@
 import NumberFlow from "@number-flow/react";
-import { ChevronLeft, TrendingDown, TrendingUp } from "lucide-react";
+import {
+  AudioLines,
+  CalendarDays,
+  ChevronDown,
+  ChevronLeft,
+  Gauge,
+  Hourglass,
+  TextCursorInput,
+  TrendingDown,
+  TrendingUp,
+} from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DictationStatus } from "@/components/dictation-status";
 import { Loading, Retry } from "@/components/load-state";
+import { ProviderMark } from "@/components/provider-mark";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/overlay";
+import { conversionNote, displayAmount, formatCost, inYuan } from "@/lib/cost";
 import { t } from "@/lib/i18n";
 import { COUNT_FORMAT, usdFormat, usdValue } from "@/lib/number-flow-format";
 import { useHistoryData } from "@/lib/use-history-data";
 import { PageHeader } from "@/shell";
-import { formatSeconds, formatSpan, formatTokens, formatUsd } from "../../../../usage/format.mjs";
+import { formatSeconds, formatSpan, formatTokens } from "../../../../usage/format.mjs";
 import { activityGrid, dayKey, TYPING_WPM } from "../../../../usage/insights.mjs";
 import { curvePath, smoothed, spreadFor } from "../../../hub/trend.mjs";
 import { platformName } from "../../../shared/dom.mjs";
-import { PROVIDER_ICON_PATHS } from "../../../shared/provider-icons.mjs";
 
 const LEVELS = ["none", "light", "moderate", "high", "power"];
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
@@ -40,18 +50,14 @@ function pctChange(recent, previous) {
 function TrendBadge({ pct }) {
   if (pct == null) return null;
   if (pct === 0) {
-    return (
-      <Badge variant="outline" className="trend-badge">
-        {t("home.trendFlat")}
-      </Badge>
-    );
+    return <span className="trend-badge">{t("home.trendFlat")}</span>;
   }
   const Icon = pct > 0 ? TrendingUp : TrendingDown;
   return (
-    <Badge variant="outline" className="trend-badge">
+    <span className="trend-badge">
       <Icon className="size-3" aria-hidden="true" />
       {pct > 0 ? `+${pct}%` : `${pct}%`}
-    </Badge>
+    </span>
   );
 }
 
@@ -70,11 +76,12 @@ function Stat({ value, unit, label }) {
 }
 
 // 统计卡：标签 + 右上趋势标签，大号数字，底下一行说明
-function StatCard({ label, value, unit, pct, note }) {
+function StatCard({ icon: Icon, label, value, unit, pct, note }) {
   const empty = value == null;
   return (
     <div className="stat-card">
       <div className="stat-card-top">
+        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
         <p className="stat-label">{label}</p>
         <TrendBadge pct={pct} />
       </div>
@@ -216,7 +223,7 @@ function Heatmap({ insights, onDay }) {
 
 function money(row) {
   if (row.calls > 0 && row.unpricedCalls === row.calls) return "—";
-  return formatUsd(row.costUsd ?? 0);
+  return formatCost(row.costUsd ?? 0);
 }
 
 function shareText(cost, total) {
@@ -259,19 +266,6 @@ function detailText(row) {
     .join(" · ");
 }
 
-function ProviderMark({ id }) {
-  const icon = PROVIDER_ICON_PATHS[id];
-  if (!icon) return null;
-  const layers = typeof icon === "string" ? [{ d: icon }] : icon;
-  return (
-    <svg className="provider-icon" viewBox="0 0 24 24" aria-hidden="true">
-      {layers.map((layer) => (
-        <path key={`${layer.d}:${layer.opacity ?? ""}`} d={layer.d} fillOpacity={layer.opacity} fillRule={layer.rule} />
-      ))}
-    </svg>
-  );
-}
-
 function ModelName({ row }) {
   const name = row.local ? row.name : platformName({ id: row.icon, name: row.name });
   return (
@@ -296,8 +290,9 @@ function trendOf(buckets, key, peak) {
   return { d: curvePath(points), x: x / buckets.length, y: y / 100, width: buckets.length };
 }
 
-function Spend({ usage }) {
+function Spend({ usage, costRequest, settled }) {
   const [periodName, setPeriodName] = useState("month");
+  const [expanded, setExpanded] = useState(false);
   const [focusKey, setFocusKey] = useState(null);
   const [tipIndex, setTipIndex] = useState(null);
   const [cursor, setCursor] = useState(null);
@@ -324,7 +319,25 @@ function Spend({ usage }) {
     tip.style.top = `${plot.getBoundingClientRect().top - box.top}px`;
   }, [tipIndex]);
 
-  if (!usage || usage.total.calls === 0 || !period) return null;
+  const hasUsage = Boolean(usage?.total?.calls && period);
+  useEffect(() => {
+    if (!costRequest || !settled) return;
+    if (hasUsage) setExpanded(true);
+    const frame = requestAnimationFrame(() => {
+      const card = cardRef.current;
+      card?.focus({ preventScroll: true });
+      card?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [costRequest, settled, hasUsage]);
+
+  if (!hasUsage) {
+    return costRequest && settled ? (
+      <p ref={cardRef} tabIndex={-1} role="status" className="card p-4 text-sm text-muted-foreground">
+        {t("home.noUsage")}
+      </p>
+    ) : null;
+  }
   const unit = period.series?.unit;
   const years = new Set(buckets.map(({ start }) => new Date(start).getFullYear()));
   const tickOptions =
@@ -352,12 +365,10 @@ function Spend({ usage }) {
     : period.models.every((row) => row.local)
       ? "home.noCost"
       : "home.unpricedOnly";
-  const notes = [
+  const summary = [
     period.dictations > 0 ? t("home.dictations", { count: period.dictations }) : "",
     period.lookups > 0 ? t("home.lookups", { count: period.lookups }) : "",
-    period.tokens > 0 ? t("home.tokenTotal", { count: formatTokens(period.tokens) }) : "",
     period.checks > 0 ? t("home.checks", { count: period.checks }) : "",
-    period.cacheCostUsd > 0 ? t("home.cache", { cost: formatUsd(period.cacheCostUsd) }) : "",
     period.models.some((row) => row.unpricedCalls > 0)
       ? t("home.unpriced", {
           models: t.list(period.models.filter((row) => row.unpricedCalls > 0).map((row) => row.model)),
@@ -366,7 +377,18 @@ function Spend({ usage }) {
       : "",
   ].filter(Boolean);
   const spendTotal = period.costUsd ?? 0;
-  const spendTotalFormat = usdFormat(spendTotal);
+  const amount = displayAmount(spendTotal);
+  const currencyFormat = usdFormat(amount);
+  const spendTotalFormat = currencyFormat && inYuan() ? { ...currencyFormat, currency: "CNY" } : currencyFormat;
+  const hasCloud = period.models.some((row) => !row.local);
+  const unpriced =
+    period.calls > 0 && hasCloud && period.models.every((row) => row.local || row.unpricedCalls === row.calls);
+  const notes = [
+    period.tokens > 0 ? t("home.tokenTotal", { count: formatTokens(period.tokens) }) : "",
+    period.cacheCostUsd > 0 ? t("home.cache", { cost: formatCost(period.cacheCostUsd) }) : "",
+    hasCloud && !unpriced && inYuan() ? conversionNote() : "",
+    hasCloud && !unpriced ? t("home.estimate") : "",
+  ].filter(Boolean);
   const tipped = tipIndex == null || buckets[tipIndex] == null ? null : buckets[tipIndex];
   const tippedModels = tipped
     ? period.models
@@ -375,16 +397,17 @@ function Spend({ usage }) {
     : [];
 
   return (
-    <section className="card spend" ref={cardRef} aria-label={t("home.spendPeriods")}>
+    <section className="card spend" tabIndex={-1} ref={cardRef} aria-label={t("home.spendPeriods")}>
       <div className="spend-head">
         <div>
           <Stat
             value={
-              // 数字动起来；显示不了的钱数（0、小到不细说的）退回 formatUsd 的纯文本
-              spendTotalFormat ? (
-                <NumberFlow value={usdValue(spendTotal)} format={spendTotalFormat} locales="en" />
+              unpriced ? (
+                "—"
+              ) : spendTotalFormat ? (
+                <NumberFlow value={usdValue(amount)} format={spendTotalFormat} locales="en" />
               ) : (
-                formatUsd(spendTotal)
+                formatCost(spendTotal)
               )
             }
             label={t(`home.spend.${periodName}`)}
@@ -432,7 +455,7 @@ function Spend({ usage }) {
                 type="button"
                 key={bucket.start}
                 className="spend-col"
-                aria-label={[spanText(unit, new Date(bucket.start)), !bucket.future && formatUsd(bucket.costUsd)]
+                aria-label={[spanText(unit, new Date(bucket.start)), !bucket.future && formatCost(bucket.costUsd)]
                   .filter(Boolean)
                   .join(" · ")}
                 disabled={bucket.future}
@@ -475,7 +498,7 @@ function Spend({ usage }) {
             data-edge={peakIndex < 3 ? "start" : peakIndex >= buckets.length - 3 ? "end" : undefined}
             style={{ left: `${((peakIndex + 0.5) / buckets.length) * 100}%` }}
           >
-            {formatUsd(peak)}
+            {formatCost(peak)}
           </span>
         )}
         {trend ? (
@@ -502,47 +525,64 @@ function Spend({ usage }) {
           ))}
         </div>
       </div>
-      <ul className="spend-models">
-        {period.models.map((row) => (
-          <li key={row.key}>
-            <button
-              type="button"
-              className="spend-item"
-              onPointerEnter={() => setFocusKey(row.key)}
-              onPointerLeave={() => setFocusKey(null)}
-              onFocus={() => setFocusKey(row.key)}
-              onBlur={() => setFocusKey(null)}
-            >
-              <ModelName row={row} />
-              <span className="spend-detail">{detailText(row)}</span>
-              <span className="spend-share">{row.local ? "" : shareText(row.costUsd, period.costUsd)}</span>
-              <span className="spend-cost" data-free={row.local ? "" : undefined}>
-                {row.local ? t("home.free") : money(row)}
-              </span>
-              <span className="spend-meter">
-                <span
-                  className="spend-fill"
-                  style={{ width: period.costUsd > 0 ? `${(row.costUsd / period.costUsd) * 100}%` : "0" }}
-                />
-              </span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <p className="spend-note" title={t("home.estimate")}>
-        {notes.join(" · ")}
-      </p>
+      <div className="spend-summary">
+        <p className="spend-note">{summary.join(" · ")}</p>
+        {period.models.length > 0 && (
+          <Button
+            size="sm"
+            variant="ghost"
+            aria-controls="spend-details"
+            aria-expanded={expanded}
+            className="gap-1 px-2 text-muted-foreground"
+            onClick={() => setExpanded(!expanded)}
+          >
+            {t(expanded ? "home.hideCosts" : "home.showCosts")}
+            <ChevronDown aria-hidden="true" className="menu-arrow size-3.5" />
+          </Button>
+        )}
+      </div>
+      <div id="spend-details" hidden={!expanded}>
+        <ul className="spend-models">
+          {period.models.map((row) => (
+            <li key={row.key}>
+              <button
+                type="button"
+                className="spend-item"
+                onPointerEnter={() => setFocusKey(row.key)}
+                onPointerLeave={() => setFocusKey(null)}
+                onFocus={() => setFocusKey(row.key)}
+                onBlur={() => setFocusKey(null)}
+              >
+                <ModelName row={row} />
+                <span className="spend-detail">{detailText(row)}</span>
+                <span className="spend-share">{row.local ? "" : shareText(row.costUsd, period.costUsd)}</span>
+                <span className="spend-cost" data-free={row.local ? "" : undefined}>
+                  {row.local ? t("home.free") : money(row)}
+                </span>
+                <span className="spend-meter">
+                  <span
+                    className="spend-fill"
+                    style={{ width: period.costUsd > 0 ? `${(row.costUsd / period.costUsd) * 100}%` : "0" }}
+                  />
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        {notes.length > 0 ? <p className="spend-note">{notes.join(" · ")}</p> : null}
+      </div>
       <div className="spend-tip" ref={tipRef} hidden={tipped == null}>
         {tipped ? (
           <>
             <span className="spend-tip-head">{spanText(unit, new Date(tipped.start))}</span>
-            <span className="spend-tip-value">{formatUsd(tipped.costUsd)}</span>
-            {tippedModels.map((row) => (
-              <span key={row.key} className="spend-tip-row">
-                <ModelName row={row} />
-                <span className="spend-tip-num">{formatUsd(tipped.models[row.key])}</span>
-              </span>
-            ))}
+            <span className="spend-tip-value">{formatCost(tipped.costUsd)}</span>
+            {expanded &&
+              tippedModels.map((row) => (
+                <span key={row.key} className="spend-tip-row">
+                  <ModelName row={row} />
+                  <span className="spend-tip-num">{formatCost(tipped.models[row.key])}</span>
+                </span>
+              ))}
           </>
         ) : null}
       </div>
@@ -586,6 +626,7 @@ function Overview({ insights, onNavigate }) {
         </div>
         <div className="stat-grid card">
           <StatCard
+            icon={TextCursorInput}
             label={t("home.words")}
             value={<NumberFlow value={values.words} format={COUNT_FORMAT} locales="en" />}
             unit={t("units.words", { count: values.words })}
@@ -599,6 +640,7 @@ function Overview({ insights, onNavigate }) {
             }
           />
           <StatCard
+            icon={Hourglass}
             label={t("home.saved")}
             value={saved.value}
             unit={t(`units.${saved.unit}`)}
@@ -606,6 +648,7 @@ function Overview({ insights, onNavigate }) {
             note={t("home.savedEstimate", { wpm: TYPING_WPM })}
           />
           <StatCard
+            icon={Gauge}
             label={t("home.speed")}
             value={
               values.seconds > 0 ? (
@@ -621,6 +664,7 @@ function Overview({ insights, onNavigate }) {
             }
           />
           <StatCard
+            icon={AudioLines}
             label={t("home.time")}
             value={time.value}
             unit={t(`units.${time.unit}`)}
@@ -629,21 +673,27 @@ function Overview({ insights, onNavigate }) {
           />
         </div>
       </section>
-      <section className="card activity-card" aria-label={t("home.activity")}>
-        <div className="streaks">
-          {[
-            ["active", insights.activeDays],
-            ["streak", insights.currentStreak],
-            ["longest", insights.longestStreak],
-          ].map(([key, value]) => (
-            <div key={key}>
-              <Stat
-                value={<NumberFlow value={value} format={COUNT_FORMAT} locales="en" />}
-                unit={days(value)}
-                label={t(`home.${key}`)}
-              />
-            </div>
-          ))}
+      <section className="card activity-card" aria-labelledby="activity-title">
+        <div className="activity-heading">
+          <h2 id="activity-title" className="flex items-center gap-2 text-base font-semibold">
+            <CalendarDays aria-hidden="true" className="size-4" />
+            {t("home.activity")}
+          </h2>
+          <div className="streaks">
+            {[
+              ["active", insights.activeDays],
+              ["streak", insights.currentStreak],
+              ["longest", insights.longestStreak],
+            ].map(([key, value]) => (
+              <div key={key}>
+                <Stat
+                  value={<NumberFlow value={value} format={COUNT_FORMAT} locales="en" />}
+                  unit={days(value)}
+                  label={t(`home.${key}`)}
+                />
+              </div>
+            ))}
+          </div>
         </div>
         <Heatmap insights={insights} onDay={(day) => onNavigate("history", { day })} />
       </section>
@@ -651,7 +701,42 @@ function Overview({ insights, onNavigate }) {
   );
 }
 
-export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice }) {
+// 与下方热力图共用本地日历日。每段代表一天的听写次数，不读取麦克风。
+function ActivityWave({ perDay }) {
+  const today = new Date();
+  const days = Array.from({ length: 42 }, (_, i) => {
+    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 41 + i);
+    return { date, count: perDay[dayKey(date)] ?? 0 };
+  });
+  const peak = Math.max(...days.map(({ count }) => count));
+  if (!peak) return null;
+  const format = new Intl.DateTimeFormat(t.locale, { month: "short", day: "numeric" });
+  return (
+    <div className="activity-slot">
+      <svg className="activity-wave" viewBox="0 0 210 48" preserveAspectRatio="none" aria-hidden="true">
+        <title>
+          {t("home.activity")} · {format.formatRange(days[0].date, today)}
+        </title>
+        {days.map(({ date, count }, index) => {
+          const height = 2 + (42 * count) / peak;
+          return (
+            <rect
+              key={dayKey(date)}
+              x={index * 5 + 1}
+              y={24 - height / 2}
+              width="3"
+              height={height}
+              rx="1.5"
+              opacity={count ? 0.45 + (0.55 * count) / peak : 0.18}
+            />
+          );
+        })}
+      </svg>
+    </div>
+  );
+}
+
+export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice, costRequest }) {
   const { insights, usage, error, retry, unconfirmed } = useHistoryData();
   const first = insights?.activeDays === 0;
   return (
@@ -676,7 +761,9 @@ export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice 
           onSettings={onSettings}
           onEngine={onEngine}
           onFix={onFix}
-        />
+        >
+          {insights && !first && <ActivityWave perDay={insights.perDay} />}
+        </DictationStatus>
         {error ? <Retry message={error} onRetry={retry} /> : null}
         {!insights && !error ? <Loading /> : null}
         {first ? (
@@ -690,7 +777,7 @@ export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice 
         ) : insights ? (
           <Overview insights={insights} onNavigate={onNavigate} />
         ) : null}
-        <Spend usage={usage} />
+        <Spend usage={usage} costRequest={costRequest} settled={Boolean(insights && !error)} />
       </div>
     </section>
   );

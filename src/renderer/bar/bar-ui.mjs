@@ -113,7 +113,9 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   function drawHint() {
     const canUseOriginal = originalOffered();
     body.toggleAttribute("data-original", canUseOriginal);
-    buttons.confirm.ariaDisabled = String(!canUseOriginal && !controlsIn(view).includes("confirm"));
+    buttons.confirm.ariaDisabled = String(
+      !canUseOriginal && (!controlsIn(view).includes("confirm") || confirmLabel === "bar.copying"),
+    );
     buttons.confirm.ariaLabel = t(
       canUseOriginal ? "bar.original" : (confirmLabel ?? (view === View.LEARN ? "bar.accept" : "bar.finish")),
     );
@@ -162,7 +164,11 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
     button.setAttribute("aria-expanded", String(chipOpen));
     button.append(Object.assign(document.createElement("span"), { textContent: t.text(chip.text) }));
     if (choosable()) {
-      button.append(Object.assign(document.createElement("span"), { className: "caret", textContent: "⌄" }));
+      button.setAttribute("aria-haspopup", "listbox");
+      button.insertAdjacentHTML(
+        "beforeend",
+        '<svg class="caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M1 3l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      );
     }
     const menu = document.createElement("div");
     menu.className = "menu";
@@ -224,13 +230,15 @@ export function createBarUi({ document, host, keys: initialKeys, t: initialT, on
   /** 一个按钮在窗口里的位置。按排版算，不看正在进行的动画：条出现时是从下面浮上来的，量那一刻的位置会偏 */
   function regionOf(id) {
     const button = elementOf(id);
-    let x = -HIT_SLOP;
-    let y = -HIT_SLOP;
+    // 只有两端的圆形按钮需要扩大热区。相邻的语言选项若各扩 6px，会把下一行的点击算到上一行。
+    const inset = buttons[id] ? HIT_SLOP : 0;
+    let x = -inset;
+    let y = -inset;
     for (let node = button; node !== null; node = node.offsetParent) {
       x += node.offsetLeft;
       y += node.offsetTop;
     }
-    return { id, x, y, width: button.offsetWidth + 2 * HIT_SLOP, height: button.offsetHeight + 2 * HIT_SLOP };
+    return { id, x, y, width: button.offsetWidth + 2 * inset, height: button.offsetHeight + 2 * inset };
   }
 
   /** 这个样子下该截什么就让宿主截什么。和上一次一样就不重复说 */

@@ -4,6 +4,7 @@ import { Practice } from "@/components/practice";
 import { Button } from "@/components/ui/button";
 import { t } from "@/lib/i18n";
 import { routeSummary } from "@/lib/route-summary";
+import { fixLabel, missingText } from "@/lib/setup-action";
 import { chordKeycaps } from "../../../../hotkeys/chord.mjs";
 import { modeName } from "../../../hub/engine/plaza-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
@@ -45,7 +46,7 @@ function shortcutInfo({ id, inEffect }, { translate, lookup, plaza }) {
   return { note: t("home.lookupDestination", { platform }) };
 }
 
-export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix, first, practice }) {
+export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix, first, practice, children }) {
   const [open, setOpen] = useState(null);
   const start = useRef(null);
   useEffect(() => {
@@ -57,7 +58,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
   const ready = summary?.ready;
   const needsFix = Boolean(summary?.missing?.length || summary?.degraded);
   const issue = summary?.missing?.length
-    ? t("hub.missing", { items: t.list(summary.missing) })
+    ? missingText(summary.missing)
     : summary?.degraded
       ? t.text(summary.degraded)
       : null;
@@ -82,7 +83,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
             {usable && !showing ? (
               <Button
                 ref={start}
-                variant="outline"
+                className="bg-foreground text-card"
                 size="sm"
                 onClick={() => {
                   setOpen(true);
@@ -95,6 +96,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
           </h2>
           {privacy ? <p className="mt-1.5 text-xs leading-relaxed text-muted-foreground">{privacy}</p> : null}
         </div>
+        {usable && !needsFix ? children : null}
         <button
           type="button"
           className="route-link"
@@ -103,7 +105,9 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
         >
           <span className="min-w-0">
             <span className="block text-sm font-medium">{modeName(plaza.mode)}</span>
-            {models ? <span className="mt-0.5 block truncate text-xs text-muted-foreground">{models}</span> : null}
+            {models ? (
+              <span className="mt-0.5 block text-xs text-balance text-muted-foreground wrap-anywhere">{models}</span>
+            ) : null}
           </span>
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </button>
@@ -112,7 +116,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
         <div className="setup-issue">
           <span className="min-w-0 flex-1">{issue}</span>
           <Button size="sm" onClick={onFix}>
-            {t("hub.fix")}
+            {fixLabel(setup)}
           </Button>
         </div>
       )}

@@ -13,7 +13,7 @@ export function Input({ className, ...props }) {
   return (
     <input
       className={cn(
-        "h-9 w-full rounded-2xl border border-border/70 bg-[var(--surface-solid)] px-3.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+        "text-field h-[var(--control-md)] w-full rounded-[var(--radius-control)] bg-[var(--surface-solid)] px-3 text-sm placeholder:text-muted-foreground disabled:opacity-50",
         className,
       )}
       {...props}
@@ -37,13 +37,10 @@ export const Textarea = forwardRef(function Textarea({ className, ...props }, re
 export function Switch({ className, ...props }) {
   return (
     <SwitchPrimitive.Root
-      className={cn(
-        "inline-flex h-6 w-10 shrink-0 items-center rounded-full bg-muted transition-colors data-[state=checked]:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
-        className,
-      )}
+      className={cn("toggle-track inline-flex shrink-0 items-center disabled:opacity-40", className)}
       {...props}
     >
-      <SwitchPrimitive.Thumb className="pointer-events-none block size-5 translate-x-0.5 rounded-full bg-background shadow transition-transform data-[state=checked]:translate-x-4" />
+      <SwitchPrimitive.Thumb className="pointer-events-none block" />
     </SwitchPrimitive.Root>
   );
 }
@@ -55,14 +52,14 @@ export function SelectTrigger({ className, children, ...props }) {
   return (
     <SelectPrimitive.Trigger
       className={cn(
-        "flex h-8 min-w-36 items-center justify-between gap-2 rounded-full bg-muted px-3 text-sm font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40",
+        "control-face menu-trigger flex h-[var(--control-md)] min-w-36 items-center justify-between gap-2 rounded-[var(--radius-control)] px-3 text-sm font-medium",
         className,
       )}
       {...props}
     >
       {children}
       <SelectPrimitive.Icon asChild>
-        <ChevronDown className="size-3.5 opacity-60" />
+        <ChevronDown aria-hidden="true" className="menu-arrow size-3.5 shrink-0 text-muted-foreground" />
       </SelectPrimitive.Icon>
     </SelectPrimitive.Trigger>
   );
@@ -87,14 +84,15 @@ export function SelectContent({ className, children, ...props }) {
       <SelectPrimitive.Content
         ref={isolateMenu}
         className={cn(
-          "z-[80] max-h-72 overflow-hidden rounded-2xl border border-border bg-popover text-popover-foreground shadow-lg",
+          "choice-menu z-[80] overflow-hidden rounded-[var(--radius-block)] bg-popover text-popover-foreground",
           className,
         )}
         position="popper"
         sideOffset={6}
+        collisionPadding={12}
         {...props}
       >
-        <SelectPrimitive.Viewport className="p-1">{children}</SelectPrimitive.Viewport>
+        <SelectPrimitive.Viewport className="choice-viewport p-1.5">{children}</SelectPrimitive.Viewport>
       </SelectPrimitive.Content>
     </SelectPrimitive.Portal>
   );
@@ -104,14 +102,14 @@ export function SelectItem({ className, children, ...props }) {
   return (
     <SelectPrimitive.Item
       className={cn(
-        "relative flex cursor-pointer items-center rounded-xl py-2 pr-8 pl-3 text-sm outline-none focus:bg-muted data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
+        "choice-item relative flex cursor-pointer items-center rounded-[var(--radius-control)] py-1.5 pr-9 pl-3 text-sm outline-none select-none data-[disabled]:pointer-events-none data-[disabled]:opacity-40",
         className,
       )}
       {...props}
     >
       <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-      <SelectPrimitive.ItemIndicator className="absolute right-2">
-        <Check className="size-4" />
+      <SelectPrimitive.ItemIndicator className="menu-check absolute right-3 text-primary">
+        <Check className="size-4" aria-hidden="true" />
       </SelectPrimitive.ItemIndicator>
     </SelectPrimitive.Item>
   );
@@ -125,7 +123,7 @@ export function ChoiceSelect({ id, value, onValueChange, options, label, disable
       <SelectTrigger id={id} aria-label={label} className={className} {...trigger}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent aria-label={label}>
         {list.map(([optionValue, optionLabel]) => (
           <SelectItem key={optionValue} value={optionValue}>
             {optionLabel}

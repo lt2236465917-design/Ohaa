@@ -1,12 +1,29 @@
-import { BookPlus, Copy, Download, LoaderCircle, Play, RotateCw, Square } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import {
+  AudioLines,
+  BookPlus,
+  CircleAlert,
+  Copy,
+  Download,
+  History as HistoryIcon,
+  Languages,
+  LoaderCircle,
+  Mic,
+  Play,
+  RotateCw,
+  ScanText,
+  SearchX,
+  Square,
+} from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Conversation, ConversationContent, ConversationEmptyState } from "@/components/ai/conversation";
 import { Reasoning, ReasoningContent, ReasoningTrigger } from "@/components/ai/reasoning";
+import { HistoryDate } from "@/components/history-date";
 import { Loading, Retry } from "@/components/load-state";
 import { SearchField } from "@/components/search-field";
 import { Button } from "@/components/ui/button";
-import { ChoiceSelect, Input } from "@/components/ui/form";
+import { ChoiceSelect } from "@/components/ui/form";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
+import { formatCost } from "@/lib/cost";
 import { t } from "@/lib/i18n";
 import { routeSummary } from "@/lib/route-summary";
 import { attempt, problemText } from "@/lib/talk";
@@ -14,13 +31,21 @@ import { useHistoryData } from "@/lib/use-history-data";
 import { usePlayback } from "@/lib/use-playback";
 import { PageHeader } from "@/shell";
 import { ACTIONS, SPOKEN_ACTIONS } from "../../../../hotkeys/actions.mjs";
-import { formatSeconds, formatTokens, formatUsd } from "../../../../usage/format.mjs";
+import { formatSeconds, formatTokens } from "../../../../usage/format.mjs";
 import { MAX_TERM_LENGTH, termLength } from "../../../../vocabulary/terms.mjs";
 import { modeName, roleName } from "../../../hub/engine/plaza-view.mjs";
 import { needText } from "../../../hub/route-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 
 const FEATURES = ACTIONS.filter((action) => action.when === "always").map(({ id }) => id);
+
+const ACTION_ICONS = { dictate: Mic, translate: Languages, lookup: ScanText };
+
+function playbackTime(duration) {
+  if (!Number.isFinite(duration) || duration <= 0) return null;
+  const seconds = Math.round(duration);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
 
 function formatDuration(seconds) {
   const whole = Math.round(seconds);
@@ -34,7 +59,7 @@ function detailsOf(row) {
     ? [t("history.recording", { duration: formatDuration(row.duration) })]
     : [];
   if (row.usage) {
-    const cost = row.usage.costUsd === null ? t("history.unpriced") : formatUsd(row.usage.costUsd);
+    const cost = Number.isFinite(row.usage.costUsd) ? formatCost(row.usage.costUsd) : t("history.unpriced");
     lines.push(t("history.model", { latency: formatSeconds(row.usage.latencyMs, t), cost }));
     lines.push(t("history.models", { models: row.usage.models.join(" · ") }));
     const tokens = { input: formatTokens(row.usage.inputTokens), output: formatTokens(row.usage.outputTokens) };
@@ -112,7 +137,7 @@ function ResultText({ text, query, copy }) {
         onClick={(event) => {
           if (event.detail === 0 || window.getSelection()?.isCollapsed) copy(text);
         }}
-        className="block w-full cursor-pointer select-text whitespace-pre-wrap wrap-anywhere text-left text-sm leading-relaxed text-foreground transition-opacity hover:opacity-80"
+        className="block w-full select-text whitespace-pre-wrap wrap-anywhere text-left text-sm leading-relaxed"
       >
         <Highlight text={text} query={query} />
       </button>
@@ -145,6 +170,20 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
   const filtered = query.trim() !== "" || filter !== "all" || outcome !== "all" || day !== "";
   const { rows = [], next, error, loading, retry } = useHistoryData(request);
 
+  const exportButton = useRef(null);
+  const exportRequest = initial?.exportRequest;
+  const focusedExport = useRef(null);
+  useEffect(() => {
+    if (!exportRequest || focusedExport.current === exportRequest || loading) return;
+    const frame = requestAnimationFrame(() => {
+      focusedExport.current = exportRequest;
+      const target = exportButton.current?.disabled ? top.current : exportButton.current;
+      target?.focus({ preventScroll: true });
+      top.current?.closest("main")?.scrollTo(0, 0);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [exportRequest, loading]);
+
   function changePage(stack, focus = false) {
     stop();
     setPages(stack);
@@ -153,6 +192,7 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
   }
 
   function reset() {
+    top.current?.querySelector('input[type="search"]')?.focus({ preventScroll: true });
     setQuery("");
     setDay("");
     setFilter("all");
@@ -175,7 +215,7 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
     else if (result.result) say(t("history.exportDone", { count: result.result.count }));
   }
 
-  async function openRerun(id) {
+  async function openRerun(id, label) {
     if (pending) return;
     stop();
     setPending(id);
@@ -194,6 +234,7 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
     }
     setRerun({
       id,
+      label,
       options,
       mode: selected,
       skipVocabulary: Boolean(options.canSkipVocabulary),
@@ -272,32 +313,71 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
     hourCycle: "h23",
   });
 
+  const results =
+    filtered || pages.length > 1 ? (
+      <div className="history-results">
+        {!loading && !error ? (
+          <span className="text-xs text-muted-foreground" role="status">
+            {t("history.found", { count: rows.length, page: pages.length })}
+          </span>
+        ) : null}
+        {pages.length > 1 ? (
+          <Button size="sm" variant="ghost" onClick={() => changePage([null], true)}>
+            {t("history.first")}
+          </Button>
+        ) : null}
+        {filtered ? (
+          <Button size="sm" variant="secondary" onClick={reset}>
+            {t("history.reset")}
+          </Button>
+        ) : null}
+      </div>
+    ) : null;
+
   return (
     <section ref={top} tabIndex={-1} aria-labelledby="history-title" className="history-page">
       <PageHeader
         id="history-title"
         title={t("history.title")}
-        lede={t(outcome === "unconfirmed" ? "history.verifyFirst" : "history.lede")}
+        lede={
+          outcome === "unconfirmed"
+            ? t("history.verifyFirst")
+            : exportRequest && !loading && !error
+              ? t(rows.length ? "history.exportHint" : "history.nothingToExport")
+              : null
+        }
         tools={
-          <fieldset className="segmented m-0 border-0" aria-label={t("history.filter")}>
-            {["all", ...FEATURES].map((id) => (
-              <button
-                key={id}
-                type="button"
-                className="segment"
-                aria-pressed={filter === id}
-                onClick={() => {
-                  setFilter(id);
-                  changePage([null]);
-                }}
-              >
-                {id === "all" ? t("history.all") : t(`actions.${id}.name`)}
-              </button>
-            ))}
-          </fieldset>
+          <>
+            <fieldset className="segmented m-0 border-0" aria-label={t("history.filter")}>
+              {["all", ...FEATURES].map((id) => (
+                <button
+                  key={id}
+                  type="button"
+                  className="segment"
+                  aria-pressed={filter === id}
+                  onClick={() => {
+                    setFilter(id);
+                    changePage([null]);
+                  }}
+                >
+                  {id === "all" ? t("history.all") : t(`actions.${id}.name`)}
+                </button>
+              ))}
+            </fieldset>
+            <Button
+              variant="secondary"
+              ref={exportButton}
+              onClick={exportRows}
+              title={t("history.exportHint")}
+              disabled={exporting || loading || Boolean(error) || !rows.length}
+            >
+              <Download className="size-4" aria-hidden="true" />
+              {t(exporting ? "history.exporting" : "history.export")}
+            </Button>
+          </>
         }
       />
-      <div className="history-tools mb-4 flex flex-wrap items-center gap-2">
+      <div className="history-tools">
         <SearchField
           label={t("history.searchAll")}
           value={query}
@@ -321,189 +401,203 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
             changePage([null]);
           }}
         />
-        <Input
-          className="w-auto"
-          type="date"
-          aria-label={t("history.day")}
+        <HistoryDate
           value={day}
-          onChange={(event) => {
-            setDay(event.target.value);
+          onChange={(nextDay) => {
+            setDay(nextDay);
             changePage([null]);
           }}
         />
-        <Button
-          variant="secondary"
-          onClick={exportRows}
-          title={t("history.exportHint")}
-          disabled={exporting || rows.length === 0}
-        >
-          <Download className="size-4" aria-hidden="true" />
-          {t(exporting ? "history.exporting" : "history.export")}
-        </Button>
       </div>
-      {filtered || pages.length > 1 ? (
-        <div className="mb-3 flex items-center justify-end gap-2">
-          {!loading && !error ? (
-            <span className="mr-auto text-xs text-muted-foreground" role="status">
-              {t("history.found", { count: rows.length, page: pages.length })}
-            </span>
-          ) : null}
-          {pages.length > 1 ? (
-            <Button size="sm" variant="ghost" onClick={() => changePage([null], true)}>
-              {t("history.first")}
-            </Button>
-          ) : null}
-          {filtered ? (
-            <Button size="sm" variant="secondary" onClick={reset}>
-              {t("history.reset")}
-            </Button>
-          ) : null}
-        </div>
-      ) : null}
+      {!rows.length || error || loading ? results : null}
       {error ? (
         <Retry message={error} onRetry={retry} />
       ) : loading ? (
         <Loading />
       ) : rows.length === 0 ? (
-        <ConversationEmptyState title={filtered ? t("history.noResults") : t("history.empty")} />
+        <ConversationEmptyState
+          className="card list-empty"
+          icon={filtered ? <SearchX aria-hidden="true" /> : <HistoryIcon aria-hidden="true" />}
+          title={filtered ? t("history.noResults") : t("history.empty")}
+          description={filtered ? null : t("history.lede")}
+        />
       ) : (
-        <Conversation className="gap-3.5" aria-live="off">
-          {groups.map((group) => (
+        <Conversation className="gap-6" aria-live="off">
+          {groups.map((group, index) => (
             <section key={group.start.toISOString()}>
-              <h2 className="mb-2 text-xs font-medium text-muted-foreground">{dayTitle(group.start, now)}</h2>
-              <ConversationContent className="card history-list gap-1 py-2!">
+              <div className="history-day">
+                <h2>{dayTitle(group.start, now)}</h2>
+                {index === 0 &&
+                  (results ??
+                    (rows.some((item) => item.refinedText && item.status !== "failed") ? (
+                      <span>{t("history.clickToCopy")}</span>
+                    ) : null))}
+              </div>
+              <ConversationContent className="card history-list gap-0">
                 {group.rows.map((row) => {
                   const failed = row.status === "failed";
                   const silent = !failed && row.refinedText === "";
                   const detail = detailsOf(row);
+                  const translating = row.kind === "translate";
+                  const rerunLabel = t(translating ? "history.retranslate" : "history.rerun");
+                  const KindIcon = ACTION_ICONS[row.kind] ?? AudioLines;
+                  const isPlaying = playing === row.id;
+                  const duration = playbackTime(row.duration);
                   return (
                     <article
                       key={row.id}
                       data-reprocessed={initial?.focusId === row.id || undefined}
-                      className="group -mx-2 space-y-2 rounded-[var(--radius-control)] px-2 py-2.5 transition-colors hover:bg-[var(--fill-hover)]"
+                      className="history-entry"
+                      data-playing={isPlaying || undefined}
                     >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                          <time dateTime={row.createdAt}>{clock.format(new Date(row.createdAt))}</time>
-                          <span className="tag">{t(`actions.${row.kind}.name`)}</span>
-                          {row.rerunOf ? <span>· {t("history.rerun")}</span> : null}
-                          {row.unconfirmed ? (
-                            <span className="font-medium text-foreground">{t("delivery.historyOnly")}</span>
-                          ) : null}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1">
-                          {row.audioFile ? (
+                      <div className="history-clock">
+                        <time dateTime={row.createdAt}>{clock.format(new Date(row.createdAt))}</time>
+                        {row.audioFile ? (
+                          <span className="playback">
                             <Button
+                              className="play-toggle"
                               size="icon-sm"
                               variant="ghost"
-                              aria-label={playing === row.id ? t("history.stop") : t("history.play")}
-                              title={playing === row.id ? t("history.stop") : t("history.play")}
+                              aria-label={t(isPlaying ? "history.stop" : "history.play")}
+                              aria-describedby={duration ? `duration-${row.id}` : undefined}
+                              title={t(isPlaying ? "history.stop" : "history.play")}
                               onClick={() => togglePlay(row)}
                             >
-                              {playing === row.id ? (
+                              {isPlaying ? (
                                 <Square className="size-3.5" aria-hidden="true" />
                               ) : (
                                 <Play className="size-3.5" aria-hidden="true" />
                               )}
                             </Button>
-                          ) : null}
-                          {failed || silent ? null : (
-                            <Button
-                              size={row.unconfirmed ? "sm" : "icon-sm"}
-                              variant={row.unconfirmed ? "outline" : "ghost"}
-                              aria-label={t(row.unconfirmed ? "history.copyResult" : "history.copy")}
-                              title={t("history.copy")}
-                              onClick={() => copy(row.refinedText)}
-                            >
-                              <Copy className="size-3.5" aria-hidden="true" />
-                              {row.unconfirmed ? t("history.copyResult") : null}
-                            </Button>
-                          )}
-                          {!failed && !silent ? (
-                            <Button
-                              size="icon-sm"
-                              variant="ghost"
-                              aria-label={t("history.addTerm")}
-                              title={t("history.addTerm")}
-                              onMouseDown={(event) => event.preventDefault()}
-                              onClick={(event) => {
-                                const term = selectedTerm(event.currentTarget.closest("article"), row.refinedText);
-                                onNavigate("vocabulary", { add: true, term });
-                              }}
-                            >
-                              <BookPlus className="size-3.5" aria-hidden="true" />
-                            </Button>
-                          ) : null}
-                          {row.audioFile ? (
-                            <Button
-                              size={failed || silent ? "sm" : "icon-sm"}
-                              variant={failed || silent ? "outline" : "ghost"}
-                              aria-busy={pending === row.id}
-                              aria-label={t("history.rerun")}
-                              title={t("history.rerun")}
-                              disabled={Boolean(pending)}
-                              onClick={() => openRerun(row.id)}
-                            >
-                              {pending === row.id ? (
-                                <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
-                              ) : (
-                                <RotateCw className="size-3.5" aria-hidden="true" />
-                              )}
-                              {failed || silent ? t("history.rerun") : null}
-                            </Button>
-                          ) : null}
-                        </div>
-                      </div>
-                      {failed ? (
-                        <p className="text-sm leading-relaxed">
-                          <span className="text-destructive">{t("history.failedLabel")}</span>
-                          <span className="text-muted-foreground">
-                            {" "}
-                            · <Highlight text={row.error} query={query} />
+                            {duration && <span id={`duration-${row.id}`}>{duration}</span>}
                           </span>
-                        </p>
-                      ) : silent ? (
-                        <p className="text-sm leading-relaxed text-muted-foreground">
-                          {t(row.emptyNotice ?? "history.silent")}
-                        </p>
-                      ) : (
-                        <ResultText text={row.refinedText} query={query} copy={copy} />
-                      )}
-                      {(failed || silent) && !row.audioFile ? (
-                        <p className="text-xs text-muted-foreground">{t("history.cannotRerun")}</p>
-                      ) : null}
-                      {row.sourceText || detail ? (
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                          {row.sourceText ? (
-                            <Reasoning
-                              className="contents"
-                              defaultOpen={
-                                Boolean(query.trim()) &&
-                                row.sourceText.toLowerCase().includes(query.trim().toLowerCase())
-                              }
-                            >
-                              <ReasoningTrigger>
-                                {t("history.source")}
-                                {row.outputLanguage ? ` · ${t(`languages.${row.outputLanguage}`)}` : ""}
-                              </ReasoningTrigger>
-                              <ReasoningContent className="basis-full select-text wrap-anywhere border-l-2 border-border pl-3">
-                                <span data-words="" className="whitespace-pre-wrap">
-                                  <Highlight text={row.sourceText} query={query} />
-                                </span>
-                                <Button size="sm" variant="ghost" className="ml-2" onClick={() => copy(row.sourceText)}>
-                                  {t("history.copySource")}
-                                </Button>
-                              </ReasoningContent>
-                            </Reasoning>
-                          ) : null}
-                          {detail ? (
-                            <Reasoning className="contents">
-                              <ReasoningTrigger>{t("history.details")}</ReasoningTrigger>
-                              <ReasoningContent className="basis-full">{detail}</ReasoningContent>
-                            </Reasoning>
-                          ) : null}
+                        ) : null}
+                      </div>
+                      <div className="history-body">
+                        <div className="history-line">
+                          <div className="history-meta">
+                            <span className="history-kind">
+                              <KindIcon aria-hidden="true" className="size-4" />
+                              {t(`actions.${row.kind}.name`)}
+                            </span>
+                            {row.rerunOf ? (
+                              <span>· {t(translating ? "history.translationResult" : "history.rerunResult")}</span>
+                            ) : null}
+                            {row.unconfirmed ? (
+                              <span className="font-medium text-foreground">{t("delivery.historyOnly")}</span>
+                            ) : null}
+                          </div>
+                          <div className="row-actions">
+                            {failed || silent ? null : (
+                              <Button
+                                size={row.unconfirmed ? "sm" : "icon-sm"}
+                                variant={row.unconfirmed ? "outline" : "ghost"}
+                                aria-label={t(row.unconfirmed ? "history.copyResult" : "history.copy")}
+                                title={t("history.copy")}
+                                onClick={() => copy(row.refinedText)}
+                              >
+                                <Copy className="size-3.5" aria-hidden="true" />
+                                {row.unconfirmed ? t("history.copyResult") : null}
+                              </Button>
+                            )}
+                            {!failed && !silent ? (
+                              <Button
+                                size="icon-sm"
+                                variant="ghost"
+                                aria-label={t("history.addTerm")}
+                                title={t("history.addTerm")}
+                                onMouseDown={(event) => event.preventDefault()}
+                                onClick={(event) => {
+                                  const term = selectedTerm(event.currentTarget.closest("article"), row.refinedText);
+                                  onNavigate("vocabulary", { add: true, term });
+                                }}
+                              >
+                                <BookPlus className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            ) : null}
+                            {row.audioFile ? (
+                              <Button
+                                size={failed || silent ? "sm" : "icon-sm"}
+                                variant={failed || silent ? "outline" : "ghost"}
+                                id={`rerun-${row.id}`}
+                                aria-haspopup="dialog"
+                                aria-busy={pending === row.id}
+                                aria-label={rerunLabel}
+                                title={rerunLabel}
+                                disabled={Boolean(pending)}
+                                onClick={() => openRerun(row.id, rerunLabel)}
+                              >
+                                {pending === row.id ? (
+                                  <LoaderCircle className="size-3.5 motion-safe:animate-spin" aria-hidden="true" />
+                                ) : (
+                                  <RotateCw className="size-3.5" aria-hidden="true" />
+                                )}
+                                {failed || silent ? rerunLabel : null}
+                              </Button>
+                            ) : null}
+                          </div>
                         </div>
-                      ) : null}
+                        {failed ? (
+                          <p className="history-failure">
+                            <CircleAlert className="mt-[3px] size-4 shrink-0 self-start" aria-hidden="true" />
+                            <span>
+                              {t("history.failedLabel")}
+                              {row.error ? (
+                                <>
+                                  {" "}
+                                  · <Highlight text={row.error} query={query} />
+                                </>
+                              ) : null}
+                            </span>
+                          </p>
+                        ) : silent ? (
+                          <p className="text-sm leading-relaxed text-muted-foreground">
+                            {t(row.emptyNotice ?? "history.silent")}
+                          </p>
+                        ) : (
+                          <ResultText text={row.refinedText} query={query} copy={copy} />
+                        )}
+                        {(failed || silent) && !row.audioFile ? (
+                          <p className="text-xs text-muted-foreground">{t("history.cannotRerun")}</p>
+                        ) : null}
+                        {row.sourceText || detail ? (
+                          <div className="history-more">
+                            {row.sourceText ? (
+                              <Reasoning
+                                className="contents"
+                                defaultOpen={
+                                  Boolean(query.trim()) &&
+                                  row.sourceText.toLowerCase().includes(query.trim().toLowerCase())
+                                }
+                              >
+                                <ReasoningTrigger>
+                                  {t("history.source")}
+                                  {row.outputLanguage ? ` · ${t(`languages.${row.outputLanguage}`)}` : ""}
+                                </ReasoningTrigger>
+                                <ReasoningContent className="record-detail select-text">
+                                  <span data-words="" className="whitespace-pre-wrap">
+                                    <Highlight text={row.sourceText} query={query} />
+                                  </span>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    className="ml-2"
+                                    onClick={() => copy(row.sourceText)}
+                                  >
+                                    {t("history.copySource")}
+                                  </Button>
+                                </ReasoningContent>
+                              </Reasoning>
+                            ) : null}
+                            {detail ? (
+                              <Reasoning className="contents">
+                                <ReasoningTrigger>{t("history.details")}</ReasoningTrigger>
+                                <ReasoningContent className="record-detail tabular-nums">{detail}</ReasoningContent>
+                              </Reasoning>
+                            ) : null}
+                          </div>
+                        ) : null}
+                      </div>
                     </article>
                   );
                 })}
@@ -574,7 +668,7 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
   const settings = rerun.options.modes[rerun.mode].settings;
   const pickedChoices = chosenSteps(rerun);
   const vocabularyChoice = showVocabularyChoice(rerun, pickedChoices);
-  const online = pickedChoices.some(({ hop }) => hop.platform !== "local");
+  const online = rerun.mode === "native" || pickedChoices.some(({ hop }) => hop.platform !== "local");
   const custom = pickedChoices.some(({ hop }) => hop.platform === "custom");
   const needs = pickedChoices.flatMap((choice) => choice.needs);
   const missing = needs.map((need) => needText(need, { hops: pickedChoices.map(({ hop }) => hop), platformOf }));
@@ -585,13 +679,17 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
   };
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent aria-labelledby="rerun-title">
-        <DialogTitle id="rerun-title">{t("history.rerun")}</DialogTitle>
-        <DialogDescription className="mt-2 text-sm text-muted-foreground">
+      <DialogContent
+        aria-labelledby="rerun-title"
+        fallbackFocusId={`rerun-${rerun.id}`}
+        className="max-h-[calc(100vh-3rem)] overflow-y-auto wrap-anywhere"
+      >
+        <DialogTitle id="rerun-title">{rerun.label}</DialogTitle>
+        <DialogDescription>
           {routeSummary(
             pickedChoices.map(({ hop }) => hop),
             setup?.plaza?.platforms,
-          ) || t("history.rerun")}
+          )}
           {custom && rerun.options.customOrigin ? (
             <span className="block break-all">{t("rerun.receiver", { host: rerun.options.customOrigin })}</span>
           ) : null}
@@ -600,12 +698,12 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
           </span>
         </DialogDescription>
         <form className="mt-4 space-y-4" onSubmit={onSubmit}>
-          <div className="flex flex-wrap gap-1" role="radiogroup" aria-label={t("plaza.columns.modes")}>
+          <div className="rerun-modes" role="radiogroup" aria-label={t("plaza.columns.modes")}>
             {Object.entries(rerun.options.modes).map(([mode, info]) => (
               <Button
                 key={mode}
                 size="sm"
-                variant={rerun.mode === mode ? "default" : "secondary"}
+                variant="ghost"
                 role="radio"
                 tabIndex={rerun.mode === mode ? 0 : -1}
                 onKeyDown={moveMode}
@@ -619,9 +717,10 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
             ))}
           </div>
           {settings.map((setting) => (
-            <div key={setting.name} className="flex flex-wrap items-center justify-between gap-2">
+            <div key={setting.name} className="rerun-setting">
               <span className="text-sm font-medium">{roleName(setting.role)}</span>
               <ChoiceSelect
+                className="max-w-full text-left wrap-anywhere"
                 label={roleName(setting.role)}
                 value={rerun.picked[setting.name]}
                 options={setting.choices.map((choice) => [choice.value, labelOf(choice)])}
@@ -646,16 +745,16 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
                 {missing.join(" · ")}
               </p>
               <Button variant="secondary" size="sm" onClick={() => onFix(needs[0])}>
-                {t("hub.fix")}
+                {t(needs[0].kind === "key" ? "plaza.actions.configureKey" : "hub.fixModel")}
               </Button>
             </div>
           ) : null}
-          <div className="flex justify-end gap-2">
+          <div className="dialog-actions">
             <Button variant="ghost" onClick={onClose}>
               {t("common.cancel")}
             </Button>
             <Button type="submit" disabled={missing.length > 0}>
-              {t("history.rerun")}
+              {rerun.label}
             </Button>
           </div>
         </form>

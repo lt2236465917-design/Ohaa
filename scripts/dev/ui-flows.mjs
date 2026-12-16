@@ -76,8 +76,8 @@ await fixture("journey", async ({ page, button, shot }) => {
   await page.keyboard.press("Home");
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
-  const calendar = page.locator('input[type="date"]');
-  assert.equal(await calendar.inputValue(), date);
+  const calendar = page.locator("#history-day-filter");
+  assert.equal(await calendar.getAttribute("value"), date);
   const rows = page.locator("article");
   await rows.first().waitFor();
   assert.equal(await rows.count(), 2);
@@ -103,7 +103,7 @@ await fixture("journey", async ({ page, button, shot }) => {
   await button("下一页").waitFor();
   await button("导出").click();
   await page.getByText("已导出 85 条").waitFor();
-  await command("失败或未出字");
+  await command("失败或没有文字");
   await page.getByText("模型请求超时", { exact: false }).first().waitFor();
   assert.equal(await rows.count(), 2);
   await shot("issues");
@@ -111,8 +111,8 @@ await fixture("journey", async ({ page, button, shot }) => {
   await button("停止播放").click();
   await page.waitForTimeout(380);
   assert.equal(await page.getByText(/播放失败/).count(), 0);
-  await button("重跑").first().click();
-  await page.getByRole("dialog").getByRole("button", { name: "重跑", exact: true }).click();
+  await button("重新识别").first().click();
+  await page.getByRole("dialog").getByRole("button", { name: "重新识别", exact: true }).click();
   await button("查看结果").click();
   await page.getByText("重跑后的文字", { exact: true }).waitFor();
   await button("添加到词典").first().click();
@@ -133,7 +133,7 @@ await fixture("journey", async ({ page, button, shot }) => {
   await search.fill("citrus");
   assert.equal(await terms.count(), 1);
   await page.keyboard.press("Control+2");
-  await button("测试").first().click();
+  await button("测试连接").first().click();
   await button("测试中").waitFor();
   await page.locator(".mode-card").nth(1).click();
   await page.waitForTimeout(480);
@@ -177,7 +177,7 @@ await fixture("empty", async ({ page, button, shot }) => {
 await fixture("blocked", async ({ page, button, shot }) => {
   await page.getByText("听写尚未就绪").waitFor();
   await shot("home");
-  await button("去设置").click();
+  await button("配置密钥").click();
   await page.getByRole("dialog").locator('input[type="password"]').waitFor();
 });
 
