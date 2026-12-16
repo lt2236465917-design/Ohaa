@@ -74,6 +74,7 @@ test("没有文件也没有环境变量时全用默认值", () => {
     "lookup.customParams": { value: "", source: "default" },
     barHint: { value: "on", source: "default" },
     outputScript: { value: "simplified", source: "default" },
+    dictationDigits: { value: "off", source: "default" },
     windowContext: { value: "off", source: "default" },
     livePreview: { value: "on", source: "default" },
     saveRecordings: { value: "on", source: "default" },

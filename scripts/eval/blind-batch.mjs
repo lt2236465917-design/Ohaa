@@ -171,8 +171,10 @@ export async function blindReview(args, plans, restore = null) {
     };
   }
   mkdirSync(join(dir, "review"), { mode: 0o700 });
-  const audio = await prepareReviewAudio(state.data, (f) =>
-    f.startsWith("audio/") ? join(dir, f) : join(dir, "review", f),
+  const audio = await prepareReviewAudio(
+    state.data,
+    (f) => (f.startsWith("audio/") ? join(dir, f) : join(dir, "review", f)),
+    { level: true },
   );
   const media = state.data.cases.map(({ id }) => {
     if (!audio.has(id)) throw Error(`试听副本生成失败 #${id}`);
@@ -193,7 +195,9 @@ export async function blindReview(args, plans, restore = null) {
   write(secretPath(dir), json({ ...secret, binding: sheet.binding, pageHash: hash(readFileSync(htmlPath(dir))) }));
   loadBatch(args);
   console.log(htmlPath(dir));
-  console.log(`本机盲评 · ${sheet.rows.length} 段录音，导出一次后使用 blind-score 校验。`);
+  console.log(
+    `本机盲评 · 批次 ${sheet.binding.slice(0, 12)} · ${sheet.rows.length} 段录音，导出一次后使用 blind-score 校验。`,
+  );
 }
 
 function verifyExport({ sheet, secret }, bytes, allowParent = false) {
@@ -204,7 +208,7 @@ function verifyExport({ sheet, secret }, bytes, allowParent = false) {
     (!parent && body.binding !== sheet.binding) ||
     Object.keys(body).sort().join() !== "binding,kind,rows"
   )
-    throw Error("评分不属于当前批次或版本");
+    throw Error(`评分不属于当前批次或版本，请选择批次 ${sheet.binding.slice(0, 12)} 的导出文件`);
   if (signature(parent ?? secret, body) !== mac) throw Error("评分校验失败，请使用本页未经编辑的原始导出");
   if (parent) return rubric.expand(sheet, body.rows);
   rubric.validate(sheet, body.rows);

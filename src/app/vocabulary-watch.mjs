@@ -1,8 +1,9 @@
 // 粘贴后观察短改字，按次累计听写中出现的专名。
 // 读到的输入框内容不进日志。新的一次听写会停掉上一次还没看完的，避免把上一句的修改算到这一句上。
 
+import { replaysCorrection } from "../vocabulary/aliases.mjs";
 import { discoverTerms, sensitiveText } from "../vocabulary/discover.mjs";
-import { beginWatch, MAX_INSERTED, watchStep } from "../vocabulary/learn.mjs";
+import { beginWatch, MAX_INSERTED, substitutionPair, watchStep } from "../vocabulary/learn.mjs";
 import { termKey } from "../vocabulary/terms.mjs";
 
 /** 隔多久再读一次输入框 */
@@ -126,9 +127,13 @@ export function createVocabularyWatch({
     let learnedCorrection = false;
     if (learn && state.verified && (state.reason === "cleared" || state.reason === "idle")) {
       const term = state.name ?? state.chinese;
-      if (term) learnedCorrection = observe([term], state.name ? 3 : 2) === true;
+      if (term) {
+        const pair = state.name && (state.alias ?? substitutionPair(text, state.middle));
+        learnedCorrection = observe([term], state.name ? 3 : 2, pair?.to === term ? pair.from : null) === true;
+      }
     }
-    if (state.alias) {
+    // 若用户确认后仍不能复现这次改字，就不要把普通换词当成可用的纠错映射。
+    if (state.alias && replaysCorrection(text, state.middle, state.alias)) {
       log.info("vocabulary_watch", { result: "alias_offered", length: state.alias.to.length });
       if (offerAlias(state.alias) !== false) return;
     }

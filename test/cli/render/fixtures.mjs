@@ -59,6 +59,7 @@ export const settings = {
   "lookup.customParams": { value: "", source: "default" },
   barHint: { value: "on", source: "default" },
   outputScript: { value: "simplified", source: "default" },
+  dictationDigits: { value: "off", source: "default" },
   windowContext: { value: "off", source: "default" },
   livePreview: { value: "on", source: "default" },
   saveRecordings: { value: "on", source: "default" },

@@ -1,3 +1,4 @@
+import { numberedLabel, numberedName, numberedNameContext } from "./discover.mjs";
 import { normalizeTerm } from "./terms.mjs";
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9.+#_-]*(?: [A-Za-z0-9][A-Za-z0-9.+#_-]*){0,2}$/;
@@ -10,6 +11,7 @@ export const aliasKey = (term) => normalizeTerm(term).toLowerCase();
 export function normalizeAlias(from, to) {
   const source = normalizeTerm(from);
   const target = normalizeTerm(to);
+  if (numberedName(source, target)) return { from: source, to: target };
   if (
     source === target ||
     ![source, target].every((word) => word.length >= 2 && word.length <= 32 && /[A-Za-z]/.test(word) && NAME.test(word))
@@ -20,6 +22,8 @@ export function normalizeAlias(from, to) {
 }
 
 function safeToApply({ from, to }) {
+  if (numberedLabel(from) || numberedLabel(to)) return false;
+  if (/\p{Script=Han}/u.test(from)) return numberedName(from, to);
   if (aliasKey(from) === aliasKey(to)) return CODE_LIKE.test(to) || PRODUCT_SUFFIX.test(to);
   const suffix = from.match(PRODUCT_SUFFIX)?.[0];
   return (suffix && to.toLowerCase().endsWith(suffix.toLowerCase())) || CODE_LIKE.test(from);
@@ -65,6 +69,10 @@ export function applyAliases(text, aliases) {
   return text.replace(pattern, (part, index) => {
     const alias = grouped.get(aliasKey(part))?.[0];
     if (!alias) return part;
+    // 只改本人确认的那种拼法和空格，不能把相同的读音推广到数量或版本号。
+    if (numberedName(alias.from, alias.to)) {
+      if (part !== alias.from || !numberedNameContext(text, index, part.length)) return part;
+    }
     // 大小写和空格必须完全吻合，路径、代码中的片段与连续拼读保留原文。
     if (joinedName(alias)) {
       const end = index + part.length;
@@ -78,4 +86,20 @@ export function applyAliases(text, aliases) {
     }
     return alias.to;
   });
+}
+
+// 带数字的名称在提取时已经单独核对了两侧空格。只允许应用一次，避免误改同句中的另一次提及。
+export function replaysCorrection(text, edited, alias) {
+  const mapped = applyAliases(text, [alias]);
+  if (mapped === text) return false;
+  if (mapped === edited) return true;
+  if (!numberedName(alias.from, alias.to) || mapped !== text.replace(alias.from, alias.to)) return false;
+  const at = text.indexOf(alias.from);
+  const left = text.slice(0, at).replace(/[ \t]+$/u, "");
+  const right = text.slice(at + alias.from.length).replace(/^[ \t]+/u, "");
+  return (
+    edited.startsWith(left) &&
+    edited.endsWith(right) &&
+    edited.slice(left.length, edited.length - right.length).replace(/^[ \t]+|[ \t]+$/gu, "") === alias.to
+  );
 }

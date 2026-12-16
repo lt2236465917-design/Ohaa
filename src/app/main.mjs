@@ -1299,7 +1299,11 @@ async function main() {
       }
     });
     if (!secureInput && !practiceTarget) helper.trackTarget?.(audioId);
-    return { translateTo: JSON.parse(settings["translate.to"].value), outputScript: settings.outputScript.value };
+    return {
+      translateTo: JSON.parse(settings["translate.to"].value),
+      outputScript: settings.outputScript.value,
+      dictationDigits: settings.dictationDigits.value === "on",
+    };
   });
   handle("bar:window-context", async (event, audioId) => {
     const current = turn;
@@ -1347,10 +1351,10 @@ async function main() {
   const vocabularyWatch = createVocabularyWatch({
     readField: () => (turn ? helper.field({ target: turn.id }) : { reason: "skipped" }),
     secure: () => secureInput,
-    observe: (terms, score) => {
+    observe: (terms, score, previous) => {
       if (!terms.length || !learningEnabled()) return false;
       try {
-        if (vocabulary.observe(terms, score)) historyChanged("vocabulary");
+        if (vocabulary.observe(terms, score, previous)) historyChanged("vocabulary");
         return true;
       } catch (error) {
         log.warn("vocabulary_learning_failed", { error: error?.problem?.key ?? error?.name });
@@ -1717,6 +1721,7 @@ async function main() {
       livePreview: currentLivePreview(),
       saveRecordings: saveRecordings(),
       windowContext: currentWindowContext(),
+      dictationDigits: resolveSettings({ file: PATHS.settingsFile, env: process.env }).dictationDigits.value === "on",
       // 程序坞里显示不显示：只有 Mac 有程序坞，别处这一行不显示
       dockIcon: { supported: Boolean(app.dock), shown: currentDockIcon() },
       // 语音翻译译成哪几种（第一种是默认）、能选哪些、最多几种
@@ -2050,6 +2055,13 @@ async function main() {
     if (wanted !== true && turn) turn.context = false;
     setupChanged();
     const variable = overridingEnv("windowContext", process.env);
+    return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
+  });
+  handle("setup:set-dictation-digits", (_event, wanted) => {
+    if (typeof wanted !== "boolean") throw new TypeError("dictationDigits 需要布尔值");
+    saveSetting(PATHS.settingsFile, "dictationDigits", wanted ? "on" : "off");
+    setupChanged();
+    const variable = overridingEnv("dictationDigits", process.env);
     return variable === null ? {} : { note: msg("notes.envRemove", { variable }) };
   });
   handle("setup:set-output-script", (_event, wanted) => {

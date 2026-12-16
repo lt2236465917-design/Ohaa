@@ -26,6 +26,7 @@ const factors = {
   aliases: "个人纠错",
   route: "识别链路",
   echoProbe: "词典复述复听试算",
+  dictationDigits: "听写数字格式",
 };
 const display = (r) => (r.error ? "（运行失败）" : r.text || "（空白）");
 const numbers = (value, metric) => (metric === "latency" ? ms(value) : percent(value));

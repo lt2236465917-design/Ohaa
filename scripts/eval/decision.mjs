@@ -15,7 +15,7 @@ import { validate } from "./score.mjs";
 import { verifySnapshot, vocabularyFor } from "./vocabulary-snapshot.mjs";
 
 const roles = ["validation", "development", "challenge"];
-const factors = ["retry", "dynamic", "aliases", "vocabulary", "model", "code", "route", "echoProbe"];
+const factors = ["retry", "dynamic", "aliases", "vocabulary", "model", "code", "route", "echoProbe", "dictationDigits"];
 const withoutExtras = (obj, fields) => {
   const extra = Object.keys(obj).filter((k) => !fields.includes(k));
   if (extra.length) throw Error(`未识别的实验字段 ${extra.join("、")}`);
@@ -72,6 +72,7 @@ function configuration(run, key) {
     retry: run.strategy?.retry ?? false,
     dynamic: run.strategy?.dynamic ?? false,
     echoProbe: run.strategy?.echoProbe ?? false,
+    dictationDigits: run.strategy?.dictationDigits ?? false,
     engine: run.engine ?? null,
     runtime: run.runtime ?? null,
     host: run.hostHash ?? null,
@@ -110,11 +111,13 @@ function auditConfig(runs, configs, policy) {
     runs.some(
       (run) =>
         Object.keys(run.strategy ?? {}).some(
-          (k) => !["retry", "dynamic", "aliasHash", "aliases", "echoProbe"].includes(k),
+          (k) => !["retry", "dynamic", "aliasHash", "aliases", "echoProbe", "dictationDigits"].includes(k),
         ) ||
         ![true, false, "echo-only"].includes(run.strategy?.retry ?? false) ||
         typeof (run.strategy?.dynamic ?? false) !== "boolean" ||
         typeof (run.strategy?.echoProbe ?? false) !== "boolean" ||
+        (run.strategy?.dictationDigits !== undefined &&
+          (typeof run.strategy.dictationDigits !== "boolean" || run.stage !== "final")) ||
         (run.strategy?.aliases && !run.strategy?.aliasHash),
     )
   )
@@ -313,14 +316,16 @@ function replaySpec(replay, policy) {
     throw Error("实验需指定 asr 或 final、1/3/5 轮、非空种子");
   const arms = [replay.baseline, replay.candidate].map((arm) => {
     if (typeof arm !== "object" || Array.isArray(arm)) throw Error("请指定两版策略");
-    withoutExtras(arm, ["retry", "dynamic", "noVocab", "vocabulary", "addTerms", "echoProbe"]);
+    withoutExtras(arm, ["retry", "dynamic", "noVocab", "vocabulary", "addTerms", "echoProbe", "dictationDigits"]);
     const { retry = false, dynamic = false, noVocab = false } = arm;
     if (![true, false, "echo-only"].includes(retry) || typeof dynamic !== "boolean" || typeof noVocab !== "boolean")
       throw Error("复听策略须为 true、false 或 echo-only，其他开关须为布尔值");
     if (arm.vocabulary !== undefined && arm.noVocab !== undefined) throw Error("词典来源只允许指定一种");
     const { addTerms = [] } = arm;
     if (!Array.isArray(addTerms)) throw Error("addTerms 需要词条数组");
-    const { echoProbe = false } = arm;
+    const { echoProbe = false, dictationDigits = false } = arm;
+    if (typeof dictationDigits !== "boolean" || (arm.dictationDigits !== undefined && stage !== "final"))
+      throw Error("dictationDigits 只用于 final 成品对照，须为布尔值");
     if (typeof echoProbe !== "boolean" || (echoProbe && (stage !== "asr" || dynamic || retry !== "echo-only")))
       throw Error("echoProbe 仅用于 asr、固定词表、echo-only 复听的离线排查");
     return {
@@ -329,6 +334,7 @@ function replaySpec(replay, policy) {
       vocabulary: arm.vocabulary ?? (noVocab ? "none" : "dataset"),
       addTerms,
       ...(echoProbe ? { echoProbe } : {}),
+      ...(dictationDigits ? { dictationDigits } : {}),
     };
   });
   if (Boolean(replay.snapshot) !== arms.some((a) => ["snapshot", "without-learned"].includes(a.vocabulary)))

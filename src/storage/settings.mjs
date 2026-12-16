@@ -293,8 +293,10 @@ export const SETTINGS = {
     },
     label: (value) => msg(`outputScripts.${value}`),
   },
-  // 录音时在悬浮条上显示暂定的听写文字（服务端每来一块跑一次本机转写）。只有本机识别能预览，云端没有
+  // 只控制听写成品的数字写法。原文、临时预览和翻译沿用原来的文字。
+  dictationDigits: { ...shownSetting("OHAA_DICTATION_DIGITS"), default: "off" },
   windowContext: { ...shownSetting("OHAA_WINDOW_CONTEXT"), default: "off" },
+  // 录音时在悬浮条上显示暂定的听写文字（服务端每来一块跑一次本机转写）。只有本机识别能预览，云端没有
   livePreview: shownSetting("OHAA_LIVE_PREVIEW"),
   // 只控制新录音附件。历史文字、用量及以前的文件保持原样。
   saveRecordings: { ...shownSetting("OHAA_SAVE_RECORDINGS"), label: (value) => msg(`recordingStorage.${value}`) },

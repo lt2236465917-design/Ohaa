@@ -136,6 +136,14 @@ export function openCorrections(file, { vocabulary, defaultEnabled = false }) {
  * @param {string} file 词典文件（storage/paths.mjs 的 vocabularyFile）
  */
 export function openVocabulary(file) {
+  // 这次运行内，已纠正的旧拼法不再靠听写重复自动加入。旧拼法只留摘要，
+  // 关掉学习或移除新词即失效。主动加词、再次手改不受影响。
+  const correctedSpellings = new Map();
+  function rememberCorrection(stale, replacement) {
+    if (!stale || stale === replacement) return;
+    correctedSpellings.set(dismissedId(stale), replacement);
+    if (correctedSpellings.size > 128) correctedSpellings.delete(correctedSpellings.keys().next().value);
+  }
   /** 上次读到的：文件没变（修改时间和大小都一样）就不再读。自己写过之后记下写进去的 */
   let cached = null;
   const defaultLearning = { enabled: true, learned: [], dismissed: [], pending: [] };
@@ -211,6 +219,12 @@ export function openVocabulary(file) {
       ...(learning !== defaultLearning && { learning }),
       ...(legacy && { aliases: legacy.aliases, aliasEnabled: legacy.enabled }),
     });
+    if (correctedSpellings.size) {
+      const present = new Set(terms.map(termKey));
+      for (const [id, replacement] of correctedSpellings) {
+        if (!present.has(replacement)) correctedSpellings.delete(id);
+      }
+    }
     cached = null;
   }
 
@@ -275,13 +289,15 @@ export function openVocabulary(file) {
       if (typeof enabled !== "boolean") throw new TypeError("Expected boolean");
       const { terms, legacy, learning } = read({ fresh: true });
       write(terms, legacy, { ...learning, enabled, pending: enabled ? learning.pending : [] });
+      if (!enabled) correctedSpellings.clear();
     },
     // 三次独立听写，或两次中文更正，或一次可信专名更正。普通听写不补足更正次数。
-    observe(list, score = 1) {
+    observe(list, score = 1, correctedFrom = null) {
       if (!list.length || ![1, 2, 3].includes(score)) return 0;
       const { terms, legacy, learning } = read({ fresh: true });
       if (!learning.enabled) return 0;
       const sources = { ...learning.sources };
+      const stale = score === 3 && list.length === 1 && correctedFrom ? termKey(correctedFrom) : null;
       if (score === 3 && list.length === 1) {
         const term = checked(list[0]);
         const previous = learning.learned.find((item) => termKey(item) === termKey(term));
@@ -289,19 +305,24 @@ export function openVocabulary(file) {
           const respell = (items) => items.map((item) => (item === previous ? term : item));
           sources[dismissedId(termKey(term))] = "corrected";
           write(respell(terms), legacy, { ...learning, sources, learned: respell(learning.learned) });
+          rememberCorrection(stale, termKey(term));
           return 1;
         }
       }
       if (roomOf(terms) === 0) return 0;
-      const skip = new Set(terms.map(termKey));
+      const present = new Set(terms.map(termKey));
+      const skip = new Set();
       const dismissed = new Set(learning.dismissed);
       const pending = new Map(learning.pending.map((item) => [termKey(item.term), item]));
       const added = [];
-      let changed = false;
+      // 已核实的专名纠正使旧拼法的被动累计失效。手动词、已学会的词和其他更正证据不动。
+      let changed = Boolean(stale && !pending.get(stale)?.corrected && pending.delete(stale));
       for (const raw of list) {
         const term = checked(raw);
         const key = termKey(term);
-        if (skip.has(key) || dismissed.has(dismissedId(key))) continue;
+        const id = dismissedId(key);
+        if (present.has(key) || skip.has(key) || dismissed.has(id)) continue;
+        if (score === 1 && present.has(correctedSpellings.get(id))) continue;
         skip.add(key);
         const previous = pending.get(key);
         if (score === 1 && previous?.corrected) continue;
@@ -311,7 +332,7 @@ export function openVocabulary(file) {
         else if (score === 1 && previous?.score !== 2) pending.set(key, { term, score: previous ? 2 : 1 });
         else {
           added.push(term);
-          sources[dismissedId(key)] = score === 1 ? "repeated" : "corrected";
+          sources[id] = score === 1 ? "repeated" : "corrected";
         }
         if (added.length === roomOf(terms)) break;
       }
@@ -322,6 +343,10 @@ export function openVocabulary(file) {
           learned: [...learning.learned, ...added],
           pending: [...pending.values()].slice(-128),
         });
+      if (stale) {
+        const replacement = termKey(checked(list[0]));
+        if (present.has(replacement) || added.length) rememberCorrection(stale, replacement);
+      }
       return added.length;
     },
     legacyCorrections: () => read().legacy,

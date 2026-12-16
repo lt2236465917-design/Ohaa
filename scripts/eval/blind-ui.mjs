@@ -4,7 +4,8 @@ export function renderBlind(rubric) {
   const { sheet, audio } = JSON.parse($("#data").textContent);
   const { outcomes, reasons, notes, blank, merge, validate } = rubric;
   const cache = `ohaa-review-${sheet.binding}`;
-  const fileName = `ohaa-blind-${sheet.binding.slice(0, 12)}.json`;
+  const batch = sheet.binding.slice(0, 12);
+  document.title = `Ohaa · ${sheet.rows.length} 段盲评 · ${batch}`;
   const progress = $("#progress"),
     hint = $("#hint"),
     main = $("main");
@@ -32,13 +33,17 @@ export function renderBlind(rubric) {
       ".activeText{color:var(--accent);font-weight:620}.picked,.primary{background:var(--accent);color:var(--panel);border-color:var(--accent)}.pill{border-radius:22px;font-size:.84rem;min-height:30px;padding:.15rem .6rem}.muted{color:var(--sub);font-size:.84rem;margin-left:auto;border-color:transparent;background:transparent}",
       ".editor{margin-top:.8rem}.why{margin:.65rem 0 .25rem}.why>span{font-size:.85rem;color:var(--sub)}label{font-size:.92rem}textarea{display:block;box-sizing:border-box;margin:.35rem 0 .5rem;padding:.55rem .7rem;resize:vertical;width:100%;min-height:5rem;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:.5rem}",
       ".actions{padding:.65rem 0;border-top:1px solid var(--line);margin-top:.75rem}details,summary{color:var(--sub);font-size:.86rem}summary{cursor:pointer}.audioHint{padding:1rem 0;color:var(--sub)}.kbd{font-size:.82rem;margin:.6rem 0}#names{margin:0;width:100%}.pad{margin:.3rem 0 .6rem}#listen{padding:.34rem .9rem}",
+      ".sound{margin:0 0 .65rem}.sound summary,.sound a{color:var(--accent)}.sound p{margin:.4rem 0}.batch{white-space:nowrap;font-variant-numeric:tabular-nums}#hint{overflow-wrap:anywhere}",
       "@media(max-width:580px){body{padding:0 .7rem;margin:.6rem auto}h1{font-size:1.3rem}nav{position:static}.bar{gap:.4rem}#progress{flex-basis:100%}section{padding:.65rem}.muted{margin-left:0}.line{gap:.36rem}button{padding:.26rem .42rem}}",
     ].join("\n"),
   );
   $("h1").textContent = "这份听写能直接用吗？";
-  $("#help").textContent = "先听完原音，再逐份判断。相同的文字只评一次。需要改字时，可以填入你会使用的版本。";
+  $("#help").textContent =
+    "听完再评，相同文字只评一次。能直接发就选「可直接用」，会手动修就选「需要改字」，会放弃这份文字重新说就选「需要重说」。";
   $("#save").textContent = "导出评分";
   $("#next").textContent = "下一条待评";
+  const badge = add(progress.parentElement, "span", `批次 ${batch}`, "mini batch");
+  progress.after(badge);
   const track = document.createElement("div");
   track.className = "track";
   hint.before(track);
@@ -55,8 +60,9 @@ export function renderBlind(rubric) {
     stored = true,
     stale = false,
     last = null;
+  const complete = (row) => row.choices.every((c) => c.outcome);
   function refresh() {
-    const done = rows.filter((r) => r.choices.every((c) => c.outcome)).length;
+    const done = rows.filter(complete).length;
     const partial = rows.filter((r) => r.choices.some((c) => c.outcome) && r.choices.some((c) => !c.outcome)).length;
     progress.textContent = `已评 ${done} / ${rows.length}${partial ? ` · 部分评完 ${partial}` : ""}`;
     fill.style.width = `${(100 * done) / rows.length}%`;
@@ -110,6 +116,16 @@ export function renderBlind(rubric) {
   const player = add(main, "audio");
   player.controls = true;
   player.preload = "metadata";
+  const sound = add(main, "details", undefined, "sound");
+  add(sound, "summary", "听不到声音？");
+  add(
+    sound,
+    "p",
+    "轻声录音已适度放大。先检查播放器、标签页和系统输出设备。仍然无声时，导出进度，用 Chrome 打开原目录的 index.html，再导入同一批次的评分。",
+  );
+  const separate = add(sound, "a", "在新标签页试听本段 WAV");
+  separate.target = "_blank";
+  separate.rel = "noopener";
   const banner = add(main, "div", undefined, "audioHint");
   const list = add(main, "div");
   const spell = add(main, "details", undefined, "pad");
@@ -130,29 +146,62 @@ export function renderBlind(rubric) {
   const forward = button(footer, "下一段 →", () => advance(), "primary");
   add(main, "p", "空格 播放或暂停　1 直接用　2 改字　3 重说　↑ ↓ 切换成品　← → 切换录音", "kbd");
   add(main, "small", "可直接用须保留原意、专名、数字和否定。无法判断请留空。录音和导出都留在本机。");
+  let silentPlayback = false;
+  const quiet = () => player.muted || player.volume === 0;
+  function audioWarning(message) {
+    sound.open = true;
+    say(message, true);
+  }
   function toggle() {
     if (!player.paused) {
       player.pause();
       return;
     }
     if (player.ended) player.currentTime = 0;
-    player.play().catch(() => say("暂时无法播放，请保留原目录，用本机 Chrome 打开。", true));
+    const src = player.src;
+    player.play().catch((error) => {
+      if (player.src === src && error.name !== "AbortError")
+        audioWarning("暂时无法播放，请检查试听文件或换用 Chrome。");
+    });
   }
+  player.onvolumechange = () => {
+    if (quiet() && !player.paused) {
+      silentPlayback = true;
+      audioWarning("播放器已静音，请恢复音量后从头播放。");
+    }
+  };
   player.onplay = () => {
+    if (player.currentTime < 0.05) silentPlayback = false;
+    if (quiet()) {
+      silentPlayback = true;
+      audioWarning("播放器已静音，请恢复音量后从头播放。");
+    }
     listen.textContent = "暂停";
   };
   player.onpause = () => {
     listen.textContent = "播放原音";
   };
-  player.onerror = () => say("录音未加载，请检查试听文件是否仍在原目录。", true);
+  player.onerror = () => audioWarning("录音未加载，请检查试听文件是否仍在原目录。");
   player.onended = () => {
     if (player.currentSrc !== player.src || !player.ended) return;
+    listen.textContent = "重播原音";
     if (!rows[index].heard) {
+      const played = player.played;
+      if (
+        silentPlayback ||
+        quiet() ||
+        !played.length ||
+        played.start(0) > 0.05 ||
+        played.length !== 1 ||
+        played.end(0) < player.duration - 0.05
+      ) {
+        audioWarning("这段还没完整听完，请确认音量后从头重播。");
+        return;
+      }
       rows[index].heard = true;
       save();
       render();
     }
-    listen.textContent = "重播原音";
   };
   function titles() {
     position.replaceChildren();
@@ -195,6 +244,9 @@ export function renderBlind(rubric) {
       rows[i].choices.findIndex((c) => !c.outcome),
     );
     spell.open = false;
+    sound.open = false;
+    silentPlayback = false;
+    separate.href = audio[i];
     player.src = audio[i];
     player.setAttribute("aria-label", `播放第 ${i + 1} 段原音`);
     listen.textContent = "播放原音";
@@ -400,6 +452,20 @@ export function renderBlind(rubric) {
     try {
       const body = { kind: sheet.kind, binding: sheet.binding, rows: structuredClone(rows) };
       validate(sheet, body.rows);
+      const done = body.rows.filter(complete).length;
+      const total = body.rows.length;
+      const missing = body.rows
+        .flatMap((r) => r.choices)
+        .filter((c) => c.outcome === "edit" && c.revision === null).length;
+      const note = missing ? `有 ${missing} 份改字尚未确认，只计类别。` : "";
+      if (
+        (done < total || missing) &&
+        !window.confirm(`批次 ${batch} 已评 ${done} / ${total} 段。${note}现在导出这份进度吗？`)
+      ) {
+        say("未导出，原进度保留。");
+        return;
+      }
+      const fileName = `ohaa-blind-${batch}-${done}of${total}.json`;
       const value = { ...body, mac: await sign(body) };
       const link = document.createElement("a");
       const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
@@ -407,10 +473,7 @@ export function renderBlind(rubric) {
       link.download = fileName;
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 5000);
-      const missing = body.rows
-        .flatMap((r) => r.choices)
-        .filter((c) => c.outcome === "edit" && c.revision === null).length;
-      say(`已请求下载 ${fileName}${missing ? ` · ${missing} 份未确认修订，只统计类别。` : " · 请保留原文件。"}`);
+      say(`已请求下载 ${fileName} · 已评 ${done} / ${total} 段。${note}请在下载列表中核对批次。`);
     } catch (e) {
       say(`未能导出。请用 Chrome 打开原页面并检查评分。${e.message}`, true);
     }
@@ -432,7 +495,7 @@ export function renderBlind(rubric) {
           (!parent && body.binding !== sheet.binding) ||
           Object.keys(body).sort().join() !== "binding,kind,rows"
         )
-          throw Error("不是这一批的评分");
+          throw Error(`不是这一批的评分，请选择批次 ${batch} 的文件。`);
         if ((await sign(body, parent?.transfer)) !== mac) throw Error("评分文件已改变");
         const incoming = parent ? rubric.expand(sheet, body.rows) : body.rows;
         const merged = merge(sheet, rows, incoming);

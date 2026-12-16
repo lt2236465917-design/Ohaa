@@ -45,9 +45,14 @@ const needProblem = (need) =>
     model: findModel(need.model ?? "")?.name,
   });
 
-/** 交给任务的参数：翻译照这条原来的目标语言，听写照现在设置里的成品字形 */
+/** 翻译沿用目标语言，听写使用本次重跑时的字形与数字偏好。 */
 const parametersOf = (row, settings) =>
-  row.kind === "translate" ? { output_language: row.outputLanguage } : { output_script: settings.outputScript.value };
+  row.kind === "translate"
+    ? { output_language: row.outputLanguage }
+    : {
+        output_script: settings.outputScript.value,
+        ...(settings.dictationDigits?.value === "on" ? { dictation_digits: true } : {}),
+      };
 
 /**
  * 历史里一条记录的录音：记录在、录音文件也在才有。回放和重跑共用

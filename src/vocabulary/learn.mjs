@@ -3,7 +3,7 @@
 // 候选由调用方拿去给人确认；这里不写词典。
 
 import { normalizeAlias } from "./aliases.mjs";
-import { correctedChinese, correctedName } from "./discover.mjs";
+import { chineseTermCandidate, correctedChinese, correctedName, nonTermEdit, numberedNameEdit } from "./discover.mjs";
 import { normalizeTerm, termKey, termProblem } from "./terms.mjs";
 
 /** 贴进去的文字超过这么长就不跟踪：一段口述用不上更长的，也避免拿整篇文档做对比 */
@@ -56,7 +56,7 @@ export function locateSpan(field, inserted) {
 /**
  * 贴进去的原文和现在这一段之间，是不是刚好一处很短的替换。是的话返回要给人确认的词。
  * 两边都要还留着原文：只在末尾接着打、整句重写，都不是。
- * 英文会把改动扩到相邻的单词（Grok 后面补上 Bot，候选是 Grok Bot）；汉字不往两边扩，避免没有分词时把整句收进来。
+ * 英文会把改动扩到相邻的单词。中文优先用两侧没改过的动词、助词或引号确定词界。
  * @param {string} original
  * @param {string} edited
  * @returns {string | null}
@@ -81,14 +81,14 @@ export function substitutionCandidate(original, edited) {
   const removedLen = charsOf(removed).length;
   const addedLen = charsOf(added).length;
   if (addedLen === 0 || addedLen > MAX_EDIT || removedLen > MAX_EDIT) return null;
+  // 只改了数字时不提示加词。带口述尾数的名称另走核实过的专名纠正流程。
+  if (/[\d零〇一二两三四五六七八九十]$/u.test(removed.trim()) && /^\d+$/u.test(added.trim())) return null;
   const cjk = charsOf(added).some((char) => HAN.test(char));
-  // 汉字没有空格。最长公共后缀会把词里没改的那个字算到两边，只改「买点」的「买」时差集只剩「埋」。
-  // 差集不满两个字时，只向后借一个汉字，凑成「埋点」。不再往前借，也不借整句。
-  const raw = cjk ? cjkTerm(after, prefix, added) : expandLatin(after, prefix, addedLen);
+  const raw = cjk ? cjkTerm(after, prefix, added, removed) : expandLatin(after, prefix, addedLen);
   const term = normalizeTerm(raw);
   const length = charsOf(term).length;
   if (termProblem(term) || length < MIN_TERM || length > (cjk ? MAX_CJK_TERM : MAX_LATIN_TERM)) return null;
-  if (!HAS_WORD.test(term)) return null;
+  if (!HAS_WORD.test(term) || (cjk ? !chineseTermCandidate(term, removed, added) : nonTermEdit(term))) return null;
   if (!cjk && term.split(" ").length > MAX_LATIN_WORDS) return null;
   if (termKey(term) === termKey(normalizeTerm(removed))) return null;
   return term;
@@ -105,6 +105,8 @@ export function substitutionPair(original, edited) {
     original.at(-1 - suffix) === edited.at(-1 - suffix)
   )
     suffix++;
+  const numbered = numberedNameEdit(original, edited, suffix);
+  if (numbered) return numbered;
   const nameAt = (text) =>
     [...text.matchAll(/[A-Za-z0-9][A-Za-z0-9.+#_-]*(?:[ \t]+[A-Za-z0-9][A-Za-z0-9.+#_-]*)*/g)].find(
       (name) => name.index <= start && name.index + name[0].length >= text.length - suffix,
@@ -119,7 +121,10 @@ export function substitutionPair(original, edited) {
   )
     return null;
   const pair = normalizeAlias(from[0].trimEnd().replace(/\.$/, ""), to[0].trimEnd().replace(/\.$/, ""));
-  if (!pair) return null;
+  if (!pair || nonTermEdit(pair.from) || nonTermEdit(pair.to)) return null;
+  // 本次换了金额、编号或型号，不代表今后每次都要换。已有的显式型号映射不受影响。
+  const numbers = (term) => term.match(/\d+(?:\.\d+)*/gu)?.join("|");
+  if (numbers(pair.from) !== numbers(pair.to)) return null;
   const wordsBefore = termKey(pair.from).split(" ");
   const wordsAfter = termKey(pair.to).split(" ");
   if (wordsBefore.length > 1 && wordsAfter.length > 1 && !wordsBefore.some((word) => wordsAfter.includes(word))) {
@@ -145,13 +150,71 @@ export function pasteAnchor(sample) {
   return { before: text.slice(0, start), after: text.slice(start + length), fieldId };
 }
 
-/** 差集太短时向后借一个汉字。edited 是整段的字，prefix 是差集起点 */
-function cjkTerm(edited, prefix, added) {
-  let term = added.trim();
-  if (charsOf(term).length >= MIN_TERM) return term;
-  const next = edited[prefix + charsOf(added).length];
-  if (next && HAN.test(next)) term += next;
+// “这个”“那份”引出的是下一个宾语，不能连到前面的动词上组成候选。
+const DEMONSTRATIVE = /[这這那](?:些|[么麼]多|[一几幾]?[个個份本张張道次件条條段篇页頁项項批组組类類种種])/u;
+
+// 改了词尾时，单看差集会把后一个词的“的”借进来。只在同一对未改动的边界里还原全名。
+// 这条路径只负责弹出确认提示，不给自动学习增加证据。
+const QUOTES = { "“": "”", "「": "」", "《": "》" };
+
+function boundedCjk(left, right, added, removed) {
+  // 先找完整动词，避免把“正在打开”里的“在”当成名称开头。引号要成对，方位词只配“在”。
+  const start =
+    left.match(
+      /([“「《]|查[询詢找看]?|搜(?:索)?|打开|打開|安[装裝]|下[载載]|联系|聯絡|登[录錄]|[访訪][问問]|叫作|叫做|名[为為])(?:一下|了)?[ \t]*([\d\p{Script=Han}]{0,7})$/u,
+    ) ??
+    left.match(
+      /((?<![现現])在|(?<![费費应應作占信调調])用|把|看|(?<![可所])以)(?:一下|了)?[ \t]*([\d\p{Script=Han}]{0,7})$/u,
+    );
+  if (!start) return null;
+  const [, cue, head] = start;
+  let end;
+  if (QUOTES[cue]) {
+    end = right.match(/^([\d\p{Script=Han}]{0,7})[ \t]*([”」》])/u);
+    if (end?.[2] !== QUOTES[cue]) return "";
+  } else if (cue === "在") {
+    end = right.match(/^([\d\p{Script=Han}]{0,7})[ \t]*(?=[里裡上](?!班|午|学|學|课|課)|作[为為]|用作)/u);
+  } else if (cue === "以") {
+    end = right.match(/^([\d\p{Script=Han}]{0,7}?)[ \t]*(?=的?(?:身份|名[义義]|角色))/u);
+  } else {
+    end = right.match(
+      /^([\d\p{Script=Han}]{0,7}?)[ \t]*(?=的|开会|開會|确认|確認|沟通|溝通|做|改|[来來](?=做|写|寫|整理|查|验证|驗證)|[加放移拉搬带帶][进入進到出回]|发给|發給|整理|同步|记录|記錄|[，。！？,!?])/u,
+    );
+  }
+  if (!end) return "";
+  if (!/^[\d\p{Script=Han}]+$/u.test(removed) || !/^[\d\p{Script=Han}]+$/u.test(added)) return "";
+  const term = head + added + end[1];
+  if (DEMONSTRATIVE.test(term) || /[的了]|一下|然后|然後/u.test(term)) return "";
+  // “把…里的文件发给我”中的方位词修饰文件，不属于前面的名称。
+  if (
+    (cue === "把" || cue === "用") &&
+    /[里裡上](?:面)?$/u.test(end[1]) &&
+    right.slice(end[0].length).startsWith("的")
+  ) {
+    if (nonTermEdit(term)) return "";
+    return term.replace(/^(.{2,})[里裡上](?:面)?$/u, "$1");
+  }
   return term;
+}
+
+let wordSegmenter;
+function cjkTerm(edited, prefix, added, removed) {
+  const term = added.trim();
+  if (!removed.trim() || DEMONSTRATIVE.test(term)) return "";
+  const end = prefix + charsOf(added).length;
+  const left = edited.slice(Math.max(0, prefix - MAX_CJK_TERM - 5), prefix).join("");
+  const right = edited.slice(end, end + MAX_CJK_TERM + 2).join("");
+  const bounded = boundedCjk(left, right, added, removed);
+  if (bounded !== null) return bounded;
+  if (charsOf(term).length >= MIN_TERM) return term;
+  if (DEMONSTRATIVE.exec(edited.slice(end, end + 3).join(""))?.index === 0) return "";
+  // 没有明确词界时，优先用分词结果。不要从后一个完整词组拆出第一个字。
+  wordSegmenter ??= new Intl.Segmenter("zh", { granularity: "word" });
+  const words = wordSegmenter.segment(left + added + right);
+  const current = words.containing(left.length);
+  if (current?.isWordLike && charsOf(current.segment).length >= MIN_TERM) return current.segment;
+  const next = words.containing(left.length + added.length);
+  return next?.isWordLike && charsOf(next.segment).length === 1 && HAN.test(next.segment) ? term + next.segment : "";
 }
 
 /** 英文改动扩到左右紧挨着的单词。中间只隔一个空格时算同一个名字，不越过汉字 */
@@ -188,6 +251,12 @@ export function beginWatch(inserted, anchor = null) {
     anchor,
     reason: null,
   };
+}
+
+// 差集和整句两种判断必须指向完全相同的词，才允许累计。手动确认不因此变成自动学习。
+function verifiedChinese(state, edited, candidate) {
+  if (!state.verified || !candidate) return null;
+  return correctedChinese(state.inserted, edited) === candidate ? candidate : null;
 }
 
 /** 这些原因出现就立刻停，不再读输入框 */
@@ -255,7 +324,7 @@ export function watchStep(state, sample, dt) {
     const candidate = substitutionCandidate(base.inserted, edited);
     return {
       ...finish("cleared", candidate),
-      chinese: base.verified ? correctedChinese(base.inserted, edited) : null,
+      chinese: verifiedChinese(base, edited, candidate),
       name: base.verified ? correctedName(base.inserted, edited) : null,
     };
   }
@@ -269,7 +338,7 @@ export function watchStep(state, sample, dt) {
   const candidate = substitutionCandidate(base.inserted, middle);
   const alias = base.verified && fieldId === base.fieldId ? substitutionPair(base.inserted, middle) : null;
   const name = base.verified && stableFor >= idle ? correctedName(base.inserted, middle) : null;
-  const chinese = base.verified && stableFor >= idle ? correctedChinese(base.inserted, middle) : null;
+  const chinese = stableFor >= idle ? verifiedChinese(base, middle, candidate) : null;
   if ((candidate || alias || name || chinese) && stableFor >= idle)
     return { ...base, middle, stableFor, done: true, candidate, alias, name, chinese, reason: "idle" };
   if (elapsed >= limit) return { ...base, middle, stableFor, done: true, candidate: null, reason: "timeout" };

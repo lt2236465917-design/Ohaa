@@ -2,7 +2,8 @@ import { fitTerms } from "../../vocabulary/support.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 
 const RETRY_MS = 1_500;
-const SPELLING_MS = 500;
+const CHECK_MS = 500;
+const MAX_CHECK_MS = 850;
 export const ECHO_ONLY_RETRY = "echo-only";
 const tokenized = (text) =>
   text
@@ -59,6 +60,24 @@ function activity(samples) {
   return first < 0 ? null : { first, end: last + FRAME, continuous, strongFrames };
 }
 
+// 单个语气音可能是在回答问题。只有整段接近静音，连两帧人声都没有，
+// 且用户未专门指定该词时才暂停交付。原识别结果仍可从悬浮条取回。
+function quietFiller(samples, text, terms) {
+  if (!samples.length || samples.length > 1.5 * SPEECH_SAMPLE_RATE) return false;
+  const word = text
+    .trim()
+    .toLowerCase()
+    .replace(/[。.]$/u, "");
+  if (!/^(?:[嗯呃额唔哦]|uh|um|hm)$/u.test(word)) return false;
+  if (terms.some((term) => term.toLowerCase() === word) || activity(samples)) return false;
+  let power = 0;
+  for (const x of samples) {
+    if (Math.abs(x) >= 0.02) return false;
+    power += x * x;
+  }
+  return power < samples.length * 0.001 ** 2;
+}
+
 // 按住热键后稍等再开口时，不能把开头的等待也算成说出词表的时间。
 // 只在整段已匹配到高覆盖有序词表后估算，前后各留 200 ms，原音仍完整复听。
 function implausiblyFast(samples, count) {
@@ -107,6 +126,83 @@ function splitCompound(samples, text, terms) {
   return activity(samples)?.continuous === true;
 }
 
+// 有的复述只发生在一句正常听写的末尾，整句覆盖率很低。末尾连续命中词表
+// 最后几个长词只触发一次核对，正常列举不能仅凭词序被丢弃。
+function glossaryTail(text, tokens, terms) {
+  if (terms.length < 3) return null;
+  const suffix = terms.slice(-3).map(tokenized);
+  const last = suffix.flat();
+  if (last.join("").length < 14 || new Set(suffix.map((t) => t.join(""))).size !== 3) return null;
+  if (
+    !last.some((t) => /[a-z]/u.test(t)) ||
+    /如下|依次|分别|包括|例如|比如|列举|列出|需要|清单|名单|列表|[：:、]/u.test(text)
+  )
+    return null;
+  const tail = tokenized(
+    text
+      .trim()
+      .replace(/[，,。.!！？?]+$/u, "")
+      .split(/[，,。.!！？?；;]/u)
+      .at(-1),
+  );
+  if (tail.length < last.length) return null;
+  for (let extra = 0; extra <= 2; extra++) {
+    const start = tokens.length - last.length - extra;
+    if (start < 3 || !last.every((token, i) => tokens[start + i] === token)) continue;
+    if (extra && !terms.some((term) => tokenized(term).join("") === tokens.slice(-extra).join(""))) continue;
+    let offset = start;
+    for (let i = terms.length - 4; i >= 0; i--) {
+      const entry = tokenized(terms[i]);
+      if (!entry.every((token, j) => tokens[offset - entry.length + j] === token)) break;
+      offset -= entry.length;
+    }
+    if (offset >= 3 && offset >= tokens.length - tail.length) return offset;
+  }
+  return null;
+}
+
+const APPROX =
+  /[零〇一二两三四五六七八九十百千万亿\d](?:个百分点|分钟|小时|公斤|千克|美元|[分元天秒次个件人折%％])?\s*(左右|上下)(?=[，。！？,!?;；]|$)/u;
+const BOUND = /^(?:以上|以下|之上|之下|以内)$/u;
+const DIGIT = /[\d零〇一二两三四五六七八九十百千万亿]/u;
+const QUALIFIER = /[不未无没否勿禁别应能须需改撤删增减保留关开要元克升秒米折点天件人约超过少多高低大小上下左右内外]/u;
+const SINGLE_LETTER = /^[^a-zA-Z\d.]*\p{Script=Han} +[A-Z] +\p{Script=Han}[^a-zA-Z\d.]*$/u;
+const compact = (text) => text.replace(/\s+/gu, "");
+function reversedFragment(term, text) {
+  if (!/^\p{Script=Han}{2}$/u.test(term) || term[0] === term[1]) return false;
+  const x = text.indexOf(term[0]),
+    y = text.indexOf(term[1]);
+  // 正序的两字可能真是被语气词打断的名称，逆序且同一短语才核对。
+  return y >= 0 && x > y && x - y <= 6 && /^\p{Script=Han}+$/u.test(text.slice(y, x));
+}
+
+// 不因普通中文里恰好出现一个词典用字就替换。复听只能消除孤立的词表片段，
+// 或核对单个字母旁的中文。其余字、标点、数字、否定、已经命中的名称都要保留。
+function fragment(text, terms) {
+  const t = compact(text).toLowerCase();
+  if (t.length < 6 || t.length > 64 || !/\p{Script=Han}/u.test(t)) return false;
+  if (terms.some((term) => t.includes(compact(term).toLowerCase()))) return false;
+  return SINGLE_LETTER.test(text) || terms.some((term) => reversedFragment(term, t));
+}
+
+function unpromptedCorrection(first, second, terms) {
+  const letter = SINGLE_LETTER.test(first);
+  const a = letter ? first.replace(/ +([A-Z]) +/u, "$1") : first;
+  const b = second;
+  if (a.length !== b.length || a === b) return false;
+  let i = 0,
+    end = a.length;
+  while (a[i] === b[i]) i++;
+  while (a[end - 1] === b[end - 1]) end--;
+  const from = a.slice(i, end),
+    to = b.slice(i, end);
+  if (i < 2 || end >= a.length || ![from, to].every((v) => /^\p{Script=Han}{1,2}$/u.test(v))) return false;
+  const change = from + to;
+  if (DIGIT.test(change) || QUALIFIER.test(change) || /[甲乙丙丁戊己庚辛壬癸分等]/u.test(change)) return false;
+  if (letter) return from.length === 1 && /[A-Z]/u.test(a[i - 1]) && /\p{Script=Han}/u.test(a[end]);
+  return terms.some((term) => reversedFragment(term, a) && term[1] === from[0] && !b.includes(term[1]));
+}
+
 // 桌面预览、语音翻译和关闭复听时仍要拦截。只检查实际送入该模型的词。
 export function vocabularyEcho(samples, text, vocabulary, support) {
   if (!support || vocabulary.length < 5 || !text?.trim()) return false;
@@ -116,10 +212,18 @@ export function vocabularyEcho(samples, text, vocabulary, support) {
 export function candidateRisk(samples, text, terms, { echoOnly = false } = {}) {
   const seconds = samples.length / SPEECH_SAMPLE_RATE;
   if (!text.trim()) return !echoOnly && seconds <= 3 && activity(samples) ? "signal_without_text" : null;
-  if (terms.length < 5) return null;
   const tokens = tokenized(text);
   if (orderedEcho(tokens, terms, samples)) return "ordered_vocabulary_echo";
+  if (glossaryTail(text, tokens, terms) !== null) return "glossary_tail";
+  if (terms.length < 5) return null;
   if (splitCompound(samples, text, terms)) return "split_compound";
+  if (
+    seconds <= 8 &&
+    APPROX.test(text) &&
+    !/大概|大约|差不多|约为|大致|估计|将近|接近|估算|可能|预计|约\s*[\d零一二两三四五六七八九十百千万亿]/u.test(text)
+  )
+    return "quantity_bound";
+  if (seconds <= 8 && fragment(text, terms)) return "vocabulary_fragment";
   return !echoOnly && seconds <= 3 && tokens.length >= Math.max(18, seconds * 12) ? "dense_short_text" : null;
 }
 
@@ -132,7 +236,41 @@ export function chooseCandidate(samples, first, second, terms, risk) {
   const suspect = risk === "ordered_vocabulary_echo";
   if (!second?.trim() || first.trim() === second.trim()) return suspect ? "withheld" : "first";
   if (NO_CONTENT.test(second.trim())) return suspect ? "withheld" : "first";
-  if (!activity(samples) || candidateRisk(samples, second, terms)) return suspect ? "withheld" : "first";
+  if (!activity(samples)) return suspect ? "withheld" : "first";
+  const other = candidateRisk(samples, second, terms);
+  if (other && !["quantity_bound", "vocabulary_fragment"].includes(other)) return suspect ? "withheld" : "first";
+  if (risk === "quantity_bound") {
+    // 同一数值、单位和上下文，只接受无词表原声中明确的界限。绝不拼接两段话。
+    const match = APPROX.exec(first);
+    if (!match || APPROX.test(first.slice(match.index + match[0].length))) return "first";
+    const bound = second.slice(match.index + match[0].length - match[1].length, match.index + match[0].length);
+    return BOUND.test(bound) && first.replace(APPROX, (part) => part.slice(0, -2) + bound) === second
+      ? "second"
+      : "first";
+  }
+  if (risk === "vocabulary_fragment") return unpromptedCorrection(first, second, terms) ? "second" : "first";
+  if (risk === "glossary_tail") {
+    const a = tokenized(first),
+      b = tokenized(second),
+      start = glossaryTail(first, a, terms);
+    if (start === null || b.length < start || !a.slice(0, Math.ceil(start * 0.7)).every((v, i) => v === b[i]))
+      return "first";
+    // 前半句已有的名称和限定不随词表尾巴一起丢掉。数字、金额或比较符
+    // 还可能带有分隔符和正负号，不能只对比分词后的数字。
+    if (/[\d<>≤≥%￥$€£]/u.test(first + second)) return "first";
+    const prefix = a.slice(0, start);
+    const facts = (tokens) => tokens.filter((t) => DIGIT.test(t) || QUALIFIER.test(t) || t === "分").join("");
+    if (a.slice(start).some((t) => DIGIT.test(t))) return "first";
+    if (facts(prefix) !== facts(b)) return "first";
+    for (const term of terms) {
+      const name = tokenized(term);
+      if (!name.length) continue;
+      const at = prefix.findIndex((v, i) => v === name[0] && name.every((word, j) => prefix[i + j] === word));
+      if (at >= 0 && !name.every((word, j) => b[at + j] === word)) return "first";
+    }
+    if (a.slice(start).some((t) => /[a-z]/u.test(t) && b.includes(t))) return "first";
+    return b.join("").length <= a.join("").length - 10 ? "second" : "first";
+  }
   if ((suspect || risk === "signal_without_text") && /[\p{L}\p{N}]/u.test(second)) return "second";
   return "first";
 }
@@ -148,6 +286,7 @@ export async function recognizeCandidates(
       ? fitTerms(vocabulary, support).slice(0, 4)
       : vocabulary;
   signal?.throwIfAborted();
+  const firstAt = performance.now();
   const { text: first } = await transcriber.transcribe(samples, { signal, audioId, vocabulary: terms });
   signal?.throwIfAborted();
   if (!retry) {
@@ -166,11 +305,20 @@ export async function recognizeCandidates(
     };
   }
   if (retry === ECHO_ONLY_RETRY && !first.trim()) return { text: first };
+  if (quietFiller(samples, first, terms)) return { text: "", reason: "transcript_quiet", recovery: first };
   const fitted = fitTerms(terms, support);
   const risk = fitted.length ? candidateRisk(samples, first, fitted, { echoOnly: retry === ECHO_ONLY_RETRY }) : null;
   if (!risk) return { text: first };
   const started = performance.now();
-  const budget = risk === "split_compound" ? SPELLING_MS : RETRY_MS;
+  // 原生识别在请求超时后仍可能占用工作进程。可选的中文核对按首轮耗时留出
+  // 余量，预计连首轮都跑不完时就不排队，给后续听写让路。
+  const firstMs = started - firstAt;
+  const check = risk === "quantity_bound" || risk === "vocabulary_fragment";
+  const budget = check
+    ? Math.min(MAX_CHECK_MS, Math.max(CHECK_MS, Math.ceil(firstMs * 1.25)))
+    : risk === "split_compound"
+      ? CHECK_MS
+      : RETRY_MS;
   const remaining = Math.min(budget, (deadline ?? Number.POSITIVE_INFINITY) - started - 1_500);
   const describe = (selection, attempted, status) => ({
     risk,
@@ -186,7 +334,7 @@ export async function recognizeCandidates(
     diagnostic,
   });
 
-  if (remaining < 100) {
+  if (remaining < 100 || (check && firstMs >= remaining)) {
     const diagnostic = describe(risk === "ordered_vocabulary_echo" ? "withheld" : "first", false, "deadline");
     return diagnostic.selection === "withheld" ? withheld(diagnostic) : { text: first, diagnostic };
   }

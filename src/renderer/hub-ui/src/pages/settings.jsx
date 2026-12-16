@@ -221,6 +221,22 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                     />
                   </Row>
                 )}
+                <Row
+                  label={t("preferences.dictationDigits")}
+                  description={t("preferences.dictationDigitsDesc")}
+                  descriptionTitle={t("settings.describe.dictationDigits")}
+                  htmlFor="dictation-digits"
+                  note={notes.digits}
+                >
+                  <Switch
+                    id="dictation-digits"
+                    aria-describedby="summary-dictation-digits"
+                    checked={Boolean(setup.dictationDigits)}
+                    onCheckedChange={(value) =>
+                      change("digits", () => window.ohaa.setDictationDigits(value), "preferences.dictationDigitsFailed")
+                    }
+                  />
+                </Row>
                 <Row label={t("preferences.outputScript")} htmlFor="output-script" note={notes.script}>
                   <ChoiceSelect
                     className={SELECT_W}

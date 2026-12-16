@@ -56,9 +56,13 @@ export function createLocalRefiner({
     new ModelError({ kind: "other", problem, detail: String(error?.message ?? error), origin: error?.stack });
 
   // 别名只在最终文字上本机处理。既不进入转写热词，也不进入整理请求。
-  function finish(result, task) {
+  function finish(result, task, vocabulary) {
     if (task.id !== "dictate" || !result.text) return result;
-    const text = applyAliases(result.text, aliases());
+    const mappings = aliases();
+    const corrected = applyAliases(result.text, mappings);
+    const text = task.formatNumbers
+      ? task.formatNumbers(corrected, [...vocabulary, ...mappings.map((pair) => pair.to)])
+      : corrected;
     return text === result.text ? result : { ...result, text };
   }
 
@@ -175,7 +179,7 @@ export function createLocalRefiner({
           transcribe_ms: Math.round(transcribedAt - decodedAt),
           transcript_length: transcript.length,
         });
-        return finish(task.transcribe.finish(transcript), task);
+        return finish(task.transcribe.finish(transcript), task, vocabulary);
       }
       // 转写的这段时间里用户已经断开了：润色要花钱，不必再发
       signal?.throwIfAborted();
@@ -214,7 +218,7 @@ export function createLocalRefiner({
         ...(literal || diagnosticText === undefined ? {} : { polish_changed: refined.text !== diagnosticText }),
         reason: refined.reason ?? null,
       });
-      return finish(refined, task);
+      return finish(refined, task, vocabulary);
     },
   };
 }

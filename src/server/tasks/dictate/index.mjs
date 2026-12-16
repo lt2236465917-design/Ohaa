@@ -1,4 +1,5 @@
 import { Converter } from "opencc-js/cn2t";
+import { formatDictationNumbers } from "./numbers.mjs";
 import { protectMeaning, textFromModelOutput } from "./output.mjs";
 import { polishInput, polishPromptWith } from "./polish-prompt.mjs";
 import { NO_SPEECH_MARK, nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
@@ -27,9 +28,9 @@ function literal(transcript, vocabulary, candidate) {
   return /[a-z][A-Z]/u.test(word) || (candidate?.risk === "split_compound" && candidate.selection === "second");
 }
 
-function finishPolish(output, transcript = "") {
+function finishPolish(output, transcript = "", terms = []) {
   const text = textFromModelOutput(output, transcript);
-  if (text) return done(protectMeaning(transcript, text));
+  if (text) return done(protectMeaning(transcript, text, terms));
   const raw = transcript.trim();
   if (!raw) return { ...done(""), reason: "transcript_empty" };
   const short = raw.replace(SHORT_PUNCTUATION, "");
@@ -100,12 +101,16 @@ export const dictate = Object.freeze({
   parameters: Object.freeze([]),
   steps: Object.freeze(["native", "polish", "transcribe"]),
   /** 不认识的字形抛错：服务端报成协议错误，不悄悄按简体做 */
-  bind({ output_script: script = "simplified", window_context: context } = {}, allowContext = () => true) {
+  bind(
+    { output_script: script = "simplified", window_context: context, dictation_digits: digits = false } = {},
+    allowContext = () => true,
+  ) {
     if (!Object.hasOwn(SCRIPTS, script)) {
       throw new Error(`output_script 要是 ${OUTPUT_SCRIPTS.join(" / ")} 之一，现在是 ${JSON.stringify(script)}`);
     }
+    if (typeof digits !== "boolean") throw new Error("dictation_digits 需要布尔值");
     const convert = script === "simplified" ? null : converterOf(script);
-    const task = convert
+    const steps = convert
       ? Object.freeze({
           ...DICTATION,
           native: converted(NATIVE, convert),
@@ -113,6 +118,11 @@ export const dictate = Object.freeze({
           transcribe: converted(TRANSCRIBE, convert),
         })
       : DICTATION;
+    // 只给最终成品格式化，保留原始转写用于预览、恢复和同次润色。
+    const formatNumbers = convert
+      ? (text, terms = []) => formatDictationNumbers(text, [...terms, ...terms.map(convert)])
+      : formatDictationNumbers;
+    const task = digits ? Object.freeze({ ...steps, formatNumbers }) : steps;
     const hints = context && allowContext() ? windowHints(context) : null;
     if (!hints) return task;
     // 不把摘录提前拼进请求。转码、转写期间都可能关闭看屏听写或进入安全输入。

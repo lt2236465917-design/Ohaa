@@ -148,6 +148,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   setBarHint: (value) => ipcRenderer.invoke("setup:set-bar-hint", value),
   // 听写成品的中文字形：simplified、traditional-hk、traditional-tw
   setWindowContext: (value) => ipcRenderer.invoke("setup:set-window-context", value),
+  setDictationDigits: (value) => ipcRenderer.invoke("setup:set-dictation-digits", value),
   setOutputScript: (value) => ipcRenderer.invoke("setup:set-output-script", value),
   // 语音翻译译成哪几种（语言 id 的列表，第一种是默认）
   setTranslateTo: (languages) => ipcRenderer.invoke("setup:set-translate-to", languages),

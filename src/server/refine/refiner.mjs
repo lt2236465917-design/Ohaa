@@ -117,7 +117,10 @@ export function createRefiner({
           if (reply.problem) throw new LocalizedError(reply.problem);
           return task.native.finish(reply.text ?? "");
         };
-        return await generateClean(generateOnce, log);
+        const result = await generateClean(generateOnce, log);
+        return task.formatNumbers && result.text
+          ? { ...result, text: task.formatNumbers(result.text, vocabulary) }
+          : result;
       } catch (error) {
         throw described(error);
       }

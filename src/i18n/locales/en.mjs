@@ -286,6 +286,8 @@ export default {
       barHint: "Whether the hint line above the voice bar (press … to finish · esc to cancel) shows: on or off",
       outputScript:
         "Whether dictated Chinese comes out simplified or traditional: English, numbers, and Cantonese-only characters stay as they are",
+      dictationDigits:
+        "Convert clear Chinese numerals to digits in finished dictation. Keep dictionary names and ambiguous phrases. Previews, original transcripts and translations are unchanged.",
       windowContext:
         "When you say a name on screen, Ohaa uses the spelling in your windows. Cloud models receive the reference text.",
       livePreview:
@@ -538,6 +540,7 @@ export default {
     notSaved: "Couldn’t save this result",
     silent: "Didn't hear anything",
     unrecognized: "No text recognized",
+    quiet: "Too quiet to insert automatically",
     polisherNoContent: "Polishing found nothing to enter",
     polisherEmpty: "Polishing returned no text",
     cleanedEmpty: "Cleanup left no text to enter",
@@ -1262,6 +1265,9 @@ export default {
     barHint: "Key hint",
     barHintDesc: "Show how to finish above the bar",
     outputScript: "Output script",
+    dictationDigits: "Use digits in Chinese",
+    dictationDigitsDesc: "Write 两道题 as 2道题 and 零点八 as 0.8 in dictation",
+    dictationDigitsFailed: "Could not change number formatting. {reason}",
     windowContext: "Use on-screen spelling",
     windowContextDesc: "Checks spelling against text in all visible windows. Cloud models also receive these excerpts.",
     windowContextFailed: "Could not change the on-screen spelling setting: {reason}",

@@ -19,6 +19,7 @@ const scopes = {
 const notices = new Set(["delivery.pasteFailed", "delivery.noAccessibility", "delivery.elevated"]);
 const blankReasons = {
   transcript_empty: "转写为空",
+  transcript_quiet: "微弱语气音",
   transcript_suspect: "疑似词典复述",
   polisher_no_content: "润色判定无内容",
   polisher_empty: "润色回复为空",

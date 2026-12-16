@@ -33,7 +33,7 @@ export async function openDeliveryReplay({ engine, model, strategy, aliases, voc
     writeClipboard() {},
     log,
   });
-  const bound = dictate.bind();
+  const bound = dictate.bind({ dictation_digits: strategy?.dictationDigits ?? false });
   return {
     async run(bytes, duration) {
       await field.clear();

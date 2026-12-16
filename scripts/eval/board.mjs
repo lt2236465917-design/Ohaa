@@ -123,6 +123,7 @@ function relatedTrials(check, reports) {
                 saved.model === config.model &&
                 saved.strategy?.retry === config.retry &&
                 saved.strategy?.dynamic === config.dynamic &&
+                (saved.strategy?.dictationDigits ?? false) === (config.dictationDigits ?? false) &&
                 !config.echoProbe &&
                 !config.aliases &&
                 (saved.outputScript ?? "simplified") === config.outputScript &&

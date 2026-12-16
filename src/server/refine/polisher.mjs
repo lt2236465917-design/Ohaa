@@ -79,7 +79,7 @@ export function createPolisher({
         );
         requestSignal.throwIfAborted();
         if (reply.problem) throw new LocalizedError(reply.problem);
-        return task.polish.finish(reply.text ?? "", transcript);
+        return task.polish.finish(reply.text ?? "", transcript, terms);
       } catch (error) {
         throw described(error);
       }

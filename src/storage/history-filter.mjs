@@ -16,6 +16,7 @@ export const OUTCOMES = ["all", "issues", "rerun", "text", "unconfirmed"];
 // 未出字也可能是主动拦截。只接受约定的结果码，保留原来的空结果筛选和旧记录的显示。
 const EMPTY_NOTICES = new Map([
   ["transcript_empty", "delivery.unrecognized"],
+  ["transcript_quiet", "delivery.quiet"],
   ["polisher_no_content", "delivery.polisherNoContent"],
   ["polisher_empty", "delivery.polisherEmpty"],
   ["cleaned_empty", "delivery.cleanedEmpty"],
