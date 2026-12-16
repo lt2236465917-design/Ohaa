@@ -1,4 +1,4 @@
-import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal } from "lucide-react";
+import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { useRef, useState } from "react";
 import { ThemeSwatches } from "@/components/theme-swatch";
 import { Button } from "@/components/ui/button";
@@ -41,7 +41,7 @@ function recordBlocker(setup) {
   return null;
 }
 
-export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refresh, hotkeyEvent }) {
+export function SettingsDialog({ open, pane, initialFocusId, onPane, onOpenChange, setup, refresh, hotkeyEvent }) {
   const [notes, setNotes] = useState({});
   const [busy, setBusy] = useState(false);
   const [inspection, setInspection] = useState(null);
@@ -133,23 +133,26 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="settings-dialog flex h-[min(41rem,88vh)] w-[min(100%-3rem,48rem)] flex-col overflow-hidden p-0">
-        <DialogTitle className="sr-only">{t("preferences.title")}</DialogTitle>
+      <DialogContent
+        fallbackFocusId="rail-settings"
+        initialFocusId={initialFocusId}
+        className="settings-dialog flex h-[min(43rem,91vh)] w-[min(100%-3rem,51rem)] flex-col overflow-hidden p-0"
+      >
         <DialogDescription className="sr-only">{t("preferences.sections")}</DialogDescription>
         <Tabs orientation="vertical" value={pane} onValueChange={onPane} className="flex min-h-0 flex-1">
-          <TabsList
-            className="settings-tabs flex w-44 shrink-0 flex-col items-stretch gap-1 border-r border-border bg-muted/45 p-3"
-            aria-label={t("preferences.sections")}
-          >
-            {PANES.map(([id, key, Icon]) => (
-              <TabsTrigger key={id} value={id} className="relative flex items-center gap-2.5">
-                <Icon className="size-4 shrink-0" aria-hidden="true" />
-                <span>{t(key)}</span>
-                {flagged[id] ? <span className="absolute top-2.5 right-3 size-1.5 rounded-full bg-primary" /> : null}
-              </TabsTrigger>
-            ))}
-          </TabsList>
-          <div key={pane} className="page-enter settings-pane min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-5">
+          <div className="settings-tabs w-44 shrink-0 border-r border-border px-3 py-5">
+            <DialogTitle className="mb-4 pr-0 pl-3 text-lg tracking-tight">{t("preferences.title")}</DialogTitle>
+            <TabsList className="flex flex-col items-stretch gap-1" aria-label={t("preferences.sections")}>
+              {PANES.map(([id, key, Icon]) => (
+                <TabsTrigger key={id} value={id} className="relative flex items-center gap-2.5">
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t(key)}</span>
+                  {flagged[id] ? <span className="absolute top-2.5 right-3 size-1.5 rounded-full bg-primary" /> : null}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </div>
+          <div key={pane} className="page-enter settings-pane min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-5">
             <TabsContent value="general">
               <h2 className="mb-4 text-lg font-semibold">{t("preferences.general")}</h2>
               <h3 className="mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.experience")}</h3>
@@ -279,16 +282,20 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
             </TabsContent>
             <TabsContent value="hotkeys">
               <h2 className="mb-2 text-lg font-semibold">{t("preferences.hotkey")}</h2>
-              <HotkeyEditor
-                actions={setup.hotkeyActions ?? []}
-                blocker={recordBlocker(setup)}
-                onChanged={refresh}
-                hotkeyEvent={hotkeyEvent}
-                onPermissions={() => {
-                  onPane("permissions");
-                  requestAnimationFrame(() => document.querySelector('.settings-tabs [aria-selected="true"]')?.focus());
-                }}
-              />
+              <div className="settings-group py-3">
+                <HotkeyEditor
+                  actions={setup.hotkeyActions ?? []}
+                  blocker={recordBlocker(setup)}
+                  onChanged={refresh}
+                  hotkeyEvent={hotkeyEvent}
+                  onPermissions={() => {
+                    onPane("permissions");
+                    requestAnimationFrame(() =>
+                      document.querySelector('.settings-tabs [aria-selected="true"]')?.focus(),
+                    );
+                  }}
+                />
+              </div>
             </TabsContent>
             <TabsContent value="translation">
               <h2 className="mb-2 text-lg font-semibold">{t("preferences.translation")}</h2>
@@ -314,12 +321,13 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                           {t("preferences.translateMakeDefault")}
                         </Button>
                         <Button
-                          size="sm"
+                          size="icon-sm"
                           variant="ghost"
+                          className="remove-action"
                           aria-label={t("preferences.translateRemove", { language: t(`languages.${id}`) })}
                           onClick={() => saveTranslate(setup.translate.to.filter((other) => other !== id))}
                         >
-                          ×
+                          <X className="size-3.5" aria-hidden="true" />
                         </Button>
                       </span>
                     )}
@@ -339,7 +347,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       >
                         <span className="text-muted-foreground">{t("preferences.translateChoose")}</span>
                       </SelectTrigger>
-                      <SelectContent>
+                      <SelectContent aria-label={t("preferences.translateAddRow")}>
                         {availableLanguages.map((id) => (
                           <SelectItem key={id} value={id}>
                             {t(`languages.${id}`)}
@@ -530,6 +538,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
                       <Button
                         className={BUTTON_W}
                         variant={tone === "problem" ? "secondary" : "ghost"}
+                        id={`permission-${name}`}
                         aria-label={t("permissions.open", { name: t(`permissions.${name}`), action })}
                         aria-describedby={`purpose-${name}`}
                         aria-disabled={inspection?.busy}
@@ -558,7 +567,7 @@ export function SettingsDialog({ open, pane, onPane, onOpenChange, setup, refres
             </TabsContent>
           </div>
         </Tabs>
-        <DialogClose label={t("common.close")} />
+        <DialogClose label={t("common.close")} className="top-5" />
       </DialogContent>
     </Dialog>
   );

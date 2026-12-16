@@ -6,6 +6,7 @@
 import { chordKeycaps } from "../../hotkeys/chord.mjs";
 import { LocalizedError, msg, problemOf } from "../../i18n/index.mjs";
 import { localize, setLocale, t } from "../shared/i18n.mjs";
+import { userProblem } from "../shared/setup-text.mjs";
 import { createBarUi } from "./bar-ui.mjs";
 import { hintLearned, View, viewOf } from "./bar-view.mjs";
 import { featureOf } from "./features/index.mjs";
@@ -130,7 +131,7 @@ window.ohaa.onHotkeysChanged((next) => {
 window.ohaa.onLocaleChanged((locale) => {
   setLocale(locale);
   ui.setKeys(hintKeys());
-  ui.setTranslator(t, recovery ? recoveryMessage() : t.text(state.message));
+  ui.setTranslator(t, recovery ? recoveryMessage() : userProblem(state.message, t));
 });
 
 /**
@@ -154,7 +155,7 @@ function dispatch(event) {
       saveLessons(lessons + 1);
       syncHint();
     }
-    ui.show(view, t.text(state.message));
+    ui.show(view, userProblem(state.message, t));
   }
   for (const action of result.actions) ACTIONS[action]();
 }
@@ -534,7 +535,7 @@ window.ohaa.onNotice((message) => {
   dismissLearn();
   dismissRecovery();
   state = { ...state, message };
-  ui.show(viewOf(state, state.phase), t.text(message));
+  ui.show(viewOf(state, state.phase), userProblem(message, t));
 });
 
 /** 正在问要不要把这个词收进词典。没有在问是 null。问的时候不抢输入框的焦点，点按钮走小帮手截击 */

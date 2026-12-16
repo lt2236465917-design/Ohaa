@@ -77,7 +77,7 @@ try {
   await auditView("models");
 
   // 混合识别方式卡的新口径：转写可本机可云端，录音是否上传取决于所选转写模型
-  await page.getByText("需联网 · 按用量付费 · 录音是否上传取决于转文字模型").waitFor();
+  await page.locator(".mode-card").getByText("录音留在本机 · 联网按量计费", { exact: true }).waitFor();
 
   // 推荐方案回归：在用的方案缺 key 时（mock 用 OHAA_UI_BLOCKED_PRESET 造这个状态），
   // 不能拿"使用中"盖住补救入口，要露出"配置密钥"，点了能进 API 密钥弹窗

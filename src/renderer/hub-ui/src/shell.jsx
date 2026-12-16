@@ -19,17 +19,18 @@ export function Shell({ route, onNavigate, onSettings, onCommand, settingsOpen, 
       <div className="drag title-band" aria-hidden="true" />
       <aside className="drag shell-rail">
         <div className="rail-brand">
-          <img src={icon} alt="" width="36" height="36" />
+          <img src={icon} alt="" width="32" height="32" />
           <span>Ohaa</span>
         </div>
         <button
           type="button"
+          id="rail-search"
           className="rail-search"
           title={t("command.title")}
           aria-haspopup="dialog"
           onClick={onCommand}
         >
-          <Search className="size-4" aria-hidden="true" />
+          <Search className="size-[1.125rem]" aria-hidden="true" />
           {t("hub.find")}
           <span className="rail-key" aria-hidden="true">
             {mod}K
@@ -67,6 +68,7 @@ export function Shell({ route, onNavigate, onSettings, onCommand, settingsOpen, 
             type="button"
             className="rail-button"
             aria-haspopup="dialog"
+            id="rail-settings"
             aria-expanded={settingsOpen}
             data-selected={settingsOpen || undefined}
             title={`${t("hub.settings")} · ${mod},`}
@@ -93,13 +95,13 @@ export function Shell({ route, onNavigate, onSettings, onCommand, settingsOpen, 
 export function PageHeader({ title, id, lede, tools }) {
   return (
     <header className="page-header">
-      <div className="min-w-0">
+      <div className="page-heading">
         <h1 id={id} className="text-[1.75rem] font-semibold tracking-tight">
           {title}
         </h1>
-        {lede ? <div className="mt-1 text-sm text-muted-foreground">{lede}</div> : null}
+        {tools ? <div className="page-actions">{tools}</div> : null}
       </div>
-      {tools ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-2">{tools}</div> : null}
+      {lede ? <div className="page-intro">{lede}</div> : null}
     </header>
   );
 }

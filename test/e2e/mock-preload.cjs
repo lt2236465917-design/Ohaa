@@ -1,5 +1,7 @@
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
+const { summarizeSetup } = require("../../src/app/setup-state.mjs");
 const { historyPage, historyFilter } = require("../../src/storage/history-filter.mjs");
+const { LOCAL_MODEL_MEMORY } = require("../../src/storage/settings.mjs");
 const { THEMES } = require("../../src/themes/index.mjs");
 const {
   mockHistory,
@@ -48,9 +50,9 @@ const state = {
     local: {
       source: { value: "original", choices: ["original", "cn"] },
       acceleration: { value: "auto", choices: ["auto", "cpu"] },
-      memory: { value: "5m", choices: ["keep", "5m", "unload"] },
+      memory: { value: "5m", choices: LOCAL_MODEL_MEMORY },
     },
-    update: { available: false, current: "0.21.0", latest: "0.21.0", progress: { state: "idle" } },
+    update: { available: false, current: "1.0.4", latest: "1.0.4", progress: { state: "idle" } },
     summary: { ready: true, missing: [], degraded: null },
     version: "1.0.4",
     plaza: mockPlaza(),
@@ -69,14 +71,50 @@ const changed = new Set();
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let dashboards = 0;
 let pages = 0;
+// 预览只变更内存里的文件状态。首页、引擎、推荐方案共用同一份模型状态。
+function localFile(id) {
+  return state.setup.plaza.shelves.transcribe
+    .find(({ kind }) => kind === "local")
+    .items.find((item) => item.choice === id);
+}
+
+function syncMode() {
+  const { setup } = state;
+  const { plaza } = setup;
+  const way = plaza.ways[plaza.mode];
+  const missing = way.needs.find((need) => need.kind === "download");
+  const key = way.needs.find((need) => need.kind === "key");
+  setup.key = key ? { state: "missing", vendor: { id: key.platform } } : { state: "ready" };
+  setup.localModel = missing
+    ? { state: "missing", model: missing.model, ...localFile(missing.model)?.download }
+    : { state: "ready" };
+  setup.summary = summarizeSetup(setup);
+  setup.translate.problem = plaza.mode === "private" ? { key: "preferences.privateTranslate" } : null;
+  for (const preset of plaza.presets) preset.active = preset.mode === plaza.mode;
+}
+
+function finishDownload(id) {
+  const file = localFile(id);
+  if (!file) return;
+  Object.assign(file, { installed: true, download: null, partial: 0, problem: null });
+  const { ways, presets } = state.setup.plaza;
+  for (const route of [...Object.values(ways), ...presets]) {
+    route.needs = route.needs.filter((need) => need.kind !== "download" || need.model !== id);
+  }
+  syncMode();
+}
+
 if (profile === "empty") {
   state.terms = [];
   state.setup.plaza.mode = "private";
+  finishDownload(state.setup.plaza.chosen.privateTranscriber);
 }
 if (profile === "blocked") {
-  state.setup.summary = { ready: false, missing: ["API 密钥"], degraded: null };
-  state.setup.key = { state: "missing", vendor: { id: "gemini" } };
-  state.setup.plaza.ways.native.needs = [{ kind: "key", platform: "gemini" }];
+  const { plaza } = state.setup;
+  plaza.platforms.find((entry) => entry.id === "gemini").key = null;
+  plaza.ways.native.needs = [{ kind: "key", platform: "gemini" }];
+  plaza.presets[0].needs = [...plaza.ways.native.needs];
+  syncMode();
 }
 
 if (process.env.OHAA_UI_LONG_HISTORY === "1") {
@@ -118,7 +156,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   onNavigate: noop,
   onHotkeyRecording: noop,
   appInfo: async () => ({
-    version: "0.21.0",
+    version: state.setup.version,
     hotkeys: mockHotkeys(),
   }),
   dashboard: async () => {
@@ -220,6 +258,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   },
   setMode: async (mode) => {
     state.setup.plaza.mode = mode;
+    syncMode();
     return {};
   },
   // 引擎页其余动作：截图里点不到，但页面上有按钮就照真返回结构补齐，免得误触时报错
@@ -233,8 +272,19 @@ contextBridge.exposeInMainWorld("ohaa", {
   },
   checkTranscriber: async () => ({ ok: true }),
   checkLookup: async () => ({ ok: true }),
-  downloadModel: async () => ({}),
-  cancelDownload: async () => ({}),
+  downloadModel: async (id) => {
+    finishDownload(id);
+    return { ok: true };
+  },
+  cancelDownload: async (id) => {
+    const file = localFile(id);
+    if (file?.download) {
+      file.partial = file.download.received;
+      file.download = null;
+      syncMode();
+    }
+    return { ok: true };
+  },
   deleteModel: async () => ({}),
   saveKey: async () => ({}),
   forgetKey: async () => ({}),
@@ -250,7 +300,9 @@ contextBridge.exposeInMainWorld("ohaa", {
     return {};
   },
   setLanguage: async () => ({}),
-  setOutputScript: async () => ({}),
+  setOutputScript: async (value) => {
+    state.setup.outputScript.value = value;
+  },
   setLivePreview: async (value) => {
     state.setup.livePreview = value;
   },
@@ -260,14 +312,31 @@ contextBridge.exposeInMainWorld("ohaa", {
   setWindowContext: async (value) => {
     state.setup.windowContext = value;
   },
-  setOpenAtLogin: async () => ({}),
-  setDockIcon: async () => ({}),
-  setBarHint: async () => ({}),
-  setTranslateTo: async () => ({}),
-  setLookupTo: async () => ({}),
-  setModelSource: async () => ({}),
-  setAcceleration: async () => ({}),
-  setLocalModelMemory: async () => ({}),
+  setOpenAtLogin: async (value) => {
+    state.setup.openAtLogin.enabled = value;
+  },
+  setDockIcon: async (value) => {
+    state.setup.dockIcon.shown = value;
+  },
+  setBarHint: async (value) => {
+    state.setup.barHint = value;
+  },
+  setTranslateTo: async (value) => {
+    state.setup.translate.to = value;
+  },
+  setLookupTo: async (value) => {
+    state.setup.lookup.to = value;
+  },
+  setModelSource: async (value) => {
+    state.setup.local.source.value = value;
+  },
+  setAcceleration: async (value) => {
+    state.setup.local.acceleration.value = value;
+  },
+  setLocalModelMemory: async (value) => {
+    state.setup.local.memory.value = value;
+    return {};
+  },
   openPrivacySettings: async () => {},
   recheckPermissions: async () => {},
   openHomepage: async () => {},

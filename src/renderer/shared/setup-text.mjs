@@ -8,6 +8,46 @@ export const describeError = (error) =>
     "",
   );
 
+// 主窗口和浮条优先给出能采取的下一步。保留原有错误对象，便于历史记录显示完整原因。
+export function userProblem(problem, t) {
+  const params = problem?.params;
+  switch (problem?.key) {
+    case "local.modelMissing":
+      return t("help.downloadModel", params);
+    case "chat.paramsNotJson":
+    case "chat.paramsNotObject":
+      return t("help.extraParams");
+    case "setup.blocker.noKey":
+      return t("help.missingKey", params);
+    case "setup.blocker.keyRejected":
+      return params?.problem?.key ? userProblem(params.problem, t) : t.text(problem);
+    case "setup.blocker.checking":
+      return t("help.checkingKey");
+    case "key.empty":
+      return t("help.enterKey");
+    case "key.badCharacters":
+    case "key.whitespace":
+    case "key.tooLong":
+    case "model.keyInvalid":
+      return t("help.invalidKey");
+    case "key.unreadable":
+    case "key.unreadableFor":
+      return t("help.unreadableKey");
+    case "model.noQuota":
+      return t("help.noCredit");
+    case "model.unavailable":
+      return t("help.unavailable", params);
+    case "voice.unreachable":
+    case "voice.connectTimeout":
+    case "voice.disconnected":
+      return t("help.disconnected");
+    case "voice.timeout":
+      return t("help.timeout", params);
+    default:
+      return t.text(problem);
+  }
+}
+
 /** key 还不能用（没有、读不出来、被拒了）。正在验证的不算 */
 export const keyMissing = ({ key }) => key.state !== "ready" && key.state !== "checking";
 

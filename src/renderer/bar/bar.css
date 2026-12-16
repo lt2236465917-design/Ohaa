@@ -3,7 +3,7 @@
    颜色由主题给（src/themes 里"悬浮条"那一组），字号、圆角、动效在 tokens.css。
 
    这个窗口本身点不到（鼠标事件全部穿过去，见 src/app/main.mjs），两个按钮的点击是原生小帮手截下来再转给页面的，
-   所以这里没有按下的样式；悬停只有语音翻译的语言选单有（鼠标移动由主进程转过来）。画成什么样由 body 上的三个属性定，都是 bar-ui.mjs 设的：
+   鼠标移动由主进程转过来，悬停时只变颜色，不挪动按钮的点击范围。画成什么样由 body 上的三个属性定，都是 bar-ui.mjs 设的：
      data-view      现在是哪种样子（starting / recording / finishing / done / notice / error）
      data-shown     条在不在屏幕上
      data-controls  两个按钮点不点得动（没有辅助功能权限时点不动，就不画出来） */
@@ -45,6 +45,7 @@ body {
   align-items: center;
   justify-content: flex-end;
   width: max-content;
+  max-width: calc(100% - var(--space-6));
   height: auto;
   background: var(--bar-surface);
   /* 一行高时正好是两头全圆；报错写成两行时是圆角矩形 */
@@ -56,7 +57,7 @@ body {
     height var(--dur-base) var(--ease-out);
 }
 
-.shell[data-preview="true"] {
+body[data-view="recording"] .shell[data-preview="true"] {
   width: var(--bar-preview-width);
 }
 
@@ -92,6 +93,7 @@ body[data-shown="false"] .shell {
   display: flex;
   align-items: center;
   gap: var(--bar-top-gap);
+  max-width: 100%;
   padding: var(--space-2) var(--space-3) 0;
 }
 
@@ -102,6 +104,7 @@ body[data-shown="false"] .shell {
 /* 选单从胶囊上方展开。窗口上方留着空，就是给选单的（src/app/main.mjs 的 BAR_SIZE） */
 .feature-chip {
   position: relative;
+  flex: none;
 }
 
 .feature-chip[hidden] {
@@ -109,7 +112,12 @@ body[data-shown="false"] .shell {
 }
 
 .feature-chip .chip {
-  display: inline-flex;
+  display: flex;
+  min-height: calc(var(--control-sm) - var(--space-2));
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bar-ghost);
+  transition: background-color var(--dur-fast) var(--ease-out);
   align-items: center;
   gap: var(--bar-chip-gap);
   color: var(--bar-ink);
@@ -119,10 +127,20 @@ body[data-shown="false"] .shell {
   white-space: nowrap;
 }
 
+.feature-chip[data-open] .chip {
+  background: color-mix(in oklab, var(--bar-live) 18%, var(--bar-ghost));
+}
+
 .feature-chip .caret {
-  margin-top: calc(-1 * var(--bar-chip-gap));
+  width: var(--space-2);
+  height: var(--space-2);
   color: var(--bar-muted);
-  font-weight: var(--weight-regular);
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+
+.feature-chip[data-open] .caret {
+  color: var(--bar-live);
+  transform: rotate(180deg);
 }
 
 .feature-chip .menu {
@@ -156,16 +174,25 @@ body[data-shown="false"] .shell {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--bar-option-pad);
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-control);
   color: var(--bar-ink);
   font-size: var(--text-body);
   white-space: nowrap;
 }
 
-/* 选单里的悬停是这个窗口里仅有的悬停：鼠标移动由主进程转过来，点击由小帮手截 */
+.feature-chip .option[aria-selected="true"] {
+  background: color-mix(in oklab, var(--bar-live) 14%, var(--bar-surface));
+  font-weight: var(--weight-medium);
+}
+
 .feature-chip .option:hover {
   background: var(--bar-ghost);
+}
+
+.feature-chip .option[aria-selected="true"]:hover {
+  background: color-mix(in oklab, var(--bar-live) 20%, var(--bar-surface));
 }
 
 .feature-chip .tick-mark {
@@ -173,18 +200,20 @@ body[data-shown="false"] .shell {
   width: var(--bar-tick);
   height: var(--bar-tick);
   fill: none;
-  stroke: var(--bar-ink);
+  stroke: var(--bar-live);
   stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
 .hint {
+  min-width: 0;
   margin: 0;
   color: var(--bar-muted);
   font-size: var(--text-micro);
   line-height: 1.5;
-  white-space: nowrap;
+  text-align: center;
+  text-wrap: balance;
 }
 
 .hint:empty {
@@ -194,11 +223,18 @@ body[data-shown="false"] .shell {
 /* 一个组合的几个键：挨着排，不写加号 */
 .hint .keys {
   display: inline-flex;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: center;
   gap: var(--bar-keys-gap);
 }
 
 /* 键名：用和正文一样的字体，等宽字体里 ⌥ ⌘ 这些符号又小又偏 */
 .hint kbd {
+  padding-inline: var(--space-1);
+  border-radius: var(--space-1);
+  background: var(--bar-ghost);
+  white-space: nowrap;
   font: inherit;
   font-weight: var(--weight-semibold);
   color: var(--bar-ink);
@@ -216,6 +252,7 @@ body[data-shown="false"] .shell {
   /* 最后一行别只剩一个字 */
   text-wrap: pretty;
   width: var(--bar-preview-width);
+  max-width: 100%;
   margin: 0;
   padding: var(--bar-preview-pad);
   color: var(--bar-ink);
@@ -251,6 +288,7 @@ body[data-shown="false"] .shell {
   border-radius: var(--radius-full);
   /* 宽度和 margin 也过渡：done 时两个按钮连占位一起收掉，整条跟着 .shell 的宽度变化缩窄 */
   transition:
+    background-color var(--dur-fast) var(--ease-out),
     opacity var(--dur-base) var(--ease-out),
     transform var(--dur-base) var(--ease-out),
     width var(--dur-base) var(--ease-out),
@@ -275,6 +313,18 @@ body[data-shown="false"] .shell {
 .confirm {
   color: var(--bar-surface);
   background: var(--bar-ink);
+}
+
+.cancel:hover {
+  background: color-mix(in oklab, var(--bar-ink) 14%, var(--bar-ghost));
+}
+
+.confirm[aria-disabled="false"]:hover {
+  background: var(--bar-go);
+}
+
+body[data-view="learn"] .confirm[aria-disabled="true"] {
+  opacity: 0.5;
 }
 
 body[data-controls="false"] .control {
@@ -371,12 +421,26 @@ body[data-view="finishing"] .mid {
 }
 
 body[data-view="finishing"]:where(:not([data-original])) .confirm {
+  opacity: 0.55;
   color: var(--bar-muted);
   background: var(--bar-ghost);
 }
 
-body[data-original] .processing {
-  font-weight: var(--weight-medium);
+/* 整理较慢时，确认键改做另一件事，直接写明点下去会用原文。 */
+body[data-original] .confirm {
+  width: auto;
+  padding-inline: var(--space-3);
+  font: var(--weight-semibold) var(--text-micro) / 1.5 var(--font);
+  white-space: nowrap;
+  transition-property: background-color;
+}
+
+body[data-original] .confirm svg {
+  display: none;
+}
+
+body[data-original] .confirm::after {
+  content: attr(aria-label);
 }
 
 body[data-view="finishing"] .processing {
@@ -543,7 +607,9 @@ body[data-view="learn"] .confirm {
     animation: appear var(--dur-base) linear;
   }
 
-  .control {
+  .control,
+  .feature-chip .chip,
+  .feature-chip .caret {
     transition: none;
   }
 

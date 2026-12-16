@@ -18,13 +18,13 @@ export function Toaster() {
         unstyled: true,
         classNames: {
           toast:
-            "right-0! left-0! mx-auto! flex w-fit! max-w-full flex-wrap items-center gap-3 rounded-2xl border border-border bg-[var(--surface-solid)] px-4 py-3 text-sm text-foreground shadow-lg",
+            "notice-surface right-0! left-0! mx-auto! flex w-fit! max-w-full flex-wrap items-center gap-3 rounded-[var(--radius-block)] border border-border bg-[var(--surface-solid)] px-4 py-3 text-sm text-foreground shadow-[var(--lift)]",
           title: "font-medium wrap-anywhere",
           description: "text-xs text-muted-foreground",
           actionButton:
-            "shrink-0 cursor-pointer rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground transition-opacity hover:opacity-90",
+            "action action-primary h-[var(--control-sm)] shrink-0 rounded-[var(--radius-control)] bg-primary px-3 text-xs font-medium text-primary-foreground",
           cancelButton:
-            "shrink-0 cursor-pointer rounded-full bg-muted px-3 py-1 text-xs font-medium text-muted-foreground",
+            "action action-ghost h-[var(--control-sm)] shrink-0 rounded-[var(--radius-control)] px-3 text-xs font-medium text-muted-foreground",
         },
       }}
     />

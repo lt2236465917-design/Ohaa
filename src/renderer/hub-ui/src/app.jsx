@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { TooltipProvider } from "@/components/ui/overlay";
 import { Toaster } from "@/components/ui/toaster";
 import { t } from "@/lib/i18n";
+import { changeDownload, fixLabel, missingDownload, missingText, showSetupBanner } from "@/lib/setup-action";
 import { cn } from "@/lib/utils";
 import { Home } from "@/pages/home";
 import { ROUTES, Shell } from "@/shell";
@@ -38,6 +39,7 @@ export function App() {
   const navigation = useRef(0);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [commandOpen, setCommandOpen] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState(null);
   const [pane, setPane] = useState("general");
   const [engineCue, setEngineCue] = useState(null);
   const [dataError, setDataError] = useState("");
@@ -74,7 +76,10 @@ export function App() {
   const navigate = useCallback((next, action = null) => {
     navigation.current++;
     setEngineCue(null);
-    setCue(action ? { ...action, key: navigation.current } : null);
+    const key = navigation.current;
+    // 打开导出入口时复用当前历史页，保留日期、搜索、类型和翻页位置。
+    if (action?.focusExport) setCue((previous) => ({ ...previous, exportRequest: key }));
+    else setCue(action ? { ...action, key } : null);
     setSettingsOpen(false);
     setCommandOpen(false);
     const name = ROUTES.includes(next) ? next : "home";
@@ -85,7 +90,8 @@ export function App() {
     history.replaceState(null, "", `${url.pathname}${url.search}`);
   }, []);
 
-  const openSettings = useCallback((next = "last") => {
+  const openSettings = useCallback((next = "last", focus = null) => {
+    setSettingsFocus(focus);
     navigation.current++;
     setCommandOpen(false);
     let stored = "general";
@@ -152,6 +158,21 @@ export function App() {
     [openEngine, openSettings],
   );
 
+  // 只有点了带文件大小的下载按钮才下载。自动导航和快捷搜索只定位，不发起网络请求。
+  const pendingDownload = useRef(null);
+  async function resolveSetup() {
+    if (!setup) return;
+    const file = missingDownload(setup);
+    if (!file) return openFix(setup);
+    if (pendingDownload.current) return;
+    pendingDownload.current = file.choice;
+    try {
+      await changeDownload(file, { refresh: refreshSetup, say });
+    } finally {
+      pendingDownload.current = null;
+    }
+  }
+
   const applyTarget = useCallback(
     (target, current) => {
       if (!target) return;
@@ -205,7 +226,8 @@ export function App() {
     function shortcut(event) {
       if (event.isComposing || event.repeat || event.altKey || event.shiftKey || !(event.metaKey || event.ctrlKey))
         return;
-      if (!commandOpen && (settingsOpen || document.querySelector('[role="dialog"], [role="listbox"]'))) return;
+      if (!commandOpen && (settingsOpen || document.querySelector('[role="dialog"], [role="listbox"], :popover-open')))
+        return;
       const key = event.key.toLowerCase();
       if (key === "," && !commandOpen) {
         event.preventDefault();
@@ -233,11 +255,11 @@ export function App() {
         flagged={updateFlagged(setup?.update)}
       >
         {dataError ? <Retry message={dataError} onRetry={refreshSetup} /> : null}
-        {route !== "home" && (
+        {showSetupBanner(setup, route) && (
           <Banner
             setup={setup}
-            onFix={() => setup && openFix(setup)}
-            onSwitch={() => openEngine({ section: "voice" })}
+            onFix={resolveSetup}
+            onSwitch={route !== "models" ? () => openEngine({ section: "voice" }) : null}
           />
         )}
         <PageBoundary key={route}>
@@ -250,7 +272,8 @@ export function App() {
                   onNavigate={navigate}
                   onSettings={openSettings}
                   onEngine={openEngine}
-                  onFix={() => openFix(setup)}
+                  onFix={resolveSetup}
+                  costRequest={cue?.costs ? cue.key : null}
                 />
               ) : null}
               {route === "models" ? (
@@ -276,6 +299,7 @@ export function App() {
           <SettingsDialog
             open={settingsOpen}
             pane={pane}
+            initialFocusId={settingsFocus}
             onPane={(next) => {
               setPane(next);
               try {
@@ -297,6 +321,7 @@ export function App() {
             route={route}
             onNavigate={navigate}
             onOpenSettings={openSettings}
+            onEngine={openEngine}
             setup={setup}
             refreshSetup={refreshSetup}
             say={say}
@@ -312,13 +337,11 @@ export function App() {
 function Banner({ setup, onFix, onSwitch }) {
   if (!setup?.summary) return null;
   const { summary } = setup;
-  const wayIncomplete =
-    ["missing", "unreadable", "rejected"].includes(setup.key?.state) ||
-    ["missing", "failed"].includes(setup.localModel?.state);
+  const canSwitch = onSwitch && setup.switchable && (fixTarget(setup).tab === "keys" || missingDownload(setup));
   let text = "";
   let tone = "";
   if (summary.missing?.length > 0) {
-    text = t("hub.missing", { items: t.list(summary.missing) });
+    text = missingText(summary.missing);
     tone = "problem";
   } else if (summary.degraded != null) {
     text = t.text(summary.degraded);
@@ -331,13 +354,13 @@ function Banner({ setup, onFix, onSwitch }) {
       )}
     >
       <p className="min-w-0 flex-1">{text}</p>
-      {summary.missing?.length > 0 && wayIncomplete && setup.switchable ? (
+      {summary.missing?.length > 0 && canSwitch ? (
         <Button size="sm" variant="secondary" onClick={onSwitch}>
           {t("hub.switchWay")}
         </Button>
       ) : null}
       <Button size="sm" onClick={onFix}>
-        {t("hub.fix")}
+        {fixLabel(setup)}
       </Button>
     </div>
   );

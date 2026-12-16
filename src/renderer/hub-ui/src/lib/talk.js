@@ -1,11 +1,11 @@
-import { describeError } from "../../../shared/setup-text.mjs";
+import { describeError, userProblem } from "../../../shared/setup-text.mjs";
 import { t } from "./i18n.js";
 
 /** 主进程交回来的 problem：有的是已经翻好的句子，有的是还没定语言的 msg */
 export function problemText(problem) {
   if (problem == null || problem === "") return "";
   if (typeof problem === "string") return problem;
-  return t.text(problem);
+  return userProblem(problem, t);
 }
 
 /**
