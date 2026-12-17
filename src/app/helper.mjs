@@ -3,17 +3,6 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const PASTE_TIMEOUT_MS = 3_000;
-// 诊断只保留原生助手给出的固定类别，不转发输入内容和按键。
-const PASTE_CAUSES = new Set([
-  "session",
-  "secure",
-  "application",
-  "input",
-  "expired",
-  "permission",
-  "field",
-  "selection",
-]);
 /** 探测冲突、问系统信息等多久：只是查一下，回不来就当没查到，不挡着录键 */
 const QUERY_TIMEOUT_MS = 1_500;
 /**
@@ -93,9 +82,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
       if (!request) return;
       pending.delete(event.id);
       clearTimeout(request.timer);
-      const result = { ok: event.ok, reason: event.reason ?? null };
-      if (event.reason === "changed" && PASTE_CAUSES.has(event.cause)) result.cause = event.cause;
-      request.resolve(result);
+      request.resolve({ ok: event.ok, reason: event.reason ?? null });
     } else if (event.event === "probed") {
       probes.get(event.id)?.(event);
     } else if (event.event === "selection") {
@@ -154,7 +141,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
     bind(bindings) {
       send({ cmd: "bind", bindings });
     },
-    // 目标只在原生进程里保存。旧版小帮手不认识 paste_target，超时后也不能退回无保护的 paste。
+    // 仅 Windows 使用目标绑定。Mac 助手只接收 paste 命令。
     trackTarget(target) {
       send({ cmd: "target", target });
     },
@@ -283,7 +270,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
      * unsupported 这个系统没有这条命令、timeout / gone 没有回执
      * @returns {Promise<{ text: string, reason: string | null, truncated: boolean }>}
      */
-    field({ timeoutMs = QUERY_TIMEOUT_MS, target } = {}) {
+    field({ timeoutMs = QUERY_TIMEOUT_MS } = {}) {
       if (process.platform !== "darwin") return Promise.resolve({ text: "", reason: "unsupported", truncated: false });
       if (exited || stopping) return Promise.resolve({ text: "", reason: "gone", truncated: false });
       const id = nextField++;
@@ -303,10 +290,10 @@ export function startHelper(command, { args = [], onEvent, log }) {
           });
         };
         fields.set(id, answer);
-        send({ cmd: "field", id, target });
+        send({ cmd: "field", id });
       });
     },
-    windowContext({ timeoutMs = 2100, target } = {}) {
+    windowContext({ timeoutMs = 2100 } = {}) {
       if (process.platform !== "darwin" || exited || stopping) return Promise.resolve("");
       const id = nextField++;
       return new Promise((resolve) => {
@@ -317,7 +304,7 @@ export function startHelper(command, { args = [], onEvent, log }) {
         };
         const timer = setTimeout(answer, timeoutMs);
         contexts.set(id, answer);
-        send({ cmd: "window_context", id, target });
+        send({ cmd: "window_context", id });
       });
     },
     /** 关掉标准输入，小帮手会自己退出 */

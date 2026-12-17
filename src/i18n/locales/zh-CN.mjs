@@ -512,9 +512,6 @@ export default {
   delivery: {
     audioNotSaved: "录音未保存，文字在历史里",
     targetChanged: "输入位置已变，结果在历史里",
-    targetUnavailable: "没找到输入框，结果在历史里",
-    pasteRequested: "已请求粘贴，请核对",
-    manualPaste: "此应用需手动粘贴，结果在历史里",
     clipboardChanged: "剪贴板已更新，结果在历史里",
     historyOnly: "可能未粘贴成功",
     unconfirmed: "未确认粘贴，结果在历史里",

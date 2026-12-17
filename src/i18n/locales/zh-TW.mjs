@@ -669,9 +669,6 @@ export default {
   "delivery": {
     "audioNotSaved": "錄音未儲存，文字在歷史裡",
     "targetChanged": "輸入位置已變，結果在歷史裡",
-    "targetUnavailable": "沒找到輸入框，結果在歷史裡",
-    "pasteRequested": "已請求貼上，請核對",
-    "manualPaste": "此應用需手動貼上，結果在歷史裡",
     "clipboardChanged": "剪貼簿已更新，結果在歷史裡",
     "historyOnly": "可能未貼上成功",
     "unconfirmed": "未確認貼上，結果在歷史裡",

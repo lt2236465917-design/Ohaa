@@ -43,7 +43,7 @@ private func visibleWindows() -> [DesktopWindow] {
         guard !visible.isEmpty else { continue }
         free = free.flatMap { excluding(frame, from: $0) }
         // 保留遮挡关系，但不向排除的应用请求辅助功能或读取窗口内容。
-        if let app, pid != getpid(), pid != getppid(), !WindowPasteSession.skipsAccessibility(app),
+        if let app, pid != getpid(), pid != getppid(), !TextReader.skipsAccessibility(app),
            visible.contains(where: { $0.width >= 8 && $0.height >= 8 }) {
             result.append(DesktopWindow(pid: pid, frame: frame, visible: visible))
         }
@@ -52,7 +52,7 @@ private func visibleWindows() -> [DesktopWindow] {
     return result
 }
 
-func rectOf(_ element: AXUIElement) -> CGRect? {
+private func rectOf(_ element: AXUIElement) -> CGRect? {
     guard let p = attribute(element, kAXPositionAttribute), let s = attribute(element, kAXSizeAttribute),
           CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
     var point = CGPoint.zero
@@ -173,19 +173,20 @@ private func excerpt(_ info: DesktopWindow, app: AXUIElement, system: AXUIElemen
     return pieces.reversed().joined(separator: "\n")
 }
 
-func windowContext(id: Int, target: String? = nil) {
+func windowContext(id: Int) {
+    let front = TextReader.interactiveFrontPID
     let send: (String) -> Void = { contents in
         DispatchQueue.main.async {
-            let current = target.map(targetIsCurrent) ?? true
+            let current = front != nil && TextReader.interactiveFrontPID == front
             emit(["event": "window_context", "id": id, "text": current ? contents : ""])
         }
     }
-    guard let pid = WindowPasteSession.interactiveFrontPID, AXIsProcessTrusted(),
+    guard let pid = front, AXIsProcessTrusted(),
           !IsSecureEventInputEnabled() else { return send("") }
     let deadline = now() + 1.8
     let windows = visibleWindows()
     contextQueue.async {
-        guard !windows.isEmpty, WindowPasteSession.interactiveFrontPID == pid else { return send("") }
+        guard !windows.isEmpty, TextReader.interactiveFrontPID == pid else { return send("") }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.06)
         if let raw = attribute(system, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() {

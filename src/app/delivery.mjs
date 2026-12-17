@@ -40,7 +40,7 @@ function featureOf({ kind = "dictate", sourceText = null, outputLanguage = null 
  * @param {string} deps.recordingsDir
  * @param {{ add: Function }} deps.history
  * @param {(text: string, audioId: string) => Promise<{ ok: boolean, reason?: string }>} deps.paste
- * @param {(text: string) => void} [deps.writeClipboard] 旧客户端可显式提供剪贴板兜底。桌面端只允许用户主动复制。
+ * @param {(text: string) => void} [deps.writeClipboard] Mac 助手异常退出时，把成品留在剪贴板。
  * @param {() => boolean} [deps.saveRecordings] 由主进程决定是否保存，页面不能替用户覆盖
  * @param {{ warn: Function, error: Function }} deps.log
  */
@@ -128,8 +128,6 @@ export function createDelivery({
       const retained = (reason) => {
         let key = "unconfirmed";
         if (reason === "changed") key = "targetChanged";
-        if (reason === "target_unavailable") key = "targetUnavailable";
-        if (reason === "restricted") key = "manualPaste";
         if (reason === "clipboard_changed") key = "clipboardChanged";
         return { notice: msg(`delivery.${key}`), undelivered: true };
       };
@@ -149,15 +147,10 @@ export function createDelivery({
         return { notice: stored ? null : msg("delivery.audioNotSaved") };
       }
       const reason = result?.reason;
-      // 系统已收到粘贴请求，但应用没有可供核对的光标。正常收起悬浮条，
-      // 在历史中保留未确认标记，避免重复粘贴或错误学习。
-      if (reason === "paste_requested") {
-        return { notice: stored ? null : msg("delivery.audioNotSaved"), unconfirmed: true };
-      }
-      log.warn("paste_not_permitted", { audio_id: payload.audioId, reason, cause: result?.cause });
-      if (!writeClipboard) return retained(reason);
-      // 仅兼容显式提供兜底的旧客户端。绑定目标的桌面端只显示找回操作。
+      log.warn("paste_not_permitted", { audio_id: payload.audioId, reason });
+      // Mac 助手缺少系统辅助功能权限时，已把结果留在剪贴板。
       if (reason === "not_trusted") return { notice: msg("delivery.noAccessibility") };
+      if (!writeClipboard) return retained(reason);
       if (reason === "elevated") return { notice: msg("delivery.elevated") };
       if (reason === "clipboard") {
         try {

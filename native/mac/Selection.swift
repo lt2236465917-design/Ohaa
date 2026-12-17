@@ -63,14 +63,50 @@ func selectionEvent(id: Int, text: String, rect: CGRect?, via: String, reason: S
 
 // MARK: - 辅助功能
 
+// 仅用于划词、纠错学习和可选的窗口上下文读取，不参与听写粘贴。
+enum TextReader {
+    static func skipsAccessibility(_ app: NSRunningApplication) -> Bool {
+        if let id = app.bundleIdentifier?.lowercased(),
+           ["com.tencent.xinwechat", "com.tencent.wechat", "com.tencent.weixin"].contains(where: {
+               id == $0 || id.hasPrefix($0 + ".")
+           }) { return true }
+        let names = [app.executableURL?.lastPathComponent, app.bundleURL?.deletingPathExtension().lastPathComponent]
+        return names.contains { ["wechat", "weixin", "微信"].contains($0?.lowercased() ?? "") }
+    }
+
+    static var interactiveFrontPID: pid_t? {
+        guard let app = NSWorkspace.shared.frontmostApplication, !skipsAccessibility(app) else { return nil }
+        return app.processIdentifier
+    }
+}
+
+func belongsTo(_ element: AXUIElement, _ pid: pid_t) -> Bool {
+    var owner: pid_t = 0
+    return AXUIElementGetPid(element, &owner) == .success && owner == pid
+}
+
+func secureField(_ element: AXUIElement) -> Bool {
+    IsSecureEventInputEnabled() || attribute(element, kAXSubroleAttribute) as? String == "AXSecureTextField"
+        || attribute(element, "AXProtectedContent") as? Bool == true
+}
+
+private func selectedRange(_ element: AXUIElement) -> NSRange? {
+    guard let value = attribute(element, kAXSelectedTextRangeAttribute),
+          CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+    var range = CFRange()
+    guard AXValueGetValue(unsafeBitCast(value, to: AXValue.self), .cfRange, &range),
+          range.location >= 0, range.length >= 0 else { return nil }
+    return NSRange(location: range.location, length: range.length)
+}
+
 func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     var value: CFTypeRef?
     guard AXUIElementCopyAttributeValue(element, name as CFString, &value) == .success else { return nil }
     return value
 }
 
-func focusedElement(timeout: Float = axTimeout) -> AXUIElement? {
-    guard let pid = WindowPasteSession.interactiveFrontPID else { return nil }
+private func focusedElement(timeout: Float = axTimeout) -> AXUIElement? {
+    guard let pid = TextReader.interactiveFrontPID else { return nil }
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, timeout)
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
@@ -153,11 +189,42 @@ private func copySelection(pid: pid_t, original: AXUIElement, range: NSRange?,
     }
 }
 
+// 划词会临时发出 ⌘C。无法完整保存用户剪贴板时放弃复制。
+private func snapshotForCopy(_ pasteboard: NSPasteboard) -> PasteboardSnapshot? {
+    guard let items = pasteboard.pasteboardItems else { return pasteboard.types?.isEmpty == false ? nil : [] }
+    var saved: PasteboardSnapshot = []
+    for item in items {
+        var entries: [(NSPasteboard.PasteboardType, Data)] = []
+        // 延迟提供的文件、富文本等有任何一种没读全，都不能拿残缺副本覆盖原来的内容。
+        for type in item.types {
+            guard let data = item.data(forType: type) else { return nil }
+            entries.append((type, data))
+        }
+        guard !entries.isEmpty else { return nil }
+        saved.append(entries)
+    }
+    return saved
+}
+
+private func restoreAfterCopy(_ pasteboard: NSPasteboard, from snapshot: PasteboardSnapshot, ifUnchanged version: Int) {
+    var items = [NSPasteboardItem]()
+    for entries in snapshot {
+        let item = NSPasteboardItem()
+        for (type, data) in entries {
+            guard item.setData(data, forType: type) else { return }
+        }
+        items.append(item)
+    }
+    guard pasteboard.changeCount == version else { return }
+    let cleared = pasteboard.clearContents()
+    if !items.isEmpty, pasteboard.changeCount == cleared { pasteboard.writeObjects(items) }
+}
+
 private func copyNow(pid: pid_t, canStart: @escaping () -> Bool, valid: @escaping () -> Bool, done: @escaping (String) -> Void,
                      finished: @escaping () -> Void) {
     let pasteboard = NSPasteboard.general
     let before = pasteboard.changeCount
-    guard let saved = snapshotPasteboard(pasteboard), valid(), canStart(), pasteboard.changeCount == before else {
+    guard let saved = snapshotForCopy(pasteboard), valid(), canStart(), pasteboard.changeCount == before else {
         done("")
         return finished()
     }
@@ -168,7 +235,7 @@ private func copyNow(pid: pid_t, canStart: @escaping () -> Bool, valid: @escapin
         let copied = pasteboard.changeCount
         let text = pasteboard.string(forType: .string) ?? ""
         guard valid(), pasteboard.changeCount == copied else { return done("") }
-        restorePasteboard(pasteboard, from: saved, ifUnchanged: copied)
+        restoreAfterCopy(pasteboard, from: saved, ifUnchanged: copied)
         done(text)
     }
 }
@@ -188,7 +255,7 @@ func selection(id: Int) {
         emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "not_trusted", ms: 0))
         return
     }
-    guard let pid = WindowPasteSession.interactiveFrontPID, !IsSecureEventInputEnabled() else {
+    guard let pid = TextReader.interactiveFrontPID, !IsSecureEventInputEnabled() else {
         return emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "failed", ms: elapsed()))
     }
     let revision = inputRevision
@@ -266,8 +333,8 @@ private func bundleIdentifier(_ element: AXUIElement) -> String? {
 }
 
 /// 读焦点输入框的整段文字。密码框和终端不读。读不到就带 reason，不拿剪贴板去猜整段
-func field(id: Int, target: String? = nil) {
-    guard let pid = WindowPasteSession.interactiveFrontPID else {
+func field(id: Int) {
+    guard let pid = TextReader.interactiveFrontPID else {
         return emit(fieldEvent(id: id, text: "", reason: "skipped", truncated: false))
     }
     guard AXIsProcessTrusted() else {
@@ -277,10 +344,6 @@ func field(id: Int, target: String? = nil) {
     axQueue.async {
         guard let focused = focusedElement(), belongsTo(focused, pid) else {
             emit(fieldEvent(id: id, text: "", reason: "unread", truncated: false))
-            return
-        }
-        if let target, !sameTargetField(target, focused) {
-            emit(fieldEvent(id: id, text: "", reason: "changed", truncated: false))
             return
         }
         if secureField(focused) {

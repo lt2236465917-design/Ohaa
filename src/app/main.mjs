@@ -935,7 +935,7 @@ async function main() {
           aliasOffer = null;
           if (turn) {
             turn.context = false;
-            helper.dropTarget?.(turn.id);
+            if (WINDOWS) helper.dropTarget?.(turn.id);
           }
         }
         log.info("secure_input", { on: event.on, unavailable: event.unavailable });
@@ -1179,9 +1179,13 @@ async function main() {
     recordingsDir: PATHS.recordingsDir,
     history,
     paste: (text, id) => {
-      if (turn?.id !== id || turn.phase !== "delivering" || secureInput) return { ok: false, reason: "changed" };
+      if (turn?.id !== id || turn.phase !== "delivering") return { ok: false, reason: "cancelled" };
+      // macOS 与 v1.0.4 一样，直接发一次 ⌘V，由收到按键的应用决定落点。
+      if (!WINDOWS) return helper.paste(text);
+      if (secureInput) return { ok: false, reason: "changed" };
       return turn.practice ? practice.insert(turn.practice, id, text) : helper.paste(text, id);
     },
+    writeClipboard: WINDOWS ? undefined : (text) => clipboard.writeText(text),
     log,
   });
   function historyChanged(scope = "history") {
@@ -1256,7 +1260,7 @@ async function main() {
   function forgetTurn() {
     practice.cancel();
     if (turn) {
-      helper?.dropTarget?.(turn.id);
+      if (WINDOWS) helper?.dropTarget?.(turn.id);
       service?.releaseRecording(turn.id);
     }
     turn = null;
@@ -1298,7 +1302,7 @@ async function main() {
         return false;
       }
     });
-    if (!secureInput && !practiceTarget) helper.trackTarget?.(audioId);
+    if (WINDOWS && !secureInput && !practiceTarget) helper.trackTarget?.(audioId);
     return {
       translateTo: JSON.parse(settings["translate.to"].value),
       outputScript: settings.outputScript.value,
@@ -1316,7 +1320,7 @@ async function main() {
       !currentWindowContext()
     )
       return "";
-    const text = await helper?.windowContext({ target: audioId });
+    const text = await helper?.windowContext();
     return turn === current &&
       current.context &&
       current.phase === "recording" &&
@@ -1349,7 +1353,7 @@ async function main() {
     }
   }
   const vocabularyWatch = createVocabularyWatch({
-    readField: () => (turn ? helper.field({ target: turn.id }) : { reason: "skipped" }),
+    readField: () => (turn ? helper.field() : { reason: "skipped" }),
     secure: () => secureInput,
     observe: (terms, score, previous) => {
       if (!terms.length || !learningEnabled()) return false;
@@ -1403,7 +1407,7 @@ async function main() {
       (learn || (service && usesLocalModel(service.route) && /[A-Za-z]/.test(payload.text) && aliasSettings().enabled));
     if (watchAllowed) {
       try {
-        const field = await helper.field({ timeoutMs: 120, target: current.id });
+        const field = await helper.field({ timeoutMs: 120 });
         watchAllowed = (!field.reason || field.reason === "unsupported") && !sensitiveText(field.text);
         anchor = pasteAnchor(field);
       } catch {
@@ -1431,7 +1435,7 @@ async function main() {
         ? { prepare_ms: Math.round(deliveryAt - receivedAt), complete_ms: Math.round(performance.now() - deliveryAt) }
         : {}),
     });
-    if (watchAllowed && !secureInput && !result.undelivered && !result.unconfirmed && !result.notice && payload.text) {
+    if (watchAllowed && !secureInput && !result.undelivered && !result.notice && payload.text) {
       vocabularyWatch.pasted(payload.text, anchor, {
         learn: learn && learningEnabled(),
         diagnosticId: diagnostic ? current.id : null,
@@ -1453,7 +1457,7 @@ async function main() {
   handle("dictation:failed", (event, payload) => {
     const current = claim(event, payload, "finished");
     if (!current) return;
-    helper.dropTarget?.(current.id);
+    if (WINDOWS) helper.dropTarget?.(current.id);
     try {
       delivery.failed(payload);
       historyChanged();

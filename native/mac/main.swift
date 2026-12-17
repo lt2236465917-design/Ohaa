@@ -19,7 +19,7 @@
 //                                         selection 的答复（Selection.swift）：前台应用里选中的字、在屏幕上的位置（没有就不带）；
 //                                         via 是 ax（辅助功能）或 copy（模拟 ⌘C）。text 为空时带 reason：
 //                                         none 没选中 / not_trusted 没有辅助功能权限 / failed
-//             {"event":"pasted","id":1,"ok":true}                    收到粘贴回执，失败不覆盖用户剪贴板
+//             {"event":"pasted","id":1,"ok":true}                    已发出 ⌘V；ok 为 false 时文字留在剪贴板里
 //             {"event":"permissions","listen":true,"trusted":false,"capture":false}
 //                                         运行中两项权限变了（只有 Mac 有）：没了的那项的 tap 已经作废，紧跟着按新的权限重报 bound
 //             {"event":"secure_input","on":true,"unavailable":["dictate#1"]}
@@ -49,8 +49,7 @@
 //                                         查这个组合是不是已经被系统快捷键占了；mods、key 的写法同 bind，
 //                                         有普通键的（含单个 F 键）才可能冲突。id 是整数时一定回一条 probed
 //             {"cmd":"info"}              问一次系统设置里和热键相关的值
-//             {"cmd":"target","target":"…"}  绑定本次录音的目标。drop_target 作废绑定
-//             {"cmd":"paste_target","id":1,"text":"…","target":"…","expires":1234567890000}
+//             {"cmd":"paste","id":1,"text":"…"}
 // 父进程退出（标准输入关闭）时自己也退出。
 // --no-prompt：缺权限时不让系统弹授权提示，只照实报。
 //
@@ -97,23 +96,12 @@ Thread.detachNewThread {
         case "bind":
             let bindings = object["bindings"]
             DispatchQueue.main.async { applyBindings(bindings) }
-        case "target", "drop_target":
-            guard let token = object["target"] as? String, !token.isEmpty else { continue }
-            DispatchQueue.main.async {
-                if command == "target" { trackTarget(token, fromDictation: true) } else { dropTarget(token) }
-            }
-        case "paste_target", "paste":
+        case "paste":
             guard let id = object["id"] as? Int, let text = object["text"] as? String else {
                 emit(["event": "error", "message": "paste 需要 id 和 text"])
                 continue
             }
-            let legacy = command == "paste"
-            let token = legacy ? UUID().uuidString : (object["target"] as? String ?? "")
-            let expires = legacy ? (Date().timeIntervalSince1970 + 2.5) * 1000 : (object["expires"] as? Double ?? 0)
-            DispatchQueue.main.async {
-                if legacy { trackTarget(token) }
-                paste(id: id, text: text, target: token, expires: expires)
-            }
+            DispatchQueue.main.async { paste(id: id, text: text) }
         case "capture":
             guard let parsed = parseRegions(object["regions"]) else {
                 emit(["event": "error", "message": "capture 需要 regions：一组 { id, x, y, width, height }"])
@@ -132,18 +120,13 @@ Thread.detachNewThread {
             DispatchQueue.main.async { selection(id: id) }
         case "window_context":
             guard let id = object["id"] as? Int else { continue }
-            let target = object["target"] as? String
-            DispatchQueue.main.async {
-                if let target, !targetIsCurrent(target) { emit(["event": "window_context", "id": id, "text": ""]) }
-                else { windowContext(id: id, target: target) }
-            }
+            DispatchQueue.main.async { windowContext(id: id) }
         case "field":
             guard let id = object["id"] as? Int else {
                 emit(["event": "error", "message": "field 需要整数 id"])
                 continue
             }
-            let target = object["target"] as? String
-            DispatchQueue.main.async { field(id: id, target: target) }
+            DispatchQueue.main.async { field(id: id) }
         case "release":
             DispatchQueue.main.async {
                 cancelSelection()
