@@ -1431,7 +1431,7 @@ async function main() {
         ? { prepare_ms: Math.round(deliveryAt - receivedAt), complete_ms: Math.round(performance.now() - deliveryAt) }
         : {}),
     });
-    if (watchAllowed && !secureInput && !result.undelivered && !result.notice && payload.text) {
+    if (watchAllowed && !secureInput && !result.undelivered && !result.unconfirmed && !result.notice && payload.text) {
       vocabularyWatch.pasted(payload.text, anchor, {
         learn: learn && learningEnabled(),
         diagnosticId: diagnostic ? current.id : null,

@@ -42,7 +42,9 @@ private func visibleWindows() -> [DesktopWindow] {
         let visible = free.map { $0.intersection(frame) }.filter { !$0.isNull && !$0.isEmpty }
         guard !visible.isEmpty else { continue }
         free = free.flatMap { excluding(frame, from: $0) }
-        if pid != getpid(), pid != getppid(), visible.contains(where: { $0.width >= 8 && $0.height >= 8 }) {
+        // 保留遮挡关系，但不向排除的应用请求辅助功能或读取窗口内容。
+        if let app, pid != getpid(), pid != getppid(), !WindowPasteSession.skipsAccessibility(app),
+           visible.contains(where: { $0.width >= 8 && $0.height >= 8 }) {
             result.append(DesktopWindow(pid: pid, frame: frame, visible: visible))
         }
         if free.isEmpty { break }
@@ -50,7 +52,7 @@ private func visibleWindows() -> [DesktopWindow] {
     return result
 }
 
-private func rectOf(_ element: AXUIElement) -> CGRect? {
+func rectOf(_ element: AXUIElement) -> CGRect? {
     guard let p = attribute(element, kAXPositionAttribute), let s = attribute(element, kAXSizeAttribute),
           CFGetTypeID(p) == AXValueGetTypeID(), CFGetTypeID(s) == AXValueGetTypeID() else { return nil }
     var point = CGPoint.zero
@@ -178,14 +180,18 @@ func windowContext(id: Int, target: String? = nil) {
             emit(["event": "window_context", "id": id, "text": current ? contents : ""])
         }
     }
-    guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return send("") }
+    guard let pid = WindowPasteSession.interactiveFrontPID, AXIsProcessTrusted(),
+          !IsSecureEventInputEnabled() else { return send("") }
     let deadline = now() + 1.8
     let windows = visibleWindows()
     contextQueue.async {
+        guard !windows.isEmpty, WindowPasteSession.interactiveFrontPID == pid else { return send("") }
         let system = AXUIElementCreateSystemWide()
         AXUIElementSetMessagingTimeout(system, 0.06)
-        if let raw = attribute(system, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID(),
-           secureField(unsafeBitCast(raw, to: AXUIElement.self)) { return send("") }
+        if let raw = attribute(system, kAXFocusedUIElementAttribute), CFGetTypeID(raw) == AXUIElementGetTypeID() {
+            let focus = unsafeBitCast(raw, to: AXUIElement.self)
+            guard belongsTo(focus, pid), !secureField(focus) else { return send("") }
+        }
         var apps: [pid_t: AXUIElement] = [:]
         for pid in Set(windows.map(\.pid)) {
             let app = AXUIElementCreateApplication(pid)

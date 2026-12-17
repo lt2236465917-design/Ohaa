@@ -77,6 +77,31 @@ private func seenBefore(_ key: EventKey) -> Bool {
 // 只计数，不保留任何键值。用户已做下一次操作时，不能把他的复制认成模拟复制。
 private(set) var inputRevision: UInt64 = 0
 
+// 划词复制仍按所有输入作废。听写单独计数，不让 Fn 松手紧随的系统事件取消粘贴。
+private(set) var pasteInputRevision: UInt64 = 0
+private var fnReleasedAt: UInt64?
+
+private func noteKeyInput(_ type: CGEventType, code: Int, down: Bool, autorepeat: Bool, outcome: Outcome) {
+    if type == .flagsChanged {
+        fnReleasedAt = nil
+        guard code == fnKeyCode, !down else { return }
+        for case .binding(_, false) in outcome.events {
+            fnReleasedAt = nowMs()
+            break
+        }
+        return
+    }
+    guard type == .keyDown else { return }
+    let released = fnReleasedAt
+    fnReleasedAt = nil
+    guard !outcome.swallow else { return }
+    inputRevision &+= 1
+    // 实机在输入框中松开 Fn 后的 50 ms 内还会收到普通 kVK 范围外的 keyDown。
+    // 仅排除匹配成功后紧接的这一次。打字、方向键、重复按键都照常使目标失效。
+    if let released, code > 0x7f, !autorepeat, nowMs() &- released <= 60 { return }
+    pasteInputRevision &+= 1
+}
+
 /// 一个键盘事件交给匹配器，报它说的事件，按需开关吞键 tap。返回吞不吞
 private func feed(_ type: CGEventType, _ event: CGEvent) -> Bool {
     if suspended || event.getIntegerValueField(.eventSourceUserData) == ourEventTag { return false }
@@ -107,8 +132,7 @@ private func feed(_ type: CGEventType, _ event: CGEvent) -> Bool {
     } else {
         outcome = matcher.onKey(code, down: down, timeMs: time)
     }
-    // 按下听写结束键属于本次操作。只有实际传给前台应用的输入才让目标失效。
-    if type == .keyDown && !outcome.swallow { inputRevision &+= 1 }
+    noteKeyInput(type, code: code, down: down, autorepeat: autorepeat, outcome: outcome)
     for event in outcome.events { emit(event.json) }
     settleSwallowTap()
     // 修饰键一律不吞（匹配器也不会说吞）
@@ -198,7 +222,9 @@ private let onSwallowEvent: CGEventTapCallBack = { _, type, event, _ in
     case .leftMouseDown:
         guard capturing else { return pass }
         guard let region = regionAt(event.location) else {
+            fnReleasedAt = nil
             inputRevision &+= 1
+            pasteInputRevision &+= 1
             // 划词卡片要"点别处收起"：块外按下报一次 outside，这一下照常放行
             if reportOutside { emit(["event": "click", "id": "outside"]) }
             return pass

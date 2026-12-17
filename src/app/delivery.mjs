@@ -129,6 +129,7 @@ export function createDelivery({
         let key = "unconfirmed";
         if (reason === "changed") key = "targetChanged";
         if (reason === "target_unavailable") key = "targetUnavailable";
+        if (reason === "restricted") key = "manualPaste";
         if (reason === "clipboard_changed") key = "clipboardChanged";
         return { notice: msg(`delivery.${key}`), undelivered: true };
       };
@@ -148,7 +149,12 @@ export function createDelivery({
         return { notice: stored ? null : msg("delivery.audioNotSaved") };
       }
       const reason = result?.reason;
-      log.warn("paste_not_permitted", { audio_id: payload.audioId, reason });
+      // 系统已收到粘贴请求，但应用没有可供核对的光标。正常收起悬浮条，
+      // 在历史中保留未确认标记，避免重复粘贴或错误学习。
+      if (reason === "paste_requested") {
+        return { notice: stored ? null : msg("delivery.audioNotSaved"), unconfirmed: true };
+      }
+      log.warn("paste_not_permitted", { audio_id: payload.audioId, reason, cause: result?.cause });
       if (!writeClipboard) return retained(reason);
       // 仅兼容显式提供兜底的旧客户端。绑定目标的桌面端只显示找回操作。
       if (reason === "not_trusted") return { notice: msg("delivery.noAccessibility") };

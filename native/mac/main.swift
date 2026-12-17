@@ -100,7 +100,7 @@ Thread.detachNewThread {
         case "target", "drop_target":
             guard let token = object["target"] as? String, !token.isEmpty else { continue }
             DispatchQueue.main.async {
-                if command == "target" { trackTarget(token) } else { dropTarget(token) }
+                if command == "target" { trackTarget(token, fromDictation: true) } else { dropTarget(token) }
             }
         case "paste_target", "paste":
             guard let id = object["id"] as? Int, let text = object["text"] as? String else {

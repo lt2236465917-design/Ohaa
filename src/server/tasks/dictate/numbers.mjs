@@ -175,6 +175,79 @@ const NON_TIME_POINT = /^[点點](?:儿|兒|都|也|就|小事|点|點)/u;
 
 const minuteValue = (minute) => integer(minute) ?? (/^零[一二三四五六七八九]$/u.test(minute) ? sequence(minute) : null);
 
+const TASK_NUMBER =
+  /(?<![多一二两三四五六七八九十\d])(?:[选選][择擇]?|[执執]行|[处處]理|[进進]行|[输輸]入|[开開]始做|[应應][该該]填|(?:先|直接)[看做用填]|[预預]算[是为為]|方案|[阶階]段|步[骤驟]|任[务務]|例子|[选選][项項]|[题題]目|[问問][题題])$/u;
+
+export function numberCue(prefix) {
+  return SIGNAL.test(prefix) || CODE.test(prefix) || TASK_NUMBER.test(prefix);
+}
+
+// 「二十一个月」可能说的是 21 个月，也可能按月收 20。只在明确报价时拆开。
+// 仅有“还是、一直是”等线索时保留口述，不能靠分词器确定单价。
+const PERIOD = /[个個](?:月|季度|星期|小[时時])|小[时時]|[周年天晚]/u;
+const PERIOD_NUMBER = new RegExp(
+  String.raw`(?<![\d零〇一二两兩三四五六七八九十百千万萬亿億.点點])([零〇一二两兩三四五六七八九十百千万萬亿億]{0,18}[十百千万萬亿億]|\d{1,12})\s*一\s*(${PERIOD.source})`,
+  "u",
+);
+const PRICE =
+  /(?:房租|(?<![个個本这這上下每一二三四五六七八九十\d])月租|租金|[会會][员員][费費]|[费費]用|[月年资資][费費]|收[费費](?:[标標][准準])?|价格|價格|[定报報售单單原现現][价價]|[价價][钱錢]|只收|收取|[¥￥$])(?:就|只|才|也|一直|仍然|依然|[还還])?(?:是|[为為]|要|收|算)?$/u;
+// “累计收费”“免收房租”描述一个持续动作，不能只看结尾的费用名词。
+const ELAPSED =
+  /(?:已[经經]?|曾[经經]?|[连連][续續]|持[续續]|累[计計]|合[计計]|共[计計]?|整整|足足|免|欠|[预預]付)(?:收取?|交|[缴繳][纳納]?|支付|付)?$/u;
+const DURATION_TAIL =
+  /^(?:[之以]?[前后後内內]|以[上下]|以[来來]|才|的(?:合[计計]|[总總]|[费費]用|房租|租金|[时時][间間]|[时時][长長]))/u;
+const PRICE_TAIL = /^(?:[吧啊呀呢吗嗎嘛么麼]?(?:[，,。！？!?；;\n]|$)|的)/u;
+const DURATION =
+  /[期龄齡]|[时時][长長间間]|年限|耗[时時]|用了|需要|持[续續]|累计|累計|保修|第|[零一二两兩三四五六七八九十百千\d][个個]?(?:[年月天周]|小[时時])/u;
+
+function periodReading(before, after) {
+  const unit = PERIOD.exec(after);
+  if (unit?.index !== 0) return null;
+  const tail = after.slice(unit[0].length);
+  if (DURATION_TAIL.test(tail)) return null;
+  const lead = before.split(/[，,。！？!?；;\n]/u).at(-1);
+  const price = PRICE.exec(lead);
+  if (price) {
+    if (ELAPSED.test(lead.slice(0, price.index))) return null;
+    return PRICE_TAIL.test(tail) ? "price" : "uncertain";
+  }
+  return /(?:一直|始[终終]|依然|仍然|[还還])是$/u.test(lead) && !DURATION.test(before) ? "uncertain" : null;
+}
+
+// 先核对两段数之间的边界，再去空格。否则“20 1 个月”会被拼成“201个月”。
+// 只处理能逐段对齐的句子，不能用另一句的价格覆盖这一句的时长。
+export function checkPeriodBoundary(raw, edited) {
+  if (!raw.includes("一") || !/\d/u.test(edited)) return null;
+  const match = PERIOD_NUMBER.exec(raw);
+  if (!match) return null;
+  const [, spoken, unit] = match;
+  const prefix = raw.slice(0, match.index).trimEnd();
+  const explicit = /^\d+$/u.test(spoken);
+  const amount = explicit ? spoken : integer(normalize(spoken));
+  if (!amount) return null;
+  const suffix = raw.slice(match.index + match[0].length);
+  const kind = explicit ? "price" : periodReading(prefix, unit + suffix);
+  if (!edited.endsWith(suffix)) return null;
+  const corresponding = edited.slice(0, edited.length - suffix.length).trimEnd();
+  const plain = (s) => s.replace(/[\s，,]/gu, "");
+  const parts = /(?<![\d.])(\d{1,16})(?:\s+(1)|\s*(一))?\s*(\p{Script=Han}{1,4})$/u.exec(corresponding);
+  if (parts && PERIOD.test(parts[4]) && plain(corresponding.slice(0, parts.index)) === plain(prefix)) {
+    if (parts[4] !== unit) return raw;
+    if (!parts[2] && !parts[3]) {
+      const duration = integer(`${normalize(spoken)}一`);
+      return kind || (duration && parts[1] !== duration) ? raw : null;
+    }
+    if (!kind || parts[1] !== amount) return raw;
+    return parts[2] ? `${prefix}${amount}一${unit}${suffix}` : edited;
+  }
+  // 原句明确是时长时，不能默默换成月租。允许有价格依据的等值「20 元/月」。
+  const rate = /(?<![\d.])(\d{1,16})\s*(元|块钱|美元|刀)?\s*[/／每一]\s*(\p{Script=Han}{1,4})$/u.exec(corresponding);
+  if (!rate || plain(corresponding.slice(0, rate.index)) !== plain(prefix)) return null;
+  const bare = (v) => v.replace(/^[个個]/u, "");
+  if (rate[2] === "美元" || rate[2] === "刀") return raw;
+  return kind === "price" && rate[1] === amount && bare(rate[3]) === bare(unit) ? null : raw;
+}
+
 // 「点…分」同时用于计时和记分。时间范围的后一端沿用开头的上下文。
 const AWARD =
   /(?:[打扣加]|[给給](?:出|到)?|[评評](?:[为為]|了[个個])?|拿到?|得(?:到)?|[获獲]得|值|扣掉)(?:了|过|過)?$/u;
@@ -324,6 +397,16 @@ function numericPart(n, before, after, words, offset) {
     return code || after.startsWith("年") || standalone || n.length > 3 ? sequence(n) : null;
   }
   if (n.includes("点")) return withPoint(n, left, right, before, after);
+  if (/[十百千万亿]一$/u.test(n)) {
+    const kind = periodReading(before, after);
+    if (kind === "uncertain") return null;
+    if (kind === "price") {
+      const value = integer(n.slice(0, -1));
+      return value ? `${value}一` : null;
+    }
+  }
+  if (!right && TASK_NUMBER.test(left)) return integer(n);
+  if (/^(?:把)?刀(?=[的。，,！!？?；;]|$)/u.test(after) && !/[两兩]面$/u.test(left)) return integer(n);
   if (
     before.endsWith("第") &&
     /^(?:[一二三]人[称稱]|.{1,6}(?:医院|醫院|中[学學]|小[学學]|大[学學])|一(?:时间|時間|手资料|手資料|印象))/u.test(

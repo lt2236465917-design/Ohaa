@@ -4,6 +4,7 @@ import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 const RETRY_MS = 1_500;
 const CHECK_MS = 500;
 const MAX_CHECK_MS = 850;
+const OPTIONAL_CHECKS = new Set(["quantity_bound", "vocabulary_fragment", "context_conflict"]);
 export const ECHO_ONLY_RETRY = "echo-only";
 const tokenized = (text) =>
   text
@@ -203,6 +204,25 @@ function unpromptedCorrection(first, second, terms) {
   return terms.some((term) => reversedFragment(term, a) && term[1] === from[0] && !b.includes(term[1]));
 }
 
+// 词表偶尔让普通短句多出量词或儿化音。这里只描述可核对的差别，不据此改写。
+// 必须有同一段原声的无词表解码逐字支持，句子里已经出现的专名不参与。
+const RATE_CLASSIFIER =
+  /((?:[月周年天]|小时|月费|年费|价格|收费|租金)(?:是|要|只要|才|大概|大约)?[零〇一二两三四五六七八九十百千万\d.点]+)道(?=的(?:账[号户]|会员|订阅|套餐|服务|软件|产品|方案|费用)[吧呢吗啊呀]?(?:[，。！？?!,]|$))/u;
+const DURATION_QUESTION =
+  /(?<=还差|还要|还剩下?|需要|还得等|要用|要花|大概花)多少(?:个?人|个)?(?:[？?，,。](?:那|这|的)?)?之间(?=(?:才|能|可以|就能|才能)?(?:做完|结束|完成|搞定|办完|到达|出发|开始|上线|交付)[呢吗]?[。？?]?$)/u;
+const ER_SUFFIX =
+  /(?:界面|页面|网页|窗口|标签|链接|文档|表格|文件夹?|浏览器|程序|进程|项目|任务|菜单|按钮|应用|账号|设备|屏幕|软件)儿(?=了?[吧吗呢呀啊]?[。！？?!]?$)/u;
+
+function contextCheck(text, terms) {
+  if (text.length < 5 || text.length > 64 || !/道|之间|儿/u.test(text)) return null;
+  const lower = compact(text).toLowerCase();
+  if (terms.some((term) => lower.includes(compact(term).toLowerCase()))) return null;
+  if (RATE_CLASSIFIER.test(text)) return text.replace(RATE_CLASSIFIER, "$1刀");
+  if (ER_SUFFIX.test(text)) return text.replace(ER_SUFFIX, (word) => word.slice(0, -1));
+  if (DURATION_QUESTION.test(text)) return text.replace(DURATION_QUESTION, "多少时间").replace(/。$/u, "？");
+  return null;
+}
+
 // 桌面预览、语音翻译和关闭复听时仍要拦截。只检查实际送入该模型的词。
 export function vocabularyEcho(samples, text, vocabulary, support) {
   if (!support || vocabulary.length < 5 || !text?.trim()) return false;
@@ -224,6 +244,7 @@ export function candidateRisk(samples, text, terms, { echoOnly = false } = {}) {
   )
     return "quantity_bound";
   if (seconds <= 8 && fragment(text, terms)) return "vocabulary_fragment";
+  if (seconds <= 8 && contextCheck(text, terms)) return "context_conflict";
   return !echoOnly && seconds <= 3 && tokens.length >= Math.max(18, seconds * 12) ? "dense_short_text" : null;
 }
 
@@ -238,7 +259,8 @@ export function chooseCandidate(samples, first, second, terms, risk) {
   if (NO_CONTENT.test(second.trim())) return suspect ? "withheld" : "first";
   if (!activity(samples)) return suspect ? "withheld" : "first";
   const other = candidateRisk(samples, second, terms);
-  if (other && !["quantity_bound", "vocabulary_fragment"].includes(other)) return suspect ? "withheld" : "first";
+  if (other && !OPTIONAL_CHECKS.has(other)) return suspect ? "withheld" : "first";
+  if (risk === "context_conflict") return contextCheck(first, terms) === second ? "second" : "first";
   if (risk === "quantity_bound") {
     // 同一数值、单位和上下文，只接受无词表原声中明确的界限。绝不拼接两段话。
     const match = APPROX.exec(first);
@@ -313,7 +335,7 @@ export async function recognizeCandidates(
   // 原生识别在请求超时后仍可能占用工作进程。可选的中文核对按首轮耗时留出
   // 余量，预计连首轮都跑不完时就不排队，给后续听写让路。
   const firstMs = started - firstAt;
-  const check = risk === "quantity_bound" || risk === "vocabulary_fragment";
+  const check = OPTIONAL_CHECKS.has(risk);
   const budget = check
     ? Math.min(MAX_CHECK_MS, Math.max(CHECK_MS, Math.ceil(firstMs * 1.25)))
     : risk === "split_compound"

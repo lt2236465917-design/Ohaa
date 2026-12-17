@@ -3,6 +3,17 @@ import { join } from "node:path";
 import { createInterface } from "node:readline";
 
 const PASTE_TIMEOUT_MS = 3_000;
+// 诊断只保留原生助手给出的固定类别，不转发输入内容和按键。
+const PASTE_CAUSES = new Set([
+  "session",
+  "secure",
+  "application",
+  "input",
+  "expired",
+  "permission",
+  "field",
+  "selection",
+]);
 /** 探测冲突、问系统信息等多久：只是查一下，回不来就当没查到，不挡着录键 */
 const QUERY_TIMEOUT_MS = 1_500;
 /**
@@ -82,7 +93,9 @@ export function startHelper(command, { args = [], onEvent, log }) {
       if (!request) return;
       pending.delete(event.id);
       clearTimeout(request.timer);
-      request.resolve({ ok: event.ok, reason: event.reason ?? null });
+      const result = { ok: event.ok, reason: event.reason ?? null };
+      if (event.reason === "changed" && PASTE_CAUSES.has(event.cause)) result.cause = event.cause;
+      request.resolve(result);
     } else if (event.event === "probed") {
       probes.get(event.id)?.(event);
     } else if (event.event === "selection") {

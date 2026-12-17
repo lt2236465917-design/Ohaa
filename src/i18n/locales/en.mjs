@@ -535,6 +535,8 @@ export default {
     audioNotSaved: "Text in History. Audio not saved.",
     targetChanged: "Focus changed · saved in History",
     targetUnavailable: "No text field found · saved in History",
+    pasteRequested: "Paste requested · check the result",
+    manualPaste: "Paste manually in this app · saved in History",
     clipboardChanged: "New clipboard · saved in History",
     historyOnly: "Paste not confirmed",
     unconfirmed: "Check paste · saved in History",

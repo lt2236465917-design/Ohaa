@@ -1,5 +1,12 @@
 import { Converter } from "opencc-js/t2cn";
-import { digits, formatDictationNumbers, measuredNumber, rangeForComparison } from "./numbers.mjs";
+import {
+  checkPeriodBoundary,
+  digits,
+  formatDictationNumbers,
+  measuredNumber,
+  numberCue,
+  rangeForComparison,
+} from "./numbers.mjs";
 import { NO_SPEECH_MARK } from "./prompt.mjs";
 
 // 模型的原始输出 → 要贴出去的文字。两条链路的最后一步都是它：不管成品是听录音写的（原生），
@@ -678,14 +685,38 @@ function changedDocumentCount(a, b) {
   return changedQuantity(normalize(left), normalize(right));
 }
 
+// 先确认整句只少了最后的数量或编号。保留口头更正、重排和同义改写；
+// 没有单位的中文数必须有动作或数字提示，避免把“统一”“周一”当数字。
+function lostFinalNumber(a, b) {
+  const last =
+    /(?<![\d.零〇一二两三四五六七八九十百千万亿])([+-]?\d{1,24}(?:\.\d{1,12})?|[零〇一二两三四五六七八九十百千万亿]{1,16})(个月|个季度|小时|分钟|s钟|道题|日元|英镑|[天周元个题页行列条项段组章次张件人份秒分折%]|[a-z]{1,4})?$/u.exec(
+      a,
+    );
+  if (!last?.index) return false;
+  const lead = a.slice(0, last.index);
+  const [, raw, unit] = last;
+  const numeric = /\d/u.test(raw);
+  if (unit && /^[a-z]+$/u.test(unit) && !LATIN_UNIT.test(unit) && !MONEY.test(unit)) return false;
+  if (!unit && !numeric && !numberCue(lead)) return false;
+  if (b === lead) return true;
+  if (unit || !numberCue(lead) || !b.startsWith(lead)) return false;
+  const value = numeric ? raw : measuredNumber(raw);
+  const tail = b.slice(lead.length);
+  const replacement = /^[零〇一二两三四五六七八九十百千万亿]{1,16}$/u.test(tail) ? measuredNumber(tail) : tail;
+  return /^\d+$/u.test(value) && /^\d+$/u.test(replacement) && replacement !== value;
+}
+
 export function protectMeaning(transcript, polished, terms = []) {
   const raw = transcript.trim().replace(/。$/u, "");
   if (!raw || raw === polished) return polished;
+  const period = checkPeriodBoundary(raw, polished);
+  if (period !== null) return period;
   const a = compact(rangeForComparison(raw));
   const b = compact(rangeForComparison(polished));
   if (!b || a === b || a.replace(NUMBER, amount) === b.replace(NUMBER, amount)) return polished;
   if (substitutedName(a, b, terms)) return transcript.trim();
   if (changedField(raw, polished) || (!REVISION.test(a) && droppedProhibition(a, b))) return raw;
+  if (lostFinalNumber(a, b)) return raw;
   if (changedQuantity(a, b) || changedWording(a, b, terms) || changedDocumentCount(a, b)) return raw;
   if (!REVISION.test(a) && (lostNegation(a, b) || lostNegation(b, a))) return raw;
   if (flippedNegation(a, b, a.length > b.length ? raw : polished)) return raw;

@@ -70,11 +70,13 @@ func attribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 }
 
 func focusedElement(timeout: Float = axTimeout) -> AXUIElement? {
+    guard let pid = WindowPasteSession.interactiveFrontPID else { return nil }
     let system = AXUIElementCreateSystemWide()
     AXUIElementSetMessagingTimeout(system, timeout)
     guard let value = attribute(system, kAXFocusedUIElementAttribute),
           CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
     let element = value as! AXUIElement
+    guard belongsTo(element, pid) else { return nil }
     AXUIElementSetMessagingTimeout(element, timeout)
     return element
 }
@@ -186,11 +188,11 @@ func selection(id: Int) {
         emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "not_trusted", ms: 0))
         return
     }
-    let revision = inputRevision
-    let clipboardVersion = NSPasteboard.general.changeCount
-    guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier, !IsSecureEventInputEnabled() else {
+    guard let pid = WindowPasteSession.interactiveFrontPID, !IsSecureEventInputEnabled() else {
         return emit(selectionEvent(id: id, text: "", rect: nil, via: "ax", reason: "failed", ms: elapsed()))
     }
+    let revision = inputRevision
+    let clipboardVersion = NSPasteboard.general.changeCount
     let canStart = {
         selectionID == id && NSPasteboard.general.changeCount == clipboardVersion
     }
@@ -265,12 +267,15 @@ private func bundleIdentifier(_ element: AXUIElement) -> String? {
 
 /// 读焦点输入框的整段文字。密码框和终端不读。读不到就带 reason，不拿剪贴板去猜整段
 func field(id: Int, target: String? = nil) {
+    guard let pid = WindowPasteSession.interactiveFrontPID else {
+        return emit(fieldEvent(id: id, text: "", reason: "skipped", truncated: false))
+    }
     guard AXIsProcessTrusted() else {
         emit(fieldEvent(id: id, text: "", reason: "not_trusted", truncated: false))
         return
     }
     axQueue.async {
-        guard let focused = focusedElement() else {
+        guard let focused = focusedElement(), belongsTo(focused, pid) else {
             emit(fieldEvent(id: id, text: "", reason: "unread", truncated: false))
             return
         }
