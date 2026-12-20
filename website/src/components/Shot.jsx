@@ -30,12 +30,15 @@ export function Shot({
   const narrow = small ? readme(small, locale) : null;
   if (!light.src) return null;
   // 整张图比图本身宽多少倍、每边留的边占图本身的多少
-  const ratios = ({ width }) => ({ scale: width / (width - pad * 2), edge: pad / (width - pad * 2) });
+  const ratios = ({ width, local }) => {
+    const margin = local ? 0 : pad;
+    return { scale: width / (width - margin * 2), edge: margin / (width - margin * 2) };
+  };
   const wide = ratios(light);
   const tight = narrow ? ratios(narrow) : wide;
   return (
     <picture
-      className={`shot block ${className}`}
+      className={`shot block ${light.local ? "overflow-hidden rounded-block shadow-window" : ""} ${className}`}
       data-flush={flush ? "" : undefined}
       style={{
         "--shot-scale": wide.scale,
@@ -45,10 +48,10 @@ export function Shot({
       }}
     >
       {/* 宽高写在 source 上：窄屏那张宽高比不同，图到之前占的位置也按它算，加载完不跳 */}
-      {narrow ? (
+      {narrow?.src ? (
         <source media="(width < 48rem)" srcSet={narrow.src} width={narrow.width} height={narrow.height} />
       ) : null}
-      {night ? <source media="(prefers-color-scheme: dark)" srcSet={night.src} /> : null}
+      {night?.src ? <source media="(prefers-color-scheme: dark)" srcSet={night.src} /> : null}
       <img
         src={light.src}
         width={light.width}

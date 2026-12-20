@@ -8,11 +8,16 @@ import media from "./media.json";
 /* global __OHAA_VERSION__ */
 export const links = siteLinks(site, __OHAA_VERSION__);
 
+// 随官网构建的产品截图优先使用，其他配图仍按媒体清单加载。
+const screenshots = import.meta.glob("./screenshots/*.{jpg,png}", { eager: true, query: "?url", import: "default" });
+
 /**
  * 一张截图：名字是 scripts/screenshots.mjs 起的（home-light-ink），按语言取对应的那一份
  * @returns {{ src: string | null, width: number, height: number }}
  */
 export function shot(name, locale) {
+  const src = screenshots[`./screenshots/${name}.${locale}.png`];
+  if (src && name === "bar") return { src, width: locale === "en" ? 196 : 160, height: 66 };
   const entry = media[`${name}.${locale}`];
   if (!entry) throw new Error(`src/media.json 里没有 ${name}.${locale}：先截图再上传`);
   return { src: links.media(entry.path), width: entry.width, height: entry.height };
@@ -24,6 +29,12 @@ export function shot(name, locale) {
  * @returns {{ src: string | null, width: number, height: number }}
  */
 export function readme(name, locale) {
+  const src = screenshots[`./screenshots/${name}.${locale}.jpg`];
+  if (src) {
+    if (name === "polish-card") return { src, width: 808, height: 197, local: true };
+    const height = name === "polish-crop" ? 915 : /^setup-(features|permissions|keys)$/.test(name) ? 718 : 750;
+    return { src, width: 1080, height, local: true };
+  }
   const entry = readmeMedia[`${name}.${locale}`];
   if (!entry)
     throw new Error(`docs/media.json 里没有 ${name}.${locale}：照 docs/development.md 的"README 的图"出图再上传`);

@@ -107,7 +107,7 @@ export default {
       { title: "实测标注", text: "评测过的模型标出得分。" },
       { title: "划词另选", text: "划词翻译单独选择文字模型，与语音互不影响。" },
     ],
-    shotAlt: "引擎页：整理一步展开到 DeepSeek，详情中为渠道、价格与检测",
+    shotAlt: "混合识别使用 DeepSeek 整理转写文字，可在引擎页测试连接和查看计费标准",
   },
   ways: {
     // "按需切换"是附带的一句，重音不该落在它上面：单色
@@ -198,7 +198,7 @@ export default {
   },
   setup: {
     title: "首次引导\n四步上手",
-    steps: ["演示三项功能", "检查快捷键", "开启权限", "前往引擎", "推荐组合一键启用"],
+    steps: ["演示三项功能", "开启权限", "检查快捷键", "前往引擎", "推荐组合一键启用"],
     alt: "首次引导第 {n} 步：{step}",
     after: "引导之后",
     afterAlt: "首次引导之后：{step}",
@@ -261,7 +261,7 @@ export default {
   },
   download: {
     title: "立即开始",
-    lead: "免费下载。macOS 12 及以上；Windows 10 及以上（64 位）。",
+    lead: "免费下载。支持 macOS 13 及以上和 Windows 10 及以上（64 位）。",
     buttons: { arm64: "下载 Apple 芯片版", windows: "下载 Windows 版" },
     intel: "Intel 芯片 Mac 版",
     // 手机、平板上装不了：复制下载页的地址，到电脑上打开

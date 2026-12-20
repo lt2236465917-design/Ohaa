@@ -11,8 +11,7 @@ import { fill } from "../lib/text.js";
  */
 export function Hero() {
   const { m, locale } = useI18n();
-  // 主窗口的图是靛青主题（README 那批），悬浮条也用靛青的
-  const bar = shot("bar-indigo", locale);
+  const bar = shot("bar", locale);
 
   return (
     <section id="top" className="overflow-clip bg-canvas text-ink" aria-labelledby="hero-title">

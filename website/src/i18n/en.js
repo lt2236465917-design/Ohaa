@@ -129,7 +129,7 @@ export default {
       { title: "Measured, not guessed", text: "Benchmarked models show their scores." },
       { title: "A model for selection", text: "Selection translation takes its own text model, independent of voice." },
     ],
-    shotAlt: "The Engine page: the Refine step expanded to DeepSeek, with channels, prices and a check in the details",
+    shotAlt: "DeepSeek edits the transcript in hybrid mode, with a connection test and pricing details.",
   },
   ways: {
     title: "Three modes. Switch anytime.",
@@ -230,8 +230,8 @@ export default {
     title: "Onboarding.\nFour steps.",
     steps: [
       "See the three features",
-      "Check the hotkeys",
       "Grant access",
+      "Check the hotkeys",
       "Open Engine",
       "A recommended setup in one click",
     ],
@@ -312,7 +312,7 @@ export default {
   },
   download: {
     title: "Get started",
-    lead: "Free download. macOS 12 or later; Windows 10 or later (64-bit).",
+    lead: "Free download for macOS 13 or later and 64-bit Windows 10 or later.",
     buttons: { arm64: "Download for Apple silicon", windows: "Download for Windows" },
     intel: "Mac with Intel",
     phone: { copy: "Copy download link", hint: "Open it on a Mac or Windows computer" },

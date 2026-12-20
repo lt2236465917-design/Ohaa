@@ -22,7 +22,7 @@ export function siteLinks(site, version) {
       windows: `irm ${base}/latest/download/install.ps1 | iex`,
     },
     /** 官网的下载那一段：手机上装不了，复制这个地址到电脑上打开 */
-    downloadPage: `${page}/#download`,
+    downloadPage: page === site.repository.replace(/\/+$/, "") ? `${base}/latest` : `${page}/#download`,
     repository: site.repository,
     license: `${site.repository}/blob/main/LICENSE`,
     /** COS 上一张图的地址；path 是 src/media.json 里记的对象名 */
