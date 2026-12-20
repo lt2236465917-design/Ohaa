@@ -1,7 +1,7 @@
 {
   "name": "ohaa",
   "productName": "Ohaa",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "private": true,
   "description": "Free, open-source AI dictation for macOS and Windows: voice typing, voice translation and select-to-translate, with fully offline on-device speech recognition. An open-source Wispr Flow / Typeless alternative.",
   "license": "MIT",

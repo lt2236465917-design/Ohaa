@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest"><img src="https://img.shields.io/github/v/release/lt2236465917-design/Ohaa?label=release&color=b45309" alt="Latest release" /></a>
-  <img src="https://img.shields.io/badge/macOS-12%2B%20·%20Apple%20silicon%20%2B%20Intel-111?logo=apple&logoColor=white" alt="macOS 12+" />
+  <img src="https://img.shields.io/badge/macOS-13%2B%20·%20Apple%20silicon%20%2B%20Intel-111?logo=apple&logoColor=white" alt="macOS 13+" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/on--device-Metal%20·%20Vulkan%20·%20CPU-5b5bd6" alt="On-device models on Metal, Vulkan or CPU" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-3fb950" alt="MIT license" /></a>
@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="820" alt="Ohaa home screen: words dictated, time saved, speaking speed, activity heatmap and monthly cost" />
+  <img src="docs/screenshots/home.jpg" width="820" alt="Ohaa 1.0.5 home showing dictation status, shortcuts, usage statistics and daily activity" />
 </p>
 
 <p align="center"><sub>Screenshots show the Chinese UI. The app also ships in English and Traditional Chinese.</sub></p>
@@ -91,18 +91,18 @@ It also does **voice translation** (speak Chinese, get English) and **select-to-
 ### 📊 Home: your dictation stats at a glance
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="760" alt="Ohaa home: words, time saved, speaking speed, dictation time, activity heatmap, monthly cost" />
+  <img src="docs/screenshots/home.jpg" width="760" alt="Dictation totals for today, the past seven days or all time" />
 </p>
 
-- **Words dictated, time saved, speaking speed and total dictation time**, each with its trend. For example, 184 characters/min is about 4.6× typing speed.
+- Switch between **Today, Last 7 days and All time** to see word count, time saved, speaking speed and dictation time.
 - **Activity heatmap**, like GitHub's contribution graph, with current and longest streaks.
 - **Cost tracking** by today / this month / all time, broken down per model across all three features.
-- The three hotkeys are always shown at the top, so new users don't have to memorize them.
+- The top panel shows the active engine, where audio goes and all three shortcuts. Try a short dictation directly from Home.
 
 ### 🧠 Engine: three recognition modes, 29 models
 
 <p align="center">
-  <img src="docs/screenshots/engine.jpg" width="760" alt="Ohaa engine page: cloud, local and hybrid modes; Qwen3-ASR on device plus DeepSeek cleanup in the cloud" />
+  <img src="docs/screenshots/engine.jpg" width="760" alt="Hybrid recognition with SenseVoice Small transcribing locally and DeepSeek editing the text" />
 </p>
 
 | Mode | Pipeline | What's uploaded | API key | Best for |
@@ -122,21 +122,21 @@ It also does **voice translation** (speak Chinese, get English) and **select-to-
 ### 🕘 History: replay, copy or re-run every utterance
 
 <p align="center">
-  <img src="docs/screenshots/history.jpg" width="760" alt="Ohaa history: filter by voice input, voice translation and select-to-translate, with search and export" />
+  <img src="docs/screenshots/history.jpg" width="760" alt="History filtered to entries with text, with search, date filters and export controls" />
 </p>
 
-- Every record from all three features, filterable by type, with full-text search.
-- **Play the original recording, copy, or re-run with a different model.** Translations keep the source text.
+- Filter by **type, date and outcome**. Search the result, source text or error message, or select a day on the heatmap to see its history.
+- Click the text to copy it. If you keep recordings, you can **replay them or try another model**. Translations include the original text.
 - **Export to Markdown / JSON / CSV.**
 - Everything stays on your machine.
 
-### 📖 Dictionary: teach proper nouns once, get them right forever
+### 📖 Dictionary for names and technical terms
 
 <p align="center">
-  <img src="docs/screenshots/dictionary.jpg" width="760" alt="Ohaa dictionary: add and bulk-import names, product names and technical terms" />
+  <img src="docs/screenshots/dictionary.jpg" width="760" alt="Search the dictionary, filter learned and manually added terms, or import a list" />
 </p>
 
-- Automatic learning is on by default. Mention GitHub in three separate dictations and it joins your dictionary. On Mac, correcting Cloud Code to Claude Code in a supported text field can also teach the spelling. The dictionary marks learned words and lets you remove them or switch learning off.
+- Automatic learning is on by default. Ohaa tries to remember names that appear in three separate dictations. On Mac, correcting Cloud Code to Claude Code in a supported text field can also teach the spelling. Filter by source, remove terms or turn learning off.
 - Add names, products and jargon (Claude, Cursor, subagent…). Voice input and voice translation will use your spelling.
 - **Bulk import** from a single-column CSV or a one-word-per-line text file.
 - Stored locally and sent to the recognition model with each request. In Local mode it never leaves your machine.
@@ -144,11 +144,12 @@ It also does **voice translation** (speak Chinese, get English) and **select-to-
 ### ⚙️ Settings: screen-aware spelling, live preview, 12 themes
 
 <p align="center">
-  <img src="docs/screenshots/settings.jpg" width="760" alt="Ohaa settings: live preview, key hints, screen-aware spelling, output script, 12 themes, UI language, launch at login" />
+  <img src="docs/screenshots/settings.jpg" width="760" alt="General settings for previews, recording retention, screen context, number formatting, Chinese script and themes" />
 </p>
 
-- **Use on-screen spelling**: names, products and technical terms that appear on screen are more likely to be spelled correctly.
-- **Live preview**: see the text being recognized on the floating bar while you talk.
+- **Screen context** helps Ohaa spell names and technical terms. When you use a cloud model, parts of the on-screen text may be sent with the request.
+- **Live preview** shows the text on the floating bar as you speak.
+- **Arabic numerals** are optional and off by default. When enabled, Ohaa converts clear Chinese numbers in the final dictation, such as 零点八 to 0.8. Previews, original text and translations stay unchanged.
 - **Output script**: Simplified Chinese, Traditional (Hong Kong) or Traditional (Taiwan).
 - **12 color themes**: Ink, Cinnabar, Amber, Jade, Teal, Azure, Indigo, Iris, Rose, Titanium, Desert, Slate.
 - **UI languages**: English, Simplified and Traditional Chinese. Also launch at login, custom hotkeys and multiple translation targets.
@@ -210,8 +211,8 @@ For the methodology, see [evaluation.md](docs/evaluation.md) and [speech-recogni
 
 | System | Download | Notes |
 | --- | --- | --- |
-| macOS 12+ (Apple silicon) | [Ohaa-arm64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg) | Drag into Applications |
-| macOS 12+ (Intel) | [Ohaa-x64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg) | Same |
+| macOS 13+ (Apple silicon) | [Ohaa-arm64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg) | Drag into Applications |
+| macOS 13+ (Intel) | [Ohaa-x64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg) | Same |
 | Windows 10 (1809+) / 11, 64-bit | [Ohaa-Setup-x64.exe](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-Setup-x64.exe) | No admin rights needed. If SmartScreen appears, click "More info → Run anyway" |
 
 **Terminal install** (includes the `ohaa` CLI)
@@ -258,7 +259,7 @@ Yes. In Local mode, Qwen3-ASR or SenseVoice runs on your machine, nothing is upl
 <details>
 <summary><b>Do I need a GPU?</b></summary>
 
-No. Ohaa needs macOS 12+ (Apple silicon or Intel) or 64-bit Windows 10/11. It uses Metal / Vulkan when available and falls back to the CPU. SenseVoice Small takes a few hundred milliseconds per utterance on an ordinary CPU.
+No. Ohaa needs macOS 13+ (Apple silicon or Intel) or 64-bit Windows 10/11. It uses Metal / Vulkan when available and falls back to the CPU. SenseVoice Small takes a few hundred milliseconds per utterance on an ordinary CPU.
 
 </details>
 

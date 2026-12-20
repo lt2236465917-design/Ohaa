@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://github.com/lt2236465917-design/Ohaa/releases/latest"><img src="https://img.shields.io/github/v/release/lt2236465917-design/Ohaa?label=最新版本&color=b45309" alt="最新版本" /></a>
-  <img src="https://img.shields.io/badge/macOS-12%2B%20·%20Apple%20芯片%20%2B%20Intel-111?logo=apple&logoColor=white" alt="macOS 12 及以上" />
+  <img src="https://img.shields.io/badge/macOS-13%2B%20·%20Apple%20芯片%20%2B%20Intel-111?logo=apple&logoColor=white" alt="macOS 13 及以上" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?logo=windows&logoColor=white" alt="Windows 10 / 11" />
   <img src="https://img.shields.io/badge/离线识别-Metal%20·%20Vulkan%20·%20CPU-5b5bd6" alt="本机模型支持 Metal、Vulkan、CPU" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/许可-MIT-3fb950" alt="MIT 许可" /></a>
@@ -28,7 +28,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="820" alt="Ohaa 首页：语音输入字数、省时、语速、口述时长统计，活跃热力图与本月花费" />
+  <img src="docs/screenshots/home.jpg" width="820" alt="Ohaa 1.0.5 首页，显示听写状态、快捷键、听写概览和每日使用热力图" />
 </p>
 
 ---
@@ -89,18 +89,18 @@
 ### 📊 首页：你的语音输入数据一目了然
 
 <p align="center">
-  <img src="docs/screenshots/home.jpg" width="760" alt="Ohaa 首页：字数、省时、语速、口述时长、活跃热力图、本月花费" />
+  <img src="docs/screenshots/home.jpg" width="760" alt="Ohaa 首页，按今天、近 7 天或累计查看听写统计" />
 </p>
 
-- **字数、省时、语速、口述时长**四项统计，附环比变化：例如语速 184 字/分，约为打字的 4.6 倍。
+- 在**今天、近 7 天、累计**之间切换，查看字数、节省时间、语速和听写时长。
 - **活跃热力图**：类似 GitHub 贡献图，记录每天用了多少，统计连续天数和最长连续天数。
 - **花费走势**：按今天 / 本月 / 累计查看，精确到每个模型的花费与占比，三项功能一并计入。
-- 顶部常驻三项功能的快捷键提示，新手不用记。
+- 顶部显示当前引擎、录音去向和三组快捷键。点击「试说一句」即可体验听写。
 
 ### 🧠 引擎：三种识别方式，29 个模型任选
 
 <p align="center">
-  <img src="docs/screenshots/engine.jpg" width="760" alt="Ohaa 引擎页：云端识别、本地识别、混合识别三种方式，Qwen3-ASR 本机转文字 + DeepSeek 云端改顺" />
+  <img src="docs/screenshots/engine.jpg" width="760" alt="混合识别示例，SenseVoice Small 在本机转写，DeepSeek 整理文字" />
 </p>
 
 | 识别方式 | 流程 | 上传内容 | 需要密钥 | 适合谁 |
@@ -120,21 +120,21 @@
 ### 🕘 历史：每一句话都可回放、复制、重跑
 
 <p align="center">
-  <img src="docs/screenshots/history.jpg" width="760" alt="Ohaa 历史页：按语音输入、语音翻译、划词翻译筛选，支持搜索和导出" />
+  <img src="docs/screenshots/history.jpg" width="760" alt="历史记录按类型、日期和结果筛选，图中仅显示有文字的记录" />
 </p>
 
-- 三项功能的全部记录，按**语音输入 / 语音翻译 / 划词翻译**筛选，支持全文搜索。
-- 单条可**播放原始录音、复制、换模型重跑**；翻译记录附原文。
+- 按**类型、日期和结果**筛选记录。输入关键词可搜索正文、原文或失败原因，点击热力图中的日期也能查看当天记录。
+- 点击正文即可复制。保留录音后，还能**回放或换模型重新识别**。翻译记录可查看原文。
 - 一键**导出 Markdown / JSON / CSV**，方便整理会议灵感、写作素材。
 - 所有记录只存在本机。
 
-### 📖 词典：专有名词一次教会，永远写对
+### 📖 词典里的常用名称和术语
 
 <p align="center">
-  <img src="docs/screenshots/dictionary.jpg" width="760" alt="Ohaa 词典页：添加和批量导入专有名词、产品名和术语" />
+  <img src="docs/screenshots/dictionary.jpg" width="760" alt="个人词典，按自动学习和手动添加筛选词汇，支持搜索和批量导入" />
 </p>
 
-- 词典默认自动学习。比如在三次听写中提到 GitHub，就会自动收录。Mac 上，在可读取的输入框里把 Cloud Code 改成 Claude Code，也能学到正确的写法。词典页可以查看、删除自动学到的词，或关闭学习。
+- 默认开启自动学习。同一名称在三次听写中出现后，Ohaa 会尝试记住它。在 Mac 支持的输入框中，把 Cloud Code 改成 Claude Code 也能帮助 Ohaa 学习。可按来源筛选、删除词条，或关闭学习。
 - 把常说的人名、产品名、术语（如 Claude、Cursor、subagent、飞书多维表格）加进词典，语音输入和语音翻译按你的写法输出。
 - 支持**批量导入**单列 CSV 或每行一词的文本。
 - 词典仅存本机，听写时随请求发给识别模型；本地识别方式下完全不出本机。
@@ -142,11 +142,12 @@
 ### ⚙️ 设置：看屏听写、实时预览、12 套主题
 
 <p align="center">
-  <img src="docs/screenshots/settings.jpg" width="760" alt="Ohaa 设置：实时预览、按键提示、看屏听写、输出简繁字形、12 套主题、界面语言、开机启动" />
+  <img src="docs/screenshots/settings.jpg" width="760" alt="通用设置，包含实时预览、保留录音、参考屏幕文字、数字格式、输出字形和主题色" />
 </p>
 
-- **看屏听写**：听写时参考屏幕上的文字，人名、产品名和专业术语更容易写对。
-- **实时预览**：说话时在悬浮条上显示正在识别的文字。
+- 开启**参考屏幕文字**，帮助识别人名、产品名和术语。使用云端模型时，部分屏幕文字会随请求发送。
+- 开启**实时预览**，边说边看悬浮条上的识别结果。
+- **使用阿拉伯数字**默认关闭。开启后，听写完成时会把「两道题」写成「2道题」，把「零点八」写成「0.8」。预览、原文和翻译保持不变。
 - **输出字形**：简体、繁体（香港）、繁体（台湾）。
 - **12 套主题色**：墨、朱砂、琥珀、翡翠、青瓷、天青、靛青、鸢尾、蔷薇、原钛、沙金、钛蓝。
 - **界面语言**：简体中文、繁体中文、English；支持开机启动、自定义快捷键、多目标翻译语言。
@@ -210,8 +211,8 @@
 
 | 系统 | 下载 | 说明 |
 | --- | --- | --- |
-| macOS 12+（Apple 芯片） | [Ohaa-arm64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg) | 打开后拖入「应用程序」 |
-| macOS 12+（Intel） | [Ohaa-x64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg) | 同上 |
+| macOS 13+（Apple 芯片） | [Ohaa-arm64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-arm64.dmg) | 打开后拖入「应用程序」 |
+| macOS 13+（Intel） | [Ohaa-x64.dmg](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-x64.dmg) | 同上 |
 | Windows 10（1809+）/ 11，64 位 | [Ohaa-Setup-x64.exe](https://github.com/lt2236465917-design/Ohaa/releases/latest/download/Ohaa-Setup-x64.exe) | 无需管理员权限；如遇 SmartScreen，点「更多信息 → 仍要运行」 |
 
 **终端安装**（附带 `ohaa` 命令行）
@@ -265,7 +266,7 @@ Ohaa 针对中文和中英混说做了专门优化与实测，能自动去口头
 <details>
 <summary><b>需要什么配置？没有独立显卡能用吗？</b></summary>
 
-macOS 12+（Apple 芯片或 Intel）或 Windows 10/11 64 位即可。有显卡时自动用 Metal / Vulkan 加速，没有时回退 CPU；SenseVoice Small 在普通 CPU 上单条也只需几百毫秒。
+macOS 13+（Apple 芯片或 Intel）或 Windows 10/11 64 位即可。有显卡时自动用 Metal / Vulkan 加速，没有时回退 CPU；SenseVoice Small 在普通 CPU 上单条也只需几百毫秒。
 
 </details>
 
