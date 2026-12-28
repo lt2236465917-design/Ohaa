@@ -43,7 +43,7 @@ function shortcutInfo({ id, inEffect }, { translate, lookup, plaza }) {
   if (custom ? !lookup.customKey || !lookup.customUrl : !source.key) {
     return { note: t("home.lookupSetup", { platform }), section: "lookup" };
   }
-  return { note: t("home.lookupDestination", { platform }) };
+  return { title: t("home.lookupDestination", { platform }) };
 }
 
 export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix, first, practice, children }) {
@@ -83,7 +83,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
             {usable && !showing ? (
               <Button
                 ref={start}
-                className="bg-foreground text-card"
+                variant="secondary"
                 size="sm"
                 onClick={() => {
                   setOpen(true);

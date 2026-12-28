@@ -3,7 +3,7 @@ import { cva } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "action inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-[var(--radius-control)] text-sm font-medium select-none",
+  "action inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-full text-sm font-medium select-none",
   {
     variants: {
       variant: {

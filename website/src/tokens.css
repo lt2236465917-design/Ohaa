@@ -111,15 +111,11 @@
   --leading-figure: 1.25;
   --leading-code: 1.7;
 
-  /* 圆角：control 8 · block 12 · card 16 和 App 同一套（src/design/base.mjs）；
-     small 6 对话气泡的尖角、焦点框 · tile 20 卡片、对话气泡、终端窗口、演示的悬浮条 · panel 24 · stage 28 演示的大面板 */
-  --radius-small: 6px;
+  /* 圆角收敛为四档：control 8 控件、键帽、焦点框 · card 16 卡片、对话气泡、终端窗口、截图窗口
+     stage 24 演示的大面板 · 全圆（Tailwind 内置 rounded-full）胶囊按钮、悬浮条、圆点 */
   --radius-control: 8px;
-  --radius-block: 12px;
   --radius-card: 1rem;
-  --radius-tile: 1.25rem;
-  --radius-panel: 1.5rem;
-  --radius-stage: 1.75rem;
+  --radius-stage: 1.5rem;
 
   /* 阴影：line 一圈细线 · inset-line 往里的一圈细线 · underline 底下一道细线 · key 键帽（细线加底边）
      card 浮起的卡片 · window 截图的窗口 · bar-edge、bar 演示的悬浮条（照 App 的悬浮条）· drop-shadow-float 首屏图标 */

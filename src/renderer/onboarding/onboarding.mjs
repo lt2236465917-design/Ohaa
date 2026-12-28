@@ -20,6 +20,32 @@ const GROUPS = STEPS.filter((step) => step !== "welcome");
 /** 麦克风那一行几根电平条，中间的高、两边的矮 */
 const LEVEL_SHAPE = [0.5, 0.8, 1, 0.8, 0.5];
 
+const NAV_KEYS = new Set([
+  "Tab",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+  "Home",
+  "End",
+  "PageUp",
+  "PageDown",
+]);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (NAV_KEYS.has(event.key)) document.documentElement.dataset.focusMode = "keyboard";
+  },
+  true,
+);
+window.addEventListener(
+  "pointerdown",
+  () => {
+    delete document.documentElement.dataset.focusMode;
+  },
+  true,
+);
+
 localize();
 
 let setup = null;

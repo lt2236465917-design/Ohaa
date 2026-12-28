@@ -147,16 +147,12 @@ export const SITE_THEME = [
     ],
   },
   {
-    comment: `圆角：control 8 · block 12 · card 16 和 App 同一套（src/design/base.mjs）；
-     small 6 对话气泡的尖角、焦点框 · tile 20 卡片、对话气泡、终端窗口、演示的悬浮条 · panel 24 · stage 28 演示的大面板`,
+    comment: `圆角收敛为四档：control 8 控件、键帽、焦点框 · card 16 卡片、对话气泡、终端窗口、截图窗口
+     stage 24 演示的大面板 · 全圆（Tailwind 内置 rounded-full）胶囊按钮、悬浮条、圆点`,
     tokens: [
-      ["radius-small", "6px"],
       ["radius-control", RADIUS.control],
-      ["radius-block", RADIUS.block],
       ["radius-card", RADIUS.card],
-      ["radius-tile", "1.25rem"],
-      ["radius-panel", "1.5rem"],
-      ["radius-stage", "1.75rem"],
+      ["radius-stage", "1.5rem"],
     ],
   },
   {

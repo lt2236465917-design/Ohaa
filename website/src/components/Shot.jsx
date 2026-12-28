@@ -38,7 +38,7 @@ export function Shot({
   const tight = narrow ? ratios(narrow) : wide;
   return (
     <picture
-      className={`shot block ${light.local ? "overflow-hidden rounded-block shadow-window" : ""} ${className}`}
+      className={`shot block ${light.local ? "overflow-hidden rounded-card shadow-window" : ""} ${className}`}
       data-flush={flush ? "" : undefined}
       style={{
         "--shot-scale": wide.scale,

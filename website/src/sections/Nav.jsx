@@ -82,13 +82,13 @@ export function Nav() {
           <a
             href={links.repository}
             aria-label={m.nav.github}
-            className="grid size-9 place-items-center rounded-full text-ink-2 transition-colors duration-150 hover:bg-surface hover:text-ink"
+            className="grid size-11 place-items-center rounded-full text-ink-2 transition-colors duration-150 hover:bg-surface hover:text-ink"
           >
             <Icon name="github" className="size-5" />
           </a>
           <a
             href="#download"
-            className="ml-1.5 inline-flex h-8 items-center rounded-full bg-ink px-3.5 text-label font-semibold text-canvas transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.97]"
+            className="ml-1.5 inline-flex h-11 items-center rounded-full bg-ink px-4 text-label font-semibold text-canvas transition-[opacity,transform] duration-150 hover:opacity-85 active:scale-[0.97] md:h-9 md:px-3.5"
           >
             {m.nav.download}
           </a>

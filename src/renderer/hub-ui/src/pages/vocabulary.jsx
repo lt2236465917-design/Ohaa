@@ -194,7 +194,7 @@ export function Vocabulary({ initial, say }) {
   }
 
   function badge(term) {
-    if (!learned.has(term)) return <span className="term-source">{t("vocabulary.manual")}</span>;
+    if (!learned.has(term)) return <span className="term-source" aria-hidden="true" />;
     const origin = data.learning.sources?.[term];
     return (
       <span className="term-source" data-learned="">

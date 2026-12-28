@@ -1,6 +1,5 @@
 import {
   ArrowUpRight,
-  AudioLines,
   Check,
   ChevronDown,
   CircleCheck,
@@ -10,8 +9,6 @@ import {
   Laptop,
   LoaderCircle,
   LockKeyhole,
-  PenLine,
-  ScanText,
   Workflow,
 } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
@@ -42,7 +39,6 @@ import { normalizeBaseUrl } from "../../../../server/chat/vendors.mjs";
 import { itemName, MODE_ORDER, modeName, roleName } from "../../../hub/engine/plaza-view.mjs";
 import { platformName } from "../../../shared/dom.mjs";
 
-const STEP_ICONS = { native: Cloud, transcribe: AudioLines, polish: PenLine };
 const MODE_ICONS = { native: Cloud, private: Laptop, local: Workflow };
 
 function ModeCard({ mode, selected, disabled, onChoose, custom, hops }) {
@@ -342,7 +338,6 @@ export function Engine({ setup, say, refresh, engineCue }) {
           </fieldset>
           {!setup.switchable ? <p className="text-sm text-muted-foreground">{t("home.mode.locked")}</p> : null}
           {voiceRoles(plaza.mode).map((role, index) => {
-            const StepIcon = STEP_ICONS[role];
             const pack = modelsForRole(plaza, role);
             if (pack.options.length === 0) return null;
             // 选定那项差什么（没下载 / 没密钥 / 自定义没配好），差就在选择器下面给一行能直接处理的提示
@@ -350,8 +345,7 @@ export function Engine({ setup, say, refresh, engineCue }) {
             const blocker = chosen ? chosen.view.blocker(role, chosen.group, chosen.item) : null;
             return (
               <div key={role} className="card engine-step">
-                <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-                  <StepIcon aria-hidden="true" className="step-icon" />
+                <h2 className="mb-3 text-[var(--text-heading)] font-semibold">
                   {t(CARD_TITLE[plaza.mode]?.[role]) || roleName(role)}
                 </h2>
                 <div className="engine-select-row">
@@ -638,13 +632,14 @@ function ModelFacts({ role, view }) {
   );
   return (
     <div className="mt-3">
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-        <p className="text-sm wrap-anywhere">{where}</p>
-        {group.kind !== "local" && <span className="text-xs text-muted-foreground">{t("plaza.check.fee")}</span>}
-      </div>
-      {tags.length > 0 || backendHint ? (
+      <p className="text-sm wrap-anywhere">{where}</p>
+      {tags.length > 0 || backendHint || group.kind !== "local" ? (
         <p className="mt-1 text-xs text-muted-foreground">
-          {[...tags, ...(backendHint ? [{ text: t(backendHint), tip: null }] : [])].map((tag, index) => (
+          {[
+            ...tags,
+            ...(backendHint ? [{ text: t(backendHint), tip: null }] : []),
+            ...(group.kind !== "local" ? [{ text: t("plaza.check.fee"), tip: null }] : []),
+          ].map((tag, index) => (
             <Fragment key={tag.text}>
               {index > 0 ? " · " : ""}
               <span title={tag.tip ?? undefined}>{tag.text}</span>
@@ -682,7 +677,7 @@ function LocalModels({ plaza, say, refresh, busy, changeFile, activateModel }) {
   const kept = new Set([plaza.chosen.transcriber, plaza.chosen.privateTranscriber]);
   return (
     <div className="card">
-      <h2 className="mb-1 text-sm font-medium">{t("plaza.files.title")}</h2>
+      <h2 className="mb-1 text-[var(--text-heading)] font-semibold">{t("plaza.files.title")}</h2>
       <ul className="divide-y divide-border/60">
         {items.map((item) => {
           const title = itemName({ kind: "local" }, item, { withBuild: true });
@@ -745,10 +740,7 @@ function LookupSection({ setup, onChange, onCustom, onLanguage, busy, credential
   const provider = spot && !custom ? pack.view.platformOf(pack.view.viaOf(spot.group)) : null;
   return (
     <div className="card engine-step">
-      <h2 className="mb-3 flex items-center gap-2 text-sm font-semibold">
-        <ScanText aria-hidden="true" className="step-icon" />
-        {t("plaza.cardTitle.lookup")}
-      </h2>
+      <h2 className="mb-3 text-[var(--text-heading)] font-semibold">{t("plaza.cardTitle.lookup")}</h2>
       <div className="engine-select-row">
         <EnginePicker
           id="engine-picker-lookup"

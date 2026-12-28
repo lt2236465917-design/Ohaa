@@ -35,7 +35,7 @@ export function Demo() {
               role="tab"
               aria-selected={i === index}
               onClick={() => setIndex(i)}
-              className={`h-8 cursor-pointer rounded-full px-4 text-label font-medium transition-colors duration-200 ${
+              className={`h-11 cursor-pointer rounded-full px-4 text-label font-medium transition-colors duration-200 md:h-9 ${
                 i === index ? "bg-ink text-canvas" : "text-ink-2 hover:bg-surface hover:text-ink"
               }`}
             >

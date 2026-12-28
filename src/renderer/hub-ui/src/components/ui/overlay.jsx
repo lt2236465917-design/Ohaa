@@ -73,7 +73,7 @@ export function DialogClose({ label, className }) {
   return (
     <DialogPrimitive.Close
       className={cn(
-        "dialog-close absolute top-6 right-5 grid size-[var(--control-sm)] place-items-center rounded-[var(--radius-control)] text-muted-foreground",
+        "dialog-close absolute top-6 right-5 grid size-[var(--control-sm)] place-items-center rounded-full text-muted-foreground",
         className,
       )}
       aria-label={label}

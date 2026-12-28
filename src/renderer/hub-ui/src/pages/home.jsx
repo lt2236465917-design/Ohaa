@@ -1,15 +1,5 @@
 import NumberFlow from "@number-flow/react";
-import {
-  AudioLines,
-  CalendarDays,
-  ChevronDown,
-  ChevronLeft,
-  Gauge,
-  Hourglass,
-  TextCursorInput,
-  TrendingDown,
-  TrendingUp,
-} from "lucide-react";
+import { ChevronDown, ChevronLeft, TrendingDown, TrendingUp } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DictationStatus } from "@/components/dictation-status";
 import { Loading, Retry } from "@/components/load-state";
@@ -76,12 +66,11 @@ function Stat({ value, unit, label }) {
 }
 
 // 统计卡：标签 + 右上趋势标签，大号数字，底下一行说明
-function StatCard({ icon: Icon, label, value, unit, pct, note }) {
+function StatCard({ label, value, unit, pct, note }) {
   const empty = value == null;
   return (
     <div className="stat-card">
       <div className="stat-card-top">
-        <Icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.7} />
         <p className="stat-label">{label}</p>
         <TrendBadge pct={pct} />
       </div>
@@ -108,12 +97,12 @@ function Heatmap({ insights, onDay }) {
   const [highlight, setHighlight] = useState(null);
   const [focused, setFocused] = useState(null);
   const box = useRef(null);
-  const [weeks, setWeeks] = useState(36);
+  const [maxWeeks, setMaxWeeks] = useState(36);
   const [page, setPage] = useState(0);
   useEffect(() => {
     const node = box.current;
     if (!node) return;
-    const measure = () => setWeeks(Math.max(1, Math.floor((node.clientWidth + 6) / 20)));
+    const measure = () => setMaxWeeks(Math.max(1, Math.floor((node.clientWidth + 6) / 20)));
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
@@ -121,8 +110,19 @@ function Heatmap({ insights, onDay }) {
   }, []);
   if (!insights) return null;
   const today = new Date();
-  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() - page * weeks * 7);
-  const grid = activityGrid({ perDay: insights.perDay, firstDay: insights.firstDay, end, today, weeks });
+  let activeWeeks = maxWeeks;
+  if (insights.firstDay) {
+    const [fy, fm, fd] = insights.firstDay.split("-").map(Number);
+    const firstSunday = new Date(fy, fm - 1, fd);
+    firstSunday.setDate(firstSunday.getDate() - firstSunday.getDay());
+    const todaySunday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - today.getDay());
+    const spanWeeks = Math.round((todaySunday - firstSunday) / (7 * 86_400_000)) + 1;
+    activeWeeks = Math.min(maxWeeks, Math.max(16, spanWeeks + 2));
+  }
+  const shownWeeks = page === 0 ? activeWeeks : maxWeeks;
+  const compact = shownWeeks < maxWeeks;
+  const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() - page * maxWeeks * 7);
+  const grid = activityGrid({ perDay: insights.perDay, firstDay: insights.firstDay, end, today, weeks: shownWeeks });
   const weekday = new Intl.DateTimeFormat(t.locale, { weekday: "narrow" });
   const dayLabel = new Intl.DateTimeFormat(t.locale, { month: "long", day: "numeric", weekday: "short" });
   const cells = grid.columns.flat();
@@ -132,7 +132,11 @@ function Heatmap({ insights, onDay }) {
   const backDisabled = insights.firstDay === null || first <= insights.firstDay;
   return (
     <>
-      <div className="heatmap">
+      <div
+        className="heatmap"
+        data-compact={compact ? "" : undefined}
+        style={compact ? { "--cols": String(shownWeeks) } : undefined}
+      >
         <div className="weekdays" aria-hidden="true">
           {Array.from({ length: 7 }, (_, index) => {
             const date = new Date(2026, 0, 4 + index);
@@ -192,7 +196,7 @@ function Heatmap({ insights, onDay }) {
           {grid.months.map(({ column, month }) => (
             <span
               key={`${column}-${month}`}
-              style={{ left: `min(calc(100% - 2rem), ${(column / Math.max(weeks - 1, 1)) * 100}%)` }}
+              style={{ left: `min(calc(100% - 2rem), ${(column / Math.max(shownWeeks - 1, 1)) * 100}%)` }}
             >
               {t(`months.${MONTHS[month]}`)}
             </span>
@@ -607,7 +611,7 @@ function Overview({ insights, onNavigate }) {
     <>
       <section aria-labelledby="overview-title">
         <div className="overview-title">
-          <h2 id="overview-title" className="text-base font-semibold">
+          <h2 id="overview-title" className="text-[var(--text-heading)] font-semibold">
             {t("home.overview")}
           </h2>
           <fieldset className="segmented m-0 border-0" aria-label={t("home.rangeLabel")}>
@@ -626,7 +630,6 @@ function Overview({ insights, onNavigate }) {
         </div>
         <div className="stat-grid card">
           <StatCard
-            icon={TextCursorInput}
             label={t("home.words")}
             value={<NumberFlow value={values.words} format={COUNT_FORMAT} locales="en" />}
             unit={t("units.words", { count: values.words })}
@@ -640,7 +643,6 @@ function Overview({ insights, onNavigate }) {
             }
           />
           <StatCard
-            icon={Hourglass}
             label={t("home.saved")}
             value={saved.value}
             unit={t(`units.${saved.unit}`)}
@@ -648,7 +650,6 @@ function Overview({ insights, onNavigate }) {
             note={t("home.savedEstimate", { wpm: TYPING_WPM })}
           />
           <StatCard
-            icon={Gauge}
             label={t("home.speed")}
             value={
               values.seconds > 0 ? (
@@ -664,7 +665,6 @@ function Overview({ insights, onNavigate }) {
             }
           />
           <StatCard
-            icon={AudioLines}
             label={t("home.time")}
             value={time.value}
             unit={t(`units.${time.unit}`)}
@@ -675,8 +675,7 @@ function Overview({ insights, onNavigate }) {
       </section>
       <section className="card activity-card" aria-labelledby="activity-title">
         <div className="activity-heading">
-          <h2 id="activity-title" className="flex items-center gap-2 text-base font-semibold">
-            <CalendarDays aria-hidden="true" className="size-4" />
+          <h2 id="activity-title" className="text-[var(--text-heading)] font-semibold">
             {t("home.activity")}
           </h2>
           <div className="streaks">
@@ -698,41 +697,6 @@ function Overview({ insights, onNavigate }) {
         <Heatmap insights={insights} onDay={(day) => onNavigate("history", { day })} />
       </section>
     </>
-  );
-}
-
-// 与下方热力图共用本地日历日。每段代表一天的听写次数，不读取麦克风。
-function ActivityWave({ perDay }) {
-  const today = new Date();
-  const days = Array.from({ length: 42 }, (_, i) => {
-    const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 41 + i);
-    return { date, count: perDay[dayKey(date)] ?? 0 };
-  });
-  const peak = Math.max(...days.map(({ count }) => count));
-  if (!peak) return null;
-  const format = new Intl.DateTimeFormat(t.locale, { month: "short", day: "numeric" });
-  return (
-    <div className="activity-slot">
-      <svg className="activity-wave" viewBox="0 0 210 48" preserveAspectRatio="none" aria-hidden="true">
-        <title>
-          {t("home.activity")} · {format.formatRange(days[0].date, today)}
-        </title>
-        {days.map(({ date, count }, index) => {
-          const height = 2 + (42 * count) / peak;
-          return (
-            <rect
-              key={dayKey(date)}
-              x={index * 5 + 1}
-              y={24 - height / 2}
-              width="3"
-              height={height}
-              rx="1.5"
-              opacity={count ? 0.45 + (0.55 * count) / peak : 0.18}
-            />
-          );
-        })}
-      </svg>
-    </div>
   );
 }
 
@@ -761,9 +725,7 @@ export function Home({ setup, onNavigate, onSettings, onEngine, onFix, practice,
           onSettings={onSettings}
           onEngine={onEngine}
           onFix={onFix}
-        >
-          {insights && !first && <ActivityWave perDay={insights.perDay} />}
-        </DictationStatus>
+        />
         {error ? <Retry message={error} onRetry={retry} /> : null}
         {!insights && !error ? <Loading /> : null}
         {first ? (

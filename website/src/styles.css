@@ -52,7 +52,7 @@
   :focus-visible {
     outline: 2px solid var(--color-link);
     outline-offset: 3px;
-    border-radius: var(--radius-small);
+    border-radius: var(--radius-control);
   }
 }
 
@@ -92,17 +92,16 @@
 
 /* ---------- 动效 ---------- */
 
-/* 首屏进场：字从模糊里浮上来，一行接一行（--d 是每一样的延迟） */
+/* 首屏进场：克制的位移与淡入，一行接一行（--d 是每一样的延迟） */
 @keyframes rise-in {
   from {
     opacity: 0;
-    transform: translateY(18px);
-    filter: blur(10px);
+    transform: translateY(12px);
   }
 }
 
 .rise {
-  animation: rise-in 1s var(--ease-out-expo) both;
+  animation: rise-in 700ms var(--ease-out-expo) both;
   animation-delay: var(--d, 0ms);
 }
 
@@ -110,13 +109,13 @@
 @keyframes reveal {
   from {
     opacity: 0;
-    transform: translateY(40px);
+    transform: translateY(32px);
   }
 }
 
 @supports (animation-timeline: view()) {
   .reveal {
-    animation: reveal linear both;
+    animation: reveal var(--ease-out) both;
     animation-timeline: view();
     animation-range: entry 0% entry 70%;
   }

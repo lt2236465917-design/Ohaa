@@ -487,7 +487,10 @@ export function History({ initial, setup, say, onNavigate, onEngine }) {
                               <span className="font-medium text-foreground">{t("delivery.historyOnly")}</span>
                             ) : null}
                           </div>
-                          <div className="row-actions">
+                          <div
+                            className="row-actions"
+                            data-attention={row.unconfirmed || failed || silent ? "" : undefined}
+                          >
                             {failed || silent ? null : (
                               <Button
                                 size={row.unconfirmed ? "sm" : "icon-sm"}

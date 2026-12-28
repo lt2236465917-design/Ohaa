@@ -79,7 +79,7 @@ export function Terminal({ sessions, tabs, label, fill = (text) => text }) {
   const idle = now < plan.steps[0].start;
 
   return (
-    <div ref={ref} className="terminal overflow-clip rounded-tile bg-terminal text-terminal-ink shadow-window">
+    <div ref={ref} className="terminal overflow-clip rounded-card bg-terminal text-terminal-ink shadow-window">
       <div
         role="tablist"
         aria-label={label}

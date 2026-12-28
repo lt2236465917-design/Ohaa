@@ -106,8 +106,8 @@ function RouteMap({ way, lanes }) {
       aria-label={`${way.name}：${way.steps.join(" → ")}`}
     >
       {/* 两条泳道：云端是虚线框，本机是实底 */}
-      <div className="absolute inset-x-0 top-0 h-[46%] rounded-tile border border-dashed border-ink-2/35" />
-      <div className="absolute inset-x-0 bottom-0 h-[46%] rounded-tile bg-raised shadow-line" />
+      <div className="absolute inset-x-0 top-0 h-[46%] rounded-card border border-dashed border-ink-2/35" />
+      <div className="absolute inset-x-0 bottom-0 h-[46%] rounded-card bg-raised shadow-line" />
       {[
         { lane: "cloud", icon: "cloud", top: "top-0" },
         { lane: "device", icon: "laptop", top: "top-[54%]" },

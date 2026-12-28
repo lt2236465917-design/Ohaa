@@ -305,10 +305,13 @@ label,
     scale: 0.98;
   }
 }
-.text-field:enabled:focus,
-.menu-trigger[aria-expanded="true"] {
+.text-field:enabled:focus {
   outline: 2px solid var(--primary);
   outline-offset: 1px;
+  background: var(--surface-solid);
+}
+.menu-trigger[aria-expanded="true"] {
+  box-shadow: 0 0 0 1px var(--primary);
   background: var(--surface-solid);
 }
 .text-field[aria-invalid="true"] {
@@ -324,17 +327,14 @@ label,
   color: var(--primary);
 }
 
-/* 保留开关与色板的圆形轮廓，其他控件和纸面使用连续圆角。 */
-.action,
+/* 保留开关、色板与胶囊按钮的圆形轮廓，其他控件和纸面使用连续圆角。 */
 .control-face,
 .rail-button,
 .rail-search,
-.dialog-close,
 .key-provider,
 .preset-row,
 .chord-group,
 .chord-edit,
-.rerun-modes,
 .command-item,
 .choice-item,
 .text-field,
@@ -343,7 +343,6 @@ label,
 .segmented,
 .segment,
 .engine-facts,
-.step-icon,
 .route-link,
 .shortcut-item,
 .history-entry,
@@ -360,6 +359,11 @@ label,
 [role="dialog"],
 [role="listbox"] {
   corner-shape: superellipse(1.6);
+}
+.action,
+.dialog-close,
+.rerun-modes {
+  corner-shape: round;
 }
 
 .rail-flag {
@@ -380,9 +384,13 @@ select {
 button:disabled {
   cursor: default;
 }
-:where(button, a, summary, input:not([cmdk-input]), [role="tab"], [role="radio"]):focus-visible {
+:root[data-focus-mode="keyboard"]
+  :where(button, a, summary, input:not([cmdk-input]), [role="tab"], [role="radio"]):focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+:root:not([data-focus-mode="keyboard"]) :where(button, a, summary, [role="tab"], [role="radio"]):focus {
+  outline: none;
 }
 ::selection {
   background: color-mix(in oklab, var(--primary) 22%, transparent);
@@ -397,7 +405,7 @@ button:disabled {
   scroll-padding-block: 1rem;
 }
 .workspace-content {
-  max-width: 76rem;
+  max-width: 60rem;
   margin-inline: auto;
   padding: var(--space-2) var(--page-inset) var(--space-8);
 }
@@ -421,12 +429,15 @@ button:disabled {
   margin-top: var(--space-1);
   color: var(--ink-2);
   font-size: var(--text-body);
-  line-height: 1.25rem;
+  line-height: 1.55;
 }
 .page-header h1 {
   font-family: var(--font-display);
-  letter-spacing: -0.035em;
+  letter-spacing: -0.03em;
   line-height: 2.25rem;
+}
+.page-header h1:lang(zh) {
+  letter-spacing: -0.01em;
 }
 .page-actions .action {
   padding-inline: calc(var(--tool-inset) + 0.125rem);
@@ -480,7 +491,7 @@ kbd.cap {
   container-type: inline-size;
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-6);
 }
 
 .card {
@@ -557,11 +568,16 @@ kbd.cap {
 .heatmap {
   --cell: 0.875rem;
   --gap: 0.375rem;
+  --cols: 16;
   display: grid;
   grid-template-columns: 1.25rem minmax(0, 1fr) 1.25rem;
   grid-template-rows: auto auto;
   column-gap: 0.25rem;
   row-gap: 0.4rem;
+}
+.heatmap[data-compact] {
+  --cell: 1.0625rem;
+  --gap: 0.4375rem;
 }
 
 .weekdays {
@@ -582,6 +598,9 @@ kbd.cap {
   grid-auto-columns: var(--cell);
   gap: var(--gap);
   justify-content: space-between;
+}
+.heatmap[data-compact] .cells {
+  justify-content: start;
 }
 
 .cell {
@@ -606,11 +625,7 @@ kbd.cap {
 }
 
 .cell[data-state="before"] {
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--fill-hover) 0 2px,
-    color-mix(in oklch, var(--ink) 11%, transparent) 2px 3px
-  );
+  background: color-mix(in oklab, var(--ink) 3%, transparent);
 }
 
 .cell[data-state="future"] {
@@ -624,6 +639,9 @@ kbd.cap {
   height: 1rem;
   font-size: var(--text-micro);
   color: var(--ink-2);
+}
+.heatmap[data-compact] .months {
+  width: calc(var(--cols) * var(--cell) + (var(--cols) - 1) * var(--gap));
 }
 
 .months span {
@@ -1183,7 +1201,7 @@ button.spend-item:active {
   gap: var(--space-1);
   padding: var(--space-1);
   background: var(--fill-hover);
-  border-radius: var(--radius-block);
+  border-radius: var(--radius-full);
 }
 .rerun-modes [role="radio"] {
   flex: 1;
@@ -1249,23 +1267,6 @@ button.spend-item:active {
     color-mix(in oklab, var(--primary) 6%, var(--surface-solid)),
     var(--surface-solid) 82%
   );
-}
-.activity-slot {
-  container-type: inline-size;
-  flex: 1;
-  min-width: 0;
-  max-width: 18rem;
-}
-.activity-wave {
-  width: 100%;
-  height: 3rem;
-  fill: var(--primary);
-}
-/* 模型名称与隐私提示优先，按两者之间的实际余量显示波形。 */
-@container (max-width: 7rem) {
-  .activity-wave {
-    display: none;
-  }
 }
 
 .status-line,
@@ -1559,21 +1560,6 @@ button.spend-item:active {
 
 .engine-step {
   position: relative;
-  padding-left: calc(var(--card-inset) + var(--control-sm) + var(--space-3));
-}
-.engine-step h2 {
-  min-height: var(--control-sm);
-}
-.step-icon {
-  position: absolute;
-  left: var(--card-inset);
-  top: var(--space-4);
-  width: var(--control-sm);
-  height: var(--control-sm);
-  padding: 0.35rem;
-  border-radius: var(--radius-control);
-  background: var(--tint);
-  color: var(--primary);
 }
 /* 结果放在选择器和按钮下方，共用整行，长错误不会挤窄模型名。 */
 .engine-check {
@@ -2008,17 +1994,14 @@ input[type="checkbox"]:enabled:active {
   padding-inline-end: 2rem;
   letter-spacing: -0.025em;
 }
+.settings-pane h3 {
+  letter-spacing: 0.02em;
+}
 .settings-tabs {
   background: var(--rail);
   overflow-y: auto;
 }
 @media (max-width: 46rem) {
-  .engine-step {
-    padding-left: var(--space-4);
-  }
-  .step-icon {
-    position: static;
-  }
   .settings-group {
     padding-inline: var(--space-3);
   }
@@ -2266,6 +2249,9 @@ input[type="checkbox"]:enabled:active {
   color: var(--ink-2);
   font-size: var(--text-micro);
 }
+.history-day span {
+  letter-spacing: 0.02em;
+}
 .history-list,
 .term-list {
   padding: 0;
@@ -2362,6 +2348,16 @@ input[type="checkbox"]:enabled:active {
   gap: var(--space-1);
   color: var(--ink-2);
 }
+.history-entry .row-actions,
+.term-row .row-actions {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease-out);
+}
+.history-entry:is(:hover, :focus-within) .row-actions,
+.term-row:is(:hover, :focus-within, [data-selected]) .row-actions,
+.row-actions[data-attention] {
+  opacity: 1;
+}
 .row-actions .action:is(:hover, :focus-visible) {
   background: var(--surface-solid);
   box-shadow: var(--control-edge);
@@ -2372,6 +2368,8 @@ input[type="checkbox"]:enabled:active {
   box-shadow: inset 0 0 0 var(--control-lg) var(--fill-selected);
 }
 .history-body > [data-words] {
+  max-width: 42em;
+  line-height: 1.7;
   border-radius: calc(var(--radius-control) / 2);
 }
 .history-body [data-collapsed] {
@@ -2540,6 +2538,7 @@ input[type="checkbox"]:enabled:active {
   font-size: var(--text-micro);
   color: var(--ink-2);
   font-weight: var(--weight-medium);
+  letter-spacing: 0.02em;
 }
 .term-header .source-label {
   padding-inline-start: 0.875rem;
@@ -2579,6 +2578,9 @@ input[type="checkbox"]:enabled:active {
   height: 0.375rem;
   border-radius: 50%;
   background: var(--fill-strong);
+}
+.term-source:not([data-learned])::before {
+  display: none;
 }
 .term-source[data-learned]::before {
   background: var(--primary);
@@ -2817,8 +2819,5 @@ input[type="checkbox"]:enabled:active {
     align-items: center;
     flex-wrap: wrap;
     padding-inline: 0;
-  }
-  .activity-slot {
-    display: none;
   }
 }

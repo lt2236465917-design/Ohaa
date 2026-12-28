@@ -336,9 +336,14 @@ p {
   cursor: default;
 }
 
-:is(.button, .icon-button, .link, .input, .select, .switch):focus-visible {
+:root[data-focus-mode="keyboard"] :is(.button, .icon-button, .link, .select, .switch):focus-visible,
+.input:focus-visible {
   outline: 2px solid var(--primary);
   outline-offset: 2px;
+}
+
+:root:not([data-focus-mode="keyboard"]) :is(.button, .icon-button, .link, .select, .switch):focus {
+  outline: none;
 }
 
 .input {

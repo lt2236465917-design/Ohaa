@@ -29,7 +29,7 @@ export function Bar({ state = "recording", hint, chip, className = "" }) {
           ) : null}
         </div>
       ) : null}
-      <div className="flex h-10 items-center gap-2 rounded-tile bg-bar-surface p-1.5 shadow-bar">
+      <div className="flex h-10 items-center gap-2 rounded-full bg-bar-surface p-1.5 shadow-bar">
         <span
           className="grid size-7 place-items-center rounded-full bg-bar-ghost text-bar-ink transition-[opacity,transform] duration-200 ease-out"
           style={{ opacity: recording ? 1 : 0, transform: recording ? "none" : "scale(0.6)" }}

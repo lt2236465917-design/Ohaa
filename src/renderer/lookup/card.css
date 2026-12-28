@@ -145,7 +145,7 @@ body[data-phase="hidden"] .card {
   margin: 0;
   overflow-y: auto;
   font-size: var(--text-heading);
-  line-height: 1.55;
+  line-height: 1.7;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

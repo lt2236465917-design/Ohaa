@@ -44,7 +44,7 @@ export function ThemeSwatches({ id, label, value, choices, onValueChange }) {
   }
 
   return (
-    <div id={id} role="radiogroup" aria-label={label} className="flex max-w-52 flex-wrap justify-end gap-2.5 p-1.5">
+    <div id={id} role="radiogroup" aria-label={label} className="flex max-w-56 flex-wrap justify-end gap-1 p-1.5">
       {choices.map((themeId, index) => {
         const checked = themeId === value;
         const name = t(`themes.${themeId}.name`);
@@ -63,19 +63,25 @@ export function ThemeSwatches({ id, label, value, choices, onValueChange }) {
             onClick={() => onValueChange(themeId)}
             onKeyDown={(event) => moveSelection(event, index)}
             className={cn(
-              "relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-full outline-hidden",
-              "hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-foreground",
-              "aria-checked:ring-2 aria-checked:ring-ring aria-checked:ring-offset-2 aria-checked:ring-offset-background",
+              "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-full p-1 outline-hidden",
+              "hover:scale-110 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-foreground",
               "motion-safe:transition-transform motion-reduce:hover:scale-100",
             )}
           >
-            <ThemeDot id={themeId} className="size-full" />
-            {checked && (
-              <span
-                aria-hidden="true"
-                className="pointer-events-none absolute size-1.5 rounded-full bg-white ring-1 ring-black/35"
-              />
-            )}
+            <span
+              className={cn(
+                "relative grid size-full place-items-center rounded-full",
+                checked && "ring-2 ring-ring ring-offset-2 ring-offset-background",
+              )}
+            >
+              <ThemeDot id={themeId} className="size-full" />
+              {checked && (
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute size-1.5 rounded-full bg-white ring-1 ring-black/35"
+                />
+              )}
+            </span>
           </button>
         );
       })}

@@ -15,7 +15,7 @@ export function CopyCommand({ command, copyLabel, copiedLabel }) {
         <button
           type="button"
           onClick={copy}
-          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-block bg-raised px-3 text-label font-medium text-ink shadow-inset-line transition-colors duration-150 hover:bg-canvas active:scale-[0.98]"
+          className="inline-flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-control bg-raised px-3 text-label font-medium text-ink shadow-inset-line transition-colors duration-150 hover:bg-canvas active:scale-[0.98]"
         >
           <Icon name={copied ? "check" : "copy"} className="size-4" />
           <span aria-live="polite">{copied ? copiedLabel : copyLabel}</span>

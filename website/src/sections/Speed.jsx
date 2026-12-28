@@ -74,7 +74,7 @@ const MARK = {
 function Hardware({ text }) {
   const { ref, stage } = useEnterOnce();
   return (
-    <section ref={ref} data-stage={stage} className="hardware overflow-clip rounded-panel border border-line">
+    <section ref={ref} data-stage={stage} className="hardware overflow-clip rounded-stage border border-line">
       <h3 className="sr-only">{text.label}</h3>
       {text.groups.map((group, row) => (
         <div key={group.id} className="grid border-line sm:grid-cols-[8rem_minmax(0,1fr)] [&+&]:border-t">
