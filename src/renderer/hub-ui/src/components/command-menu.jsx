@@ -15,11 +15,9 @@ import {
 } from "lucide-react";
 import { ThemeDot } from "@/components/theme-swatch";
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/overlay";
-import { changeMode } from "@/lib/engine-models";
 import { t } from "@/lib/i18n";
 import { attempt, problemText } from "@/lib/talk";
 import { PAGES } from "@/shell";
-import { modeName } from "../../../hub/engine/plaza-view.mjs";
 
 const SETTINGS_PANES = [
   ["general", "preferences.general"],
@@ -50,13 +48,16 @@ export function CommandMenu({
   say,
   onCopy,
 }) {
-  const modes = setup?.switchable && setup?.plaza?.ways ? Object.keys(setup.plaza.ways) : [];
+  const modes = setup?.switchable && setup?.plaza?.plans?.length ? ["cloud", "hybrid", "offline"] : [];
+  const chosen = setup?.plaza?.plans?.find((plan) => plan.active);
+  const selected = chosen?.id;
+  const planTitle = (id) => t(`plans.${id}.title`);
   const activeMode = setup?.plaza?.mode;
   const activeRoute = setup?.plaza?.ways?.[activeMode];
   const keyPlatform =
-    setup?.key?.vendor?.id ??
+    setup?.plaza?.platforms?.find((item) => item.keyEnv && item.id === setup?.key?.vendor?.id)?.id ??
     activeRoute?.needs?.find((need) => need.kind === "key")?.platform ??
-    activeRoute?.hops?.find((hop) => hop.platform !== "local")?.platform;
+    activeRoute?.hops?.find((hop) => hop.platform !== "local" && !hop.onDevice)?.platform;
   const settingsTerms = {
     general: [
       "preferences.language",
@@ -174,19 +175,6 @@ export function CommandMenu({
                   {t("preferences.permissions")} · {t("permissions.microphone")}
                 </span>
               </Command.Item>
-              {setup?.plaza?.platforms?.some((item) => item.id === "custom") && (
-                <Command.Item
-                  value={t("plaza.custom.name")}
-                  keywords={t("command.customKeywords").split(" ")}
-                  onSelect={() => closeAndRun(() => onEngine({ section: "voice", keys: true, platform: "custom" }))}
-                  className="command-item"
-                >
-                  <Sliders className="size-4 text-muted-foreground" aria-hidden="true" />
-                  <span>
-                    {t("hub.models")} · {t("plaza.custom.name")}
-                  </span>
-                </Command.Item>
-              )}
               {setup?.plaza && (
                 <Command.Item
                   value={`${t("plaza.keys.title")} ${t("command.keysKeywords")}`}
@@ -206,24 +194,27 @@ export function CommandMenu({
                 {modes.map((id) => (
                   <Command.Item
                     key={`mode-${id}`}
-                    value={modeName(id)}
+                    value={planTitle(id)}
                     keywords={[
                       t("command.groups.modes"),
-                      t("command.switchMode", { mode: modeName(id) }),
-                      ...t(`command.modeKeywords.${id}`).split(" "),
+                      t("command.switchMode", { mode: planTitle(id) }),
+                      ...t(
+                        `command.modeKeywords.${{ cloud: "native", hybrid: "local", offline: "private" }[id]}`,
+                      ).split(" "),
                     ]}
                     onSelect={() =>
                       closeAndRun(() => {
-                        if (id !== activeMode) return changeMode(id, { refresh: refreshSetup, say });
+                        onEngine({
+                          section: "voice",
+                          plan: id,
+                        });
                       })
                     }
                     className="command-item"
                   >
                     <Sliders className="size-4 text-muted-foreground" aria-hidden="true" />
-                    <span className="flex-1">
-                      {id === activeMode ? modeName(id) : t("command.switchMode", { mode: modeName(id) })}
-                    </span>
-                    {activeMode === id ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
+                    <span className="flex-1">{planTitle(id)}</span>
+                    {selected === id ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
                   </Command.Item>
                 ))}
               </Command.Group>

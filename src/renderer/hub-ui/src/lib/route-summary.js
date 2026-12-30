@@ -8,7 +8,7 @@ export function routeSummary(hops, platforms = [], context = false) {
   const localAudio = hops.some((hop) => hop.role === "transcribe" && hop.platform === "local");
   const items = [];
   for (const hop of hops) {
-    if (hop.platform === "local") continue;
+    if (hop.platform === "local" || hop.onDevice) continue;
     const platform =
       hop.platform === "custom"
         ? t("plaza.custom.name")

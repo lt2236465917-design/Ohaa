@@ -96,7 +96,11 @@ async function check(io, value) {
   }
   const provider = findProvider(choice.provider);
   const from =
-    result.source === "env" ? msg("cli.model.fromEnv", { variable: provider.keyEnv }) : msg("cli.model.fromStored");
+    result.source === "none"
+      ? msg("minicpm.noKey")
+      : result.source === "env"
+        ? msg("cli.model.fromEnv", { variable: provider.keyEnv })
+        : msg("cli.model.fromStored");
   io.out(io.t("cli.model.usable", { model: describe(choice), from, seconds: (result.ms / 1000).toFixed(1) }));
   return 0;
 }

@@ -88,7 +88,7 @@ export function loadConfig(env) {
   // 路线要的每一家都要有 key（第一跳交给云端、润色交给另一家时是两家）
   const keys = {};
   for (const { id, keyEnv } of keyVendorsOf(route)) {
-    const key = env[keyEnv]?.trim();
+    const key = keyEnv === null ? "local" : env[keyEnv]?.trim();
     if (!key) throw new Error(`缺少环境变量 ${keyEnv}`);
     const keyProblem = apiKeyProblem(key);
     // 单独启动服务端是调试用的，报错照日志的习惯用英文

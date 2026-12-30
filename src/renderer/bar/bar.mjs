@@ -372,6 +372,7 @@ async function stop() {
     }
     if (session !== current || current.cancelled) return;
     const result = await voice.finish({
+      timeoutMs: current.config?.refineTimeoutMs,
       durationSeconds: recorded.durationSeconds,
       onOriginalReady: () => {
         if (current.originalTimer || current.feature.id !== "dictate") return;
@@ -544,7 +545,8 @@ let learnTimer = null;
 /** 问句在屏幕上留多久，没人理就当不要 */
 const LEARN_MS = 8_000;
 
-function dismissLearn() {
+function dismissLearn(accepted = false) {
+  if (!accepted && typeof offered === "string") window.ohaa.resolveTerm(offered, false).catch(() => {});
   offered = null;
   clearTimeout(learnTimer);
   learnTimer = null;
@@ -552,14 +554,18 @@ function dismissLearn() {
 
 function acceptLearn() {
   const term = offered;
-  dismissLearn();
+  dismissLearn(true);
   ui.show(View.HIDDEN);
   if (!term) return;
-  const save =
-    typeof term === "string" ? window.ohaa.addTerm(term, "end") : window.ohaa.confirmAlias(term.from, term.to);
-  save.catch(() => {
-    if (!session && !offered && !recovery) ui.show(View.ERROR, t("vocabulary.aliases.saveFailed"));
-  });
+  const word = typeof term === "string";
+  const save = word ? window.ohaa.resolveTerm(term, true) : window.ohaa.confirmAlias(term.from, term.to);
+  const failed = () => {
+    if (!session && !offered && !recovery)
+      ui.show(View.ERROR, t(word ? "bar.learnFailed" : "vocabulary.aliases.saveFailed"));
+  };
+  save.then((saved) => {
+    if (word && !saved) failed();
+  }, failed);
 }
 
 window.ohaa.onVocabOffer((term) => {

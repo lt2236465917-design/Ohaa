@@ -31,8 +31,12 @@ class OpenAIError extends Error {
  * @param {{ apiKey: string, model: string, fetch?: typeof fetch }} options fetch 在测试时换成假的
  */
 export function createClient({ apiKey, model, fetch = globalThis.fetch }) {
+  return createAudioClient({ apiKey, model, fetch, endpoint: ENDPOINT, name: "OpenAI", price: costOf });
+}
+
+export function createAudioClient({ apiKey, model, fetch, endpoint, name, price, cleanText = (text) => text }) {
   async function complete(body, signal) {
-    const response = await fetch(ENDPOINT, {
+    const response = await fetch(endpoint, {
       method: "POST",
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       body: JSON.stringify({ model, modalities: ["text"], ...body }),
@@ -61,14 +65,14 @@ export function createClient({ apiKey, model, fetch = globalThis.fetch }) {
         },
         signal,
       );
-      return { usage: usageOf(payload, model) };
+      return { usage: usageOf(payload, model, price) };
     },
 
     /**
      * @returns {Promise<{ text: string | null, problem: object | null, usage: object }>} 模型的原文（收尾交给调用方）、
      *   用不了的原因、这一次的用量。用不了的回话（被截断、被拒绝）也收了钱，所以不在这里抛错，由调用方记完账再报错
      */
-    async generate({ audio, mimeType, systemPrompt, reminder, signal }) {
+    async generate({ audio, mimeType, systemPrompt, reminder, signal, assistantPrefix }) {
       const payload = await complete(
         {
           messages: [
@@ -80,6 +84,7 @@ export function createClient({ apiKey, model, fetch = globalThis.fetch }) {
                 { type: "text", text: reminder },
               ],
             },
+            ...(assistantPrefix ? [{ role: "assistant", content: assistantPrefix }] : []),
           ],
         },
         signal,
@@ -87,11 +92,15 @@ export function createClient({ apiKey, model, fetch = globalThis.fetch }) {
       const choice = payload?.choices?.[0];
       // 被截断或被拦下的半截文字不能当成品贴出去
       const problem = choice?.message?.refusal
-        ? msg("model.blocked", { provider: "OpenAI", reason: quote(choice.message.refusal) })
+        ? msg("model.blocked", { provider: name, reason: quote(choice.message.refusal) })
         : choice?.finish_reason !== "stop"
-          ? msg("model.unfinished", { provider: "OpenAI", reason: String(choice?.finish_reason) })
+          ? msg("model.unfinished", { provider: name, reason: String(choice?.finish_reason) })
           : null;
-      return { text: problem ? null : choice.message.content, problem, usage: usageOf(payload, model) };
+      return {
+        text: problem ? null : cleanText(choice.message.content),
+        problem,
+        usage: usageOf(payload, model, price),
+      };
     },
   };
 }
@@ -100,7 +109,7 @@ export function createClient({ apiKey, model, fetch = globalThis.fetch }) {
  * 回话里的用量 → 记账用的样子。字段对着实测的回话写的：prompt_tokens 含音频和命中缓存的，
  * completion_tokens 含思考的和音频的；没有的项是 0。按回话报的型号算钱，没报就按请求的。
  */
-function usageOf(payload, model) {
+function usageOf(payload, model, price) {
   const usage = payload?.usage ?? {};
   const input = usage.prompt_tokens ?? 0;
   const output = usage.completion_tokens ?? 0;
@@ -114,7 +123,7 @@ function usageOf(payload, model) {
     cachedTokens: usage.prompt_tokens_details?.cached_tokens ?? 0,
     outputTokens: output,
     thinkingTokens: usage.completion_tokens_details?.reasoning_tokens ?? 0,
-    costUsd: costOf(billed, { text: input - audio, audio, textOutput: output - audioOutput, audioOutput }),
+    costUsd: price(billed, { text: input - audio, audio, textOutput: output - audioOutput, audioOutput }),
   };
 }
 

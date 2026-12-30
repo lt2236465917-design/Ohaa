@@ -121,10 +121,13 @@ export async function chooseProvider(io) {
     lines.push(`  ${group.title}`);
     for (const { vendor } of options.filter(({ mode }) => mode === group.mode)) {
       const number = options.findIndex((option) => option.vendor === vendor) + 1;
-      const note = t(keySource(io, vendor) ? "cli.model.optionWithKey" : "cli.model.option", {
-        model: vendor.defaultModel,
-      });
-      lines.push(`    ${number}  ${vendor.name.padEnd(9)}${note}`);
+      const note =
+        vendor.keyEnv === null
+          ? t("minicpm.noKey")
+          : t(keySource(io, vendor) ? "cli.model.optionWithKey" : "cli.model.option", {
+              model: vendor.defaultModel,
+            });
+      lines.push(`    ${number}  ${vendor.name.padEnd(Math.max(9, vendor.name.length + 1))}${note}`);
     }
   }
   lines.push(

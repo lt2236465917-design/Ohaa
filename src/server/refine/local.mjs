@@ -1,7 +1,8 @@
 import { msg, problemOf } from "../../i18n/index.mjs";
 import { findModel } from "../../models/catalog.mjs";
 import { applyAliases } from "../../vocabulary/aliases.mjs";
-import { recognizeCandidates, vocabularyEcho } from "../asr/candidates.mjs";
+import { GUARDED_RETRY, recognizeCandidates, vocabularyEcho } from "../asr/candidates.mjs";
+import { fillMention, lostDistinctName, polishVocabulary, preservesPronunciation } from "../asr/name-evidence.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
 import { createSpeechStream, toSpeech } from "../audio/transcode.mjs";
 import { ModelError } from "../providers/errors.mjs";
@@ -130,7 +131,8 @@ export function createLocalRefiner({
       const startedAt = performance.now();
       // 混合模式单换本机模型时不会重建润色器，按当次的模型核对词表限制并记账。
       const modelId = model ? (transcriber.modelId ?? model) : null;
-      const support = findModel(modelId)?.vocabulary;
+      // An isolated evaluation engine can supply the same limits without entering the app catalog.
+      const support = transcriber.vocabularySupport ?? findModel(modelId)?.vocabulary;
       let samples;
       try {
         samples = (await stream?.read(audio)) ?? (await decode(audio, mimeType));
@@ -162,7 +164,7 @@ export function createLocalRefiner({
         throw failed(problem, error);
       }
       const transcribedAt = performance.now();
-      if (modelId) record(audioId, Math.round(transcribedAt - decodedAt), modelId);
+      if (modelId) record(audioId, Math.round(transcribedAt - decodedAt), transcriber.actualModelId ?? modelId);
       const { text: transcript, diagnostic, reason, recovery } = recognition;
       if (diagnostic) log.info("local_candidate_review", { audio_id: audioId, ...diagnostic });
       signal?.throwIfAborted();
@@ -190,22 +192,59 @@ export function createLocalRefiner({
         onTranscript(text);
         if (process.env.OHAA_CAPTURE_DIAGNOSTICS === "1") diagnosticText = text;
       }
-      // 仅本机听写、无需参考窗口且任务能确认原样交付时省下一次请求。翻译始终走所选服务。
+      // 无屏幕参考时，独立核对后已经只剩一个拼写明确的英文名，无须再付费让模型二次猜测。
+      const pronunciation = recognition.pronunciation;
+      const singleName = recognition.verifiedName && /^[A-Z][a-zA-Z]{3,23}[。.]?$/.test(transcript);
       const literal =
         modelId &&
         task.id === "dictate" &&
+        !pronunciation &&
         !task.contextTerms &&
-        task.polish?.literal?.(transcript, vocabulary, diagnostic);
-      const refined = literal
+        (singleName || task.polish?.literal?.(transcript, vocabulary, diagnostic));
+      // 无词表复听推翻的拼法不能再作为优先写法交给润色模型。只影响这一次，不改词典。
+      const rejected = recognition.rejectedName?.toLowerCase();
+      const protectNames = modelId && task.id === "dictate" && retry === GUARDED_RETRY;
+      const polishTerms = protectNames
+        ? polishVocabulary(transcript, vocabulary, rejected, pronunciation)
+        : rejected
+          ? vocabulary.filter((term) => term.toLowerCase() !== rejected)
+          : vocabulary;
+      const comparison = pronunciation?.index != null;
+      let refined = literal
         ? task.polish.finish(transcript, transcript)
-        : await polisher.polish(transcript, {
+        : await polisher.polish(comparison ? pronunciation.token : transcript, {
             task,
             signal,
             audioId,
-            vocabulary,
+            vocabulary: polishTerms,
+            ...(pronunciation && { pronunciation }),
             ...(deadline == null ? {} : { deadline }),
           });
       signal?.throwIfAborted();
+      // 对比句只把读音一致的单词放回原位置，其他文字、数字和另一处专名都不交给模型改写。
+      const lostPronunciation = pronunciation && !preservesPronunciation(refined.text, pronunciation);
+      if (comparison && !lostPronunciation) {
+        refined = task.polish.finish(fillMention(transcript, pronunciation, refined.text), transcript, vocabulary);
+      }
+      // 专名复听得到的短音译有时被整理成空白。普通空白、语气词仍沿用原来的恢复流程。
+      const droppedName =
+        rejected &&
+        !refined.text &&
+        refined.recovery &&
+        /^\p{Script=Han}{2,4}[。.]?$/u.test(transcript) &&
+        !/^(?:[嗯呃额啊哦唔哎]+|那个|这个|然后|就是)[。.]?$/u.test(transcript);
+      const changed = modelId && task.id === "dictate" && !literal && refined.text !== transcript;
+      const terms = changed && asrTerms(vocabulary, task);
+      if (
+        lostPronunciation ||
+        (changed &&
+          guardEcho &&
+          (droppedName ||
+            vocabularyEcho(samples, refined.text, terms, support) ||
+            (protectNames && lostDistinctName(transcript, refined.text, terms))))
+      ) {
+        refined = task.transcribe.finish(transcript);
+      }
       // 只记长度和耗时：原文和成品都是用户说的话
       log.info("local_refined", {
         audio_id: audioId,

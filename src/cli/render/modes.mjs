@@ -35,12 +35,14 @@ export function renderModes({ routes, current }, { color, t }) {
   const c = paint(color);
   const ids = Object.keys(routes);
   const idWidth = Math.max(...ids.map((id) => id.length)) + 3;
-  const labelWidth = Math.max(...ids.map((id) => displayWidth(t(`modes.${id}`)))) + 3;
+  const label = (id) =>
+    id === "native" && routes[id].model.provider === "minicpm-o" ? t("providers.minicpm-o.name") : t(`modes.${id}`);
+  const labelWidth = Math.max(...ids.map((id) => displayWidth(label(id)))) + 3;
   const lines = [t("cli.modes.title"), ""];
   for (const id of ids) {
     const mark = id === current ? c.green("●") : " ";
     lines.push(
-      `${INDENT}${mark} ${c.bold(padEnd(id, idWidth))}${padEnd(t(`modes.${id}`), labelWidth)}${t.text(routeTitle(routes[id]))}`,
+      `${INDENT}${mark} ${c.bold(padEnd(id, idWidth))}${padEnd(label(id), labelWidth)}${t.text(routeTitle(routes[id]))}`,
     );
   }
   const others = ids.filter((id) => id !== current);
@@ -131,6 +133,7 @@ function stateText(model, t, c) {
 
 /** 一家的 key 在哪，写成什么 */
 const keyText = (t, vendor, where) => {
+  if (where === "none") return t("minicpm.noKey");
   if (where === "stored") return t("cli.models.keyStored");
   if (where === "env") return t("cli.models.keyEnv", { variable: vendor.keyEnv });
   return t("cli.models.noKey");

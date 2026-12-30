@@ -1,9 +1,15 @@
 import { LocalizedError, msg } from "../../i18n/index.mjs";
+import { isOmniPair, OMNI_AUDIO } from "../../models/minicpm.mjs";
 import { fitTerms, PROMPT_VOCABULARY } from "../../vocabulary/support.mjs";
+import { activity } from "../asr/candidates.mjs";
+import { localSpellings } from "../asr/name-evidence.mjs";
+import { decodeWav } from "../audio/pcm.mjs";
 import { toWav } from "../audio/transcode.mjs";
+import { warmMiniCPMAudio } from "../minicpm.mjs";
 import { toModelError } from "../providers/errors.mjs";
 import { findProvider } from "../providers/index.mjs";
 import { createMeter } from "./meter.mjs";
+import { createOmniEditor } from "./omni-editor.mjs";
 
 // 直出：录音直接交给收音频的大模型，一次请求出成品。让模型做什么（提示词、成品怎么收）由每次交进来的任务定
 // （../tasks，用它的 native 那一副），这里只管怎么交、怎么记账、出错怎么认。
@@ -50,6 +56,7 @@ export function createRefiner({
   log,
   transcode = toWav,
   onCall = () => {},
+  editor,
 }) {
   const described = (error) => toModelError(error, { provider, apiKey, classify });
   const withTimeout = (signal) => {
@@ -68,18 +75,20 @@ export function createRefiner({
     async warmUp() {
       try {
         await metered("check", null, () => client.ping({ signal: AbortSignal.timeout(timeoutMs) }));
+        await editor?.warmUp();
       } catch (error) {
         throw described(error);
       }
     },
 
     /**
-     * 用户开口说话了：让这一家先把要用的东西备好，说完整理时就用得上。现在只有 Gemini 有事做（建提示词缓存，
-     * 见 providers/gemini-cache.mjs），花的钱记一笔"缓存"。备不好只是这一次贵一点，记一条警告，从不往外抛。
+     * 用户开口时，本机音频模型可提前加载。Gemini 建提示词缓存（见 providers/gemini-cache.mjs），
+     * 花的钱记一笔"缓存"。备不好记一条警告，从不往外抛。
      * 缓存的是这个任务带着词典的那份提示词：和说完整理时用的是同一份
      * @param {{ task: object, vocabulary?: readonly string[] }} options 这一次的任务；用户词典，按先后
      */
     async prepare({ task, vocabulary = [] }) {
+      if (client.localDictation) return warmMiniCPMAudio();
       if (!client.prepare) return;
       try {
         await metered("cache", null, () => client.prepare({ systemPrompt: promptFor(task, vocabulary) }));
@@ -93,9 +102,10 @@ export function createRefiner({
      *   task：这一次的任务；audioId：这是哪一次听写，记账时用；vocabulary：用户词典，按先后（写进系统提示词）
      * @returns {Promise<{ text: string, source: string | null }>} 任务收好的成品；没有人声时 text 是空字符串
      */
-    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [] }) {
-      const systemPrompt = promptFor(task, vocabulary);
-      if (vocabulary.length > 0) {
+    async refine(audio, { task, mimeType, signal, audioId = null, vocabulary = [], onTranscript, deadline }) {
+      const local = client.localDictation && task.native.localSystem;
+      const systemPrompt = promptFor(task, local ? [] : vocabulary);
+      if (!local && vocabulary.length > 0) {
         const sent = fitTerms(vocabulary, PROMPT_VOCABULARY).length;
         log.info("vocabulary_fitted", { audio_id: audioId, hop: "native", sent, of: vocabulary.length });
       }
@@ -104,10 +114,18 @@ export function createRefiner({
         const input = audioTypes.includes(mimeType)
           ? { audio, mimeType }
           : await timed(log, () => transcode(audio, mimeType));
-        const generateOnce = async () => {
+        let prompt = systemPrompt;
+        if (local) {
+          const { samples, sampleRate } = decodeWav(input.audio);
+          if (!activity(samples) && samples.every((x) => Math.abs(x) < 0.01)) return task.native.finish("");
+          const seconds = samples.length / sampleRate;
+          if (seconds < 30) prompt = task.native.localSystem([], seconds);
+        }
+        const generateOnce = async (systemPrompt = prompt) => {
           const reply = await metered("dictation", audioId, () =>
             client.generate({
               ...input,
+              ...(local && { assistantPrefix: "听写结果：" }),
               systemPrompt,
               reminder: task.native.reminder,
               signal: withTimeout(signal),
@@ -118,6 +136,23 @@ export function createRefiner({
           return task.native.finish(reply.text ?? "");
         };
         const result = await generateClean(generateOnce, log);
+        if (local && vocabulary.length && result.text) {
+          const spelling = localSpellings(result.text, fitTerms(vocabulary, PROMPT_VOCABULARY));
+          let confirmation = "";
+          if (spelling.candidates.length) {
+            try {
+              const review = await generateOnce(task.native.localSystem(spelling.candidates));
+              confirmation = review.text;
+            } catch (error) {
+              signal?.throwIfAborted();
+              log.warn("local_spelling_skipped", { cause: described(error).kind });
+            }
+          }
+          result.text = spelling.apply(confirmation);
+        }
+        if (editor && local && task.id === "dictate" && result.text) {
+          result.text = await editor.edit(result.text, { task, signal, audioId, onTranscript, deadline });
+        }
         return task.formatNumbers && result.text
           ? { ...result, text: task.formatNumbers(result.text, vocabulary) }
           : result;
@@ -148,9 +183,11 @@ export async function createModelRefiner({ choice, apiKey, thinkingLevel, timeou
   const provider = findProvider(choice.provider);
   if (!provider) throw new LocalizedError(msg("key.unknownProvider", { id: choice.provider }));
   const adapter = await provider.load();
+  const paired = isOmniPair(choice);
   return createRefiner({
     provider,
-    client: adapter.createClient({ apiKey, model: choice.model, thinkingLevel, log }),
+    client: adapter.createClient({ apiKey, model: paired ? OMNI_AUDIO : choice.model, thinkingLevel, log }),
+    editor: paired ? await createOmniEditor({ timeoutMs, log, onCall }) : undefined,
     audioTypes: adapter.AUDIO_TYPES,
     classify: adapter.classifyError,
     apiKey,

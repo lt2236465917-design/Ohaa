@@ -4,10 +4,14 @@
 // 本地转写链路要的本地模型由这里装卸：下载好了的装进转写进程，换模型或改走原生链路时卸掉。
 // 设置成按需装载的（localModelMemory 不是 resident）开口时才装，空闲到点就释放，省下转写进程占的那一两 GB 内存。
 // 下载不归这里：下不下由用户点（models/library.mjs），没下载的就停在 missing，说清楚去哪下。
+import { dirname } from "node:path";
 import { LocalizedError, msg, problemOf } from "../i18n/index.mjs";
 import { findModel } from "../models/catalog.mjs";
-import { startTranscriber } from "../server/asr/start.mjs";
+import { isMLXASR, isMLXText } from "../models/mlx.mjs";
+import { fallbackASR, startTranscriber } from "../server/asr/start.mjs";
+import { miniCPMTimeout, releaseMLXEditors } from "../server/minicpm.mjs";
 import { createModeRefiner, describeRoute, keyVendorOf, usesLocalModel } from "../server/modes.mjs";
+import { canHandoff } from "../server/refine/polisher.mjs";
 import { startServer, WS_PATH } from "../server/server.mjs";
 
 /** 设置里的 localModelMemory 换成空闲多久释放（毫秒）："5m" 是五分钟；常驻（resident）是 null */
@@ -60,7 +64,7 @@ export async function startService({
         ? msg("key.noKeyServiceFor", { provider: missing.name, id: missing.id })
         : msg("key.noKeyService", { provider: keyVendorOf(route).name }),
     );
-  /** 通过了验证、正在用的那一个；没有 key 时是 null */
+  /** 正在用的那一个。混合听写可以在云端验证期间先用本机模型。 */
   let refiner = null;
   // 录音从按键这一刻就属于当时的路线。换服务或凭据后，旧音频不能交给新的接收方。
   let configuration = new AbortController();
@@ -99,15 +103,18 @@ export async function startService({
    * 让本地模型跟着路线走：要的是别的模型就换，不走本地转写就卸掉；没下载的停在 missing；上次没装上的再装一次。
    * 按需装载的不在这里装，停在 idle 等开口（loadOnDemand）
    */
-  function followRoute() {
+  function followRoute(retry = false) {
     // 第一跳交给云端时没有本地模型要装
     const wanted = usesLocalModel(route) ? route.transcriber : null;
-    if (wanted && !models.isInstalled(wanted)) {
-      releaseLocal();
-      if (local.state !== "missing" || local.model !== wanted) setLocal({ state: "missing", model: wanted });
+    const installed = wanted && models.isInstalled(wanted);
+    if (wanted && !installed && !fallbackASR(wanted, (id) => models.isInstalled(id), modelsDir && dirname(modelsDir))) {
+      if (local.state === "missing" && local.model === wanted) return;
+      if (loading) releaseLocal({ state: "missing", model: wanted });
+      else setLocal({ state: "missing", model: wanted });
       return;
     }
-    if (loading?.model === wanted && local.state !== "failed") return;
+    const retryPreferred = local.actual && installed && (retry || !loading?.hadPrimary);
+    if (loading?.model === wanted && local.state !== "failed" && !retryPreferred) return;
     if (releaseMs !== null && local.model === wanted && ["idle", "failed"].includes(local.state)) return;
     releaseLocal();
     if (!wanted) return;
@@ -134,10 +141,28 @@ export async function startService({
   }
 
   function loadLocal(model) {
-    const job = { model, transcriber: null, ready: null };
+    const job = {
+      model,
+      transcriber: null,
+      ready: null,
+      owner: new AbortController(),
+      hadPrimary: models.isInstalled(model),
+    };
     loading = job;
     setLocal({ state: "loading", model });
-    job.ready = startLocal({ modelId: model, modelsDir, log, acceleration });
+    job.ready = startLocal({
+      modelId: model,
+      modelsDir,
+      log,
+      acceleration,
+      ...(isMLXASR(model) && {
+        allowFallback: true,
+        signal: job.owner.signal,
+        onFallback(actual, backend) {
+          if (loading === job && job.transcriber) setLocal({ state: "ready", model, backend, actual });
+        },
+      }),
+    });
     job.ready.then(
       (transcriber) => {
         if (loading !== job) {
@@ -146,7 +171,13 @@ export async function startService({
           return;
         }
         job.transcriber = transcriber;
-        setLocal({ state: "ready", model, backend: transcriber.backend });
+        const actual = transcriber.actualModelId;
+        setLocal({
+          state: "ready",
+          model,
+          backend: transcriber.backend,
+          ...(actual && actual !== model && { actual }),
+        });
         restartIdleTimer();
       },
       (error) => {
@@ -160,10 +191,12 @@ export async function startService({
   /** 卸掉装着（或正在装）的模型，状态换成 next；什么都没装、也不在等开口时不动 */
   function releaseLocal(next = { state: "off" }) {
     clearTimeout(idleTimer);
-    if (!loading && local.state !== "idle") return;
-    loading?.transcriber?.dispose();
+    if (!loading && local.state === "off") return;
+    loading?.owner.abort();
+    const closing = loading?.transcriber?.dispose();
     loading = null;
     setLocal(next);
+    return closing;
   }
 
   /**
@@ -181,6 +214,9 @@ export async function startService({
   const transcriber = {
     get modelId() {
       return route.transcriber;
+    },
+    get actualModelId() {
+      return loading?.transcriber?.actualModelId ?? route.transcriber;
     },
     async transcribe(samples, options) {
       options?.signal?.throwIfAborted();
@@ -206,7 +242,7 @@ export async function startService({
     },
   };
 
-  const build = (nextRoute, apiKey, keys, localFirstHop = transcriber) =>
+  const build = (nextRoute, apiKey, keys, localFirstHop = transcriber, startup) =>
     createRefiner({
       route: nextRoute,
       apiKey,
@@ -216,6 +252,7 @@ export async function startService({
       onCall: onModelCall,
       aliases,
       asrPolicy,
+      ...(startup && { startup }),
     });
 
   followRoute();
@@ -264,7 +301,8 @@ export async function startService({
         busy++;
         clearTimeout(idleTimer);
         try {
-          return await refiner.refine(audio, options);
+          const limit = miniCPMTimeout(route);
+          return await refiner.refine(audio, limit ? { ...options, deadline: performance.now() + limit } : options);
         } finally {
           busy--;
           restartIdleTimer();
@@ -303,6 +341,15 @@ export async function startService({
 
     get ready() {
       return refiner !== null;
+    },
+
+    get canStartHybrid() {
+      return (
+        route.mode === "local" &&
+        usesLocalModel(route) &&
+        route.polish.vendor === "deepseek" &&
+        (isMLXASR(route.transcriber) || canHandoff(route.transcriber))
+      );
     },
 
     /** 正在走的路线 */
@@ -349,27 +396,37 @@ export async function startService({
      * 验证途中路线被换掉了（setRoute，当场换、不排队）：这一个是按旧路线装的，不装，回 stale，由 key 管理作废
      *
      * @param {string | null} apiKey 路线主的那家的 key（server/modes.mjs 的 keyVendorOf）；路线不用 key（数据隐私模式）时是 null
-     * @param {{ allowUnverified?: boolean, keys?: Record<string, string> }} [options]
+     * @param {{ allowUnverified?: boolean, keys?: Record<string, string>, startup?: object }} [options]
      *   allowUnverified：只是暂时够不着那一家的话照样启用。启动时、换路线后用存着的那把时用：它当初是验证过才存的，
      *   不该因为开机时没网、或者对方一时回了 503 就被判成不能用。
      *   keys：路线要两家时另一家的 key（第一跳交给云端、润色交给别家），按厂商 id
      * @returns {Promise<{ verified: boolean, stale?: true }>} verified 为 false 表示先用着、还没验证
      */
-    async useKey(apiKey, { allowUnverified = false, keys } = {}) {
+    async useKey(apiKey, { allowUnverified = false, keys, startup } = {}) {
       const at = ++keyAttempt;
-      const candidate = await build(route, apiKey, keys);
-      let verified = true;
-      try {
-        await candidate.warmUp();
-      } catch (error) {
-        if (!allowUnverified || error.kind !== "unavailable") throw error;
-        verified = false;
+      // 仅限已有的混合方案。先装好听写，再由密钥管理器在后台验证同一个实例。
+      const background = allowUnverified && Boolean(startup);
+      const candidate = await build(route, apiKey, keys, transcriber, background ? startup : null);
+      let verified = false;
+      if (!background) {
+        try {
+          await candidate.warmUp();
+          verified = true;
+        } catch (error) {
+          const localEditor =
+            route.mode === "local" &&
+            usesLocalModel(route) &&
+            route.polish.vendor === "minicpm" &&
+            isMLXText(route.polish.model);
+          if (!allowUnverified || (error.kind !== "unavailable" && !localEditor)) throw error;
+          if (localEditor) log.warn("editor_startup_fallback", { model: route.polish.model });
+        }
       }
       if (keyAttempt !== at) return { verified, stale: true };
       invalidate();
       refiner = candidate;
       missing = null;
-      return { verified };
+      return { verified, ...(background && { background: true }) };
     },
 
     /**
@@ -385,8 +442,10 @@ export async function startService({
       refiner = checked;
       missing = null;
       log.info("route_switched", { from: describeRoute(route), to: describeRoute(nextRoute) });
+      if (isMLXText(route.polish?.model) || isMLXASR(route.transcriber))
+        void releaseMLXEditors(nextRoute.polish?.model);
       route = nextRoute;
-      followRoute();
+      followRoute(true);
     },
 
     /**
@@ -404,8 +463,8 @@ export async function startService({
       }
       // 同一个、也好好的：不用动。上次没装上的话照样往下走，再装一次
       if (model === route.transcriber) {
-        if (local.state !== "failed") return;
-        if (releaseMs !== null) {
+        if (local.state !== "failed" && !local.actual) return;
+        if (releaseMs !== null && !local.actual) {
           loadOnDemand();
           return;
         }
@@ -413,7 +472,7 @@ export async function startService({
       log.info("transcriber_switched", { from: route.transcriber, to: model, retry: model === route.transcriber });
       invalidate();
       route = { ...route, transcriber: model };
-      followRoute();
+      followRoute(true);
     },
 
     /**
@@ -430,7 +489,8 @@ export async function startService({
       if (loading?.model === model && local.state === "failed") loadLocal(model);
       if (loading?.model === model) {
         transcriber = loading.transcriber ?? (await loading.ready);
-      } else {
+      }
+      if (!transcriber || (transcriber.actualModelId && transcriber.actualModelId !== model)) {
         const startedAt = performance.now();
         transcriber = await startLocal({ modelId: model, modelsDir, log, acceleration });
         loadMs = Math.round(performance.now() - startedAt);
@@ -441,6 +501,8 @@ export async function startService({
       try {
         const startedAt = performance.now();
         const { text } = await transcriber.transcribe(samples);
+        if (transcriber.actualModelId && transcriber.actualModelId !== model)
+          throw new LocalizedError(msg("plans.mlxFailed"));
         const transcribeMs = Math.round(performance.now() - startedAt);
         // 只记长度和耗时：转出来的是念的那句检查用的话，不是用户说的，但也没必要进日志
         log.info("transcriber_checked", {
@@ -452,7 +514,7 @@ export async function startService({
         });
         return { text, transcribeMs, loadMs, backend: transcriber.backend };
       } finally {
-        if (loadMs !== null) transcriber.dispose();
+        if (loadMs !== null) await transcriber.dispose();
         busy--;
         restartIdleTimer();
       }
@@ -482,7 +544,13 @@ export async function startService({
       const borrowed = usesLocalModel(route) && route.transcriber === tried.transcriber;
       const temporary =
         usesLocalModel(tried) && !borrowed
-          ? await startLocal({ modelId: tried.transcriber, modelsDir, log, acceleration })
+          ? await startLocal({
+              modelId: tried.transcriber,
+              modelsDir,
+              log,
+              acceleration,
+              ...(isMLXASR(tried.transcriber) && { allowFallback: true, signal }),
+            })
           : null;
       if (borrowed) {
         busy++;
@@ -504,7 +572,7 @@ export async function startService({
         signal.throwIfAborted();
         return result;
       } finally {
-        temporary?.dispose();
+        await temporary?.dispose();
         if (borrowed) {
           busy--;
           restartIdleTimer();
@@ -542,8 +610,7 @@ export async function startService({
     async close() {
       keyAttempt++;
       invalidate();
-      releaseLocal();
-      await server.close();
+      await Promise.all([releaseLocal(), server.close()]);
     },
   };
 }

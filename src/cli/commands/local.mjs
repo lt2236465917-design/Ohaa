@@ -184,6 +184,10 @@ async function remove(io, id, { yes }) {
   const status = await io.daemon.status();
   const { installed } = modelStatus(io, status, id);
   const store = createModelStore({ dir: io.paths.modelsDir });
+  if (store.isBorrowed(model)) {
+    io.err(io.t("plans.mlxBorrowed"));
+    return 1;
+  }
   const onDisk = installed ? downloadSize(model) : downloadSize(model) - store.missingBytes(model);
   if (onDisk === 0) {
     io.out(io.t("cli.local.notOnDisk", { model: model.name }));
@@ -205,7 +209,11 @@ async function remove(io, id, { yes }) {
     }
   }
   if (status === null) {
-    io.localModels({ source: settings.modelSource.value }).remove(id);
+    const result = io.localModels({ source: settings.modelSource.value }).remove(id);
+    if (result?.ok === false) {
+      io.err(io.t("common.sentence", { text: result.problem }));
+      return 1;
+    }
   } else {
     let result;
     try {
@@ -313,7 +321,11 @@ async function check(io, value, custom) {
   }
   const vendor = findChatVendor(route.polish.vendor);
   const from =
-    result.source === "env" ? msg("cli.model.fromEnv", { variable: vendor.keyEnv }) : msg("cli.model.fromStored");
+    result.source === "none"
+      ? msg("minicpm.noKey")
+      : result.source === "env"
+        ? msg("cli.model.fromEnv", { variable: vendor.keyEnv })
+        : msg("cli.model.fromStored");
   io.out(io.t("cli.model.usable", { model: title, from, seconds: (result.ms / 1000).toFixed(1) }));
   return 0;
 }

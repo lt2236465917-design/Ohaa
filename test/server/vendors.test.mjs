@@ -5,12 +5,13 @@ import { CHAT_VENDORS } from "../../src/server/chat/vendors.mjs";
 import { PROVIDERS } from "../../src/server/providers/index.mjs";
 import { findVendor, VENDORS } from "../../src/server/vendors.mjs";
 
-test("要给 key 的每一家：原生、润色、云端转写的都在，同一家只出现一次（百炼三个角色共用一把）", () => {
+test("登记的每一家：原生、润色、云端转写的都在，同一家只出现一次（百炼三个角色共用一把）", () => {
   const ids = VENDORS.map(({ id }) => id);
   assert.deepEqual(ids, [...new Set([...PROVIDERS, ...CHAT_VENDORS, ...CLOUD_TRANSCRIBERS].map(({ id }) => id))]);
   assert.equal(ids.filter((id) => id === "bailian").length, 1);
   for (const vendor of VENDORS) {
-    assert.ok(vendor.name && vendor.keyEnv, vendor.id);
+    if (["minicpm", "minicpm-o"].includes(vendor.id)) assert.equal(vendor.keyEnv, null);
+    else assert.ok(vendor.name && vendor.keyEnv, vendor.id);
   }
 });
 

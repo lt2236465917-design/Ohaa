@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   onInterrupt: (callback) => subscribe("bar:interrupt", callback),
   onNotice: (callback) => ipcRenderer.on("notice", (_event, message) => callback(message)),
   onVocabOffer: (callback) => ipcRenderer.on("vocab:offer", (_event, term) => callback(term)),
+  resolveTerm: (term, accept) => ipcRenderer.invoke("bar:resolve-term", term, accept),
   onBarControls: (callback) => ipcRenderer.on("bar:controls", (_event, enabled) => callback(enabled)),
   setBarVisible: (visible) => ipcRenderer.send("bar:set-visible", visible),
   captureBarInput: (regions) => ipcRenderer.send("bar:capture", regions),
@@ -131,6 +132,9 @@ contextBridge.exposeInMainWorld("ohaa", {
   setDockIcon: (on) => ipcRenderer.invoke("setup:set-dock-icon", on),
   // 本机模型：用户点了才下载；取消、删除（正在用的删不了）
   downloadModel: (id) => ipcRenderer.invoke("setup:download-model", id),
+  prepareMiniCPM: (id, combo) => ipcRenderer.invoke("setup:prepare-minicpm", id, combo),
+  cancelMiniCPM: () => ipcRenderer.invoke("setup:cancel-minicpm"),
+  removeMiniCPM: (id) => ipcRenderer.invoke("setup:remove-minicpm", id),
   cancelDownload: (id) => ipcRenderer.invoke("setup:cancel-download", id),
   deleteModel: (id) => ipcRenderer.invoke("setup:delete-model", id),
   // 检查本机模型：念一句交给它转，看能不能正常出字

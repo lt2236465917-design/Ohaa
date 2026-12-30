@@ -1,7 +1,12 @@
 const { contextBridge, ipcRenderer, webFrame } = require("electron");
 const { summarizeSetup } = require("../../src/app/setup-state.mjs");
 const { historyPage, historyFilter } = require("../../src/storage/history-filter.mjs");
-const { LOCAL_MODEL_MEMORY } = require("../../src/storage/settings.mjs");
+const { mapVoicePlans, voicePlansFor } = require("../../src/models/presets.mjs");
+const { downloadSize } = require("../../src/models/catalog.mjs");
+const { LOCAL_EDITORS, miniComponents } = require("../../src/models/minicpm.mjs");
+const { MLX_RECOGNIZERS } = require("../../src/models/mlx-models.mjs");
+const { hopsOf, needsOf } = require("../../src/app/model-plaza.mjs");
+const { LOCAL_MODEL_MEMORY, routeOf } = require("../../src/storage/settings.mjs");
 const { THEMES } = require("../../src/themes/index.mjs");
 const {
   mockHistory,
@@ -60,9 +65,45 @@ const state = {
   },
 };
 
-// OHAA_UI_BLOCKED_PRESET=1：模拟"当前方案在用、但缺云端 key"的状态，验证方案弹窗不会拿"使用中"盖住补救入口
-if (process.env.OHAA_UI_BLOCKED_PRESET === "1") {
-  state.setup.plaza.presets[0].needs = [{ kind: "key", platform: "gemini" }];
+state.setup.plaza.device = {
+  available: true,
+  mlxAvailable: true,
+  models: LOCAL_EDITORS.map((model) => ({
+    id: model.id,
+    name: model.name,
+    installed: false,
+    bytes: downloadSize(model),
+  })),
+};
+state.setup.plaza.shelves.transcribe
+  .find((g) => g.kind === "local")
+  .items.push(
+    ...MLX_RECOGNIZERS.map((model) => ({
+      choice: model.id,
+      name: model.name,
+      bytes: downloadSize(model),
+      installed: false,
+      download: null,
+      partial: 0,
+    })),
+  );
+
+function describePlans(plaza) {
+  const keys = Object.fromEntries(plaza.platforms.map((p) => [p.id, p.key]));
+  const status = Object.fromEntries(
+    plaza.shelves.transcribe.find((g) => g.kind === "local").items.map((item) => [item.choice, item]),
+  );
+  return mapVoicePlans(voicePlansFor("apple-silicon"), (plan) => {
+    const fields = { customUrl: "", customParams: "", thinking: "off", ...plan.settings };
+    const route = routeOf(
+      Object.fromEntries(Object.entries(fields).map(([key, value]) => [key, { value }])),
+      plan.mode,
+    );
+    const active =
+      plan.mode === plaza.mode &&
+      Object.entries(plan.settings).every(([key, value]) => plaza.chosen[key === "model" ? "native" : key] === value);
+    return { ...plan, active, hops: hopsOf(route), needs: needsOf(route, { keys, status }) };
+  });
 }
 
 const noop = () => {};
@@ -91,20 +132,28 @@ function syncMode() {
     : { state: "ready" };
   setup.summary = summarizeSetup(setup);
   setup.translate.problem = plaza.mode === "private" ? { key: "preferences.privateTranslate" } : null;
-  for (const preset of plaza.presets) preset.active = preset.mode === plaza.mode;
 }
 
 function finishDownload(id) {
   const file = localFile(id);
   if (!file) return;
   Object.assign(file, { installed: true, download: null, partial: 0, problem: null });
-  const { ways, presets } = state.setup.plaza;
-  for (const route of [...Object.values(ways), ...presets]) {
+  const { ways } = state.setup.plaza;
+  for (const route of Object.values(ways)) {
     route.needs = route.needs.filter((need) => need.kind !== "download" || need.model !== id);
   }
   syncMode();
 }
 
+if (process.env.OHAA_UI_BLOCKED_PRESET === "1") {
+  // The active cloud plan has no key. A preview must not switch the live route.
+  const { plaza } = state.setup;
+  plaza.platforms.find((p) => p.id === "bailian").key = null;
+  const cloud = describePlans(plaza).find((plan) => plan.id === "cloud");
+  plaza.chosen.native = cloud.settings.model;
+  plaza.ways.native = { ...cloud, active: true };
+  syncMode();
+}
 if (profile === "empty") {
   state.terms = [];
   state.setup.plaza.mode = "private";
@@ -114,7 +163,6 @@ if (profile === "blocked") {
   const { plaza } = state.setup;
   plaza.platforms.find((entry) => entry.id === "gemini").key = null;
   plaza.ways.native.needs = [{ kind: "key", platform: "gemini" }];
-  plaza.presets[0].needs = [...plaza.ways.native.needs];
   syncMode();
 }
 
@@ -170,7 +218,10 @@ contextBridge.exposeInMainWorld("ohaa", {
   copyLatestDictation: async () => Boolean(records.length),
   insights: async () => mockInsights(),
   usageReport: async () => mockUsageReport(),
-  getSetup: async () => JSON.parse(JSON.stringify(state.setup)),
+  getSetup: async () => {
+    state.setup.plaza.plans = describePlans(state.setup.plaza);
+    return JSON.parse(JSON.stringify(state.setup));
+  },
   listHistory: async (filter) => listHistory(filter),
   historyPage: async (filter) => {
     if (profile === "retry" && pages++ === 0) return { ok: false, problem: "历史暂时不可用" };
@@ -257,8 +308,12 @@ contextBridge.exposeInMainWorld("ohaa", {
     }
     return added;
   },
-  setMode: async (mode) => {
-    state.setup.plaza.mode = mode;
+  setMode: async (mode, changes = {}) => {
+    const { plaza } = state.setup;
+    plaza.mode = mode;
+    for (const [key, value] of Object.entries(changes)) plaza.chosen[key === "model" ? "native" : key] = value;
+    const selected = describePlans(plaza).find((p) => p.active);
+    if (selected) plaza.ways[mode] = { ...selected, problem: null };
     syncMode();
     return {};
   },
@@ -272,7 +327,29 @@ contextBridge.exposeInMainWorld("ohaa", {
     return { ok: true };
   },
   checkTranscriber: async () => ({ ok: true }),
-  checkLookup: async () => ({ ok: true }),
+  checkLookup: async () => {
+    if (profile === "journey") await delay(350);
+    return { ok: true };
+  },
+  prepareMiniCPM: async (id, combo) => {
+    const { plaza } = state.setup;
+    const files = miniComponents(id).map((part) => plaza.device.models.find((m) => m.id === part));
+    if (!files.every(Boolean)) return { ok: false };
+    if (combo) {
+      const editor = describePlans(plaza)
+        .find((p) => p.id === "offline")
+        .editors.find((item) => item.device === id);
+      if (!editor) return { ok: false };
+      finishDownload(editor.settings.transcriber);
+    }
+    for (const file of files) file.installed = true;
+    return { ok: true };
+  },
+  cancelMiniCPM: noop,
+  removeMiniCPM: async (id) => {
+    state.setup.plaza.device.models.find((m) => m.id === id).installed = false;
+    return { ok: true };
+  },
   downloadModel: async (id) => {
     finishDownload(id);
     return { ok: true };

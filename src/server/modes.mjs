@@ -1,11 +1,13 @@
 import { LocalizedError, msg } from "../i18n/index.mjs";
-import { ECHO_ONLY_RETRY } from "./asr/candidates.mjs";
+import { isMLXText } from "../models/mlx.mjs";
+import { ECHO_ONLY_RETRY, GUARDED_RETRY } from "./asr/candidates.mjs";
 import { createCloudTranscriber } from "./asr/cloud/transcriber.mjs";
 import { cloudTranscriberOf, findCloudTranscriber } from "./asr/cloud/vendors.mjs";
 import { findChatVendor, formatChatChoice } from "./chat/vendors.mjs";
+import { miniCPMTimeout } from "./minicpm.mjs";
 import { findProvider, formatModelChoice } from "./providers/index.mjs";
 import { createLocalRefiner } from "./refine/local.mjs";
-import { createChatPolisher } from "./refine/polisher.mjs";
+import { createChatPolisher, withLocalHandoff } from "./refine/polisher.mjs";
 import { createModelRefiner } from "./refine/refiner.mjs";
 
 // 识别的三种模式，用户在设置里选一种（mode）。三种平级，谁也不是谁的退路：
@@ -37,8 +39,10 @@ import { createModelRefiner } from "./refine/refiner.mjs";
 /** 设置里没写时润色交给谁 */
 export const DEFAULT_POLISH = "deepseek";
 
-const retryMode = () => {
+const retryMode = (policy) => {
+  if (policy?.retry != null) return policy.retry;
   const value = process.env.OHAA_ASR_RETRY;
+  if (value === undefined && policy?.guardEcho) return GUARDED_RETRY;
   return value === ECHO_ONLY_RETRY ? ECHO_ONLY_RETRY : value === "1";
 };
 
@@ -55,6 +59,7 @@ export const MODES = Object.freeze([
         choice: route.model,
         apiKey: keys[route.model.provider],
         thinkingLevel: route.thinkingLevel,
+        timeoutMs: miniCPMTimeout(route),
         log,
         onCall,
       }),
@@ -68,14 +73,16 @@ export const MODES = Object.freeze([
       return cloud && cloud.vendor !== polish.id ? [findCloudTranscriber(cloud.vendor), polish] : [polish];
     },
     describe: (route) => `${route.transcriber} → ${formatChatChoice(route.polish)}`,
-    async create({ route, keys, transcriber, log, onCall, decode, fetch, aliases, asrPolicy }) {
+    async create({ route, keys, transcriber, log, onCall, decode, fetch, aliases, asrPolicy, startup }) {
       const cloud = cloudTranscriberOf(route.transcriber);
       if (!cloud && !transcriber) throw new Error(`本地转写链路要先装好转写器（${route.transcriber}）`);
       const firstHop = cloud
         ? await createCloudTranscriber({ choice: cloud, apiKey: keys[cloud.vendor], log, onCall, fetch })
         : transcriber;
+      const localModel = route.polish.vendor === "minicpm" && isMLXText(route.polish.model) ? route.polish.model : null;
       const polisher = await createChatPolisher({
         choice: route.polish,
+        timeoutMs: miniCPMTimeout(route),
         customUrl: route.customUrl,
         customParams: route.customParams,
         apiKey: keys[route.polish.vendor],
@@ -85,12 +92,21 @@ export const MODES = Object.freeze([
       });
       const refiner = createLocalRefiner({
         transcriber: firstHop,
-        polisher,
+        polisher:
+          !cloud && (route.polish.vendor === "deepseek" || localModel)
+            ? withLocalHandoff(polisher, {
+                log,
+                onCall,
+                startup,
+                getTranscriber: () => firstHop.modelId ?? route.transcriber,
+                localModel,
+              })
+            : polisher,
         log,
         // 云端转写自己记账，本机转写这一笔由 local.mjs 记
         model: cloud ? null : route.transcriber,
         guardEcho: !cloud && asrPolicy?.guardEcho,
-        retry: !cloud && (asrPolicy?.retry ?? retryMode()),
+        retry: !cloud && retryMode(asrPolicy),
         dynamic: !cloud && (asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1"),
         aliases: cloud ? undefined : aliases,
         onCall,
@@ -124,7 +140,7 @@ export const MODES = Object.freeze([
         log,
         model: route.transcriber,
         guardEcho: asrPolicy?.guardEcho,
-        retry: asrPolicy?.retry ?? retryMode(),
+        retry: retryMode(asrPolicy),
         dynamic: asrPolicy?.dynamic ?? process.env.OHAA_ASR_DYNAMIC_VOCAB === "1",
         aliases,
         onCall,

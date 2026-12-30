@@ -5,11 +5,15 @@
 //       node scripts/build/build-native.mjs --windows     Windows 的（native/windows → build/key-helper.exe），在 Mac 上交叉编译
 import { resolve } from "node:path";
 import { buildHelper, helperPaths } from "../../src/cli/native-helper.mjs";
+import { buildMiniCPM } from "./minicpm.mjs";
 
 const packageDir = resolve(import.meta.dirname, "../..");
 const platform = process.argv.includes("--windows") ? "win32" : process.platform;
 try {
   buildHelper(packageDir, { platform, universal: process.argv.includes("--universal") });
+  if (platform === "darwin" && process.argv.includes("--minicpm")) {
+    buildMiniCPM(packageDir, process.arch, resolve(packageDir, "build"));
+  }
 } catch (error) {
   console.error(error.message);
   process.exit(1);

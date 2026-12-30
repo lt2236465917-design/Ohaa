@@ -112,7 +112,7 @@ export function Vocabulary({ initial, say }) {
   // 也不应挡住独立的学习开关回执。选中数和批量操作仍只针对筛选结果。
   const rows = editing && !shown.includes(editing) ? [editing, ...shown] : shown;
   const first = data?.terms.length === 0 && !editing;
-  const leaves = data?.current?.hops?.some((hop) => hop.platform !== "local" && hop.kind !== null);
+  const leaves = data?.current?.hops?.some((hop) => hop.platform !== "local" && !hop.onDevice && hop.kind !== null);
   const localText = data ? t(`vocabulary.local.${leaves ? "cloud" : "device"}`) : "";
 
   async function add() {

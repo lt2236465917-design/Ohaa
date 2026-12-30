@@ -19,6 +19,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { packager } from "@electron/packager";
 import { ELECTRON_MIRROR } from "./electron-mirror.mjs";
+import { buildMiniCPM, MINICPM_METAL_LIBRARIES } from "./minicpm.mjs";
+import { skipMLXData, verifyMLX } from "./mlx.mjs";
 import { osxSignOptions, useCodesignRetry } from "./signing.mjs";
 import { trimMacLocales } from "./slim.mjs";
 import { APP_ENTRIES, MAC_APP_IGNORE, stageApp } from "./stage-app.mjs";
@@ -40,10 +42,19 @@ export async function packageMacApp({ packageDir, arch, out, signing, betaVersio
   // 临时目录建出来是 700，打包时原样成了 Contents/Resources/app 的权限：别的用户打不开 App。改成和别的目录一样的 755
   chmodSync(staging, 0o755);
   let bundleDir;
+  let mlxFiles;
   // 签 Developer ID 要向苹果要几百次时间戳，偶尔一次连不上整个包就失败：换成会重签的 codesign
   if (signing) useCodesignRetry();
   try {
-    stageApp(packageDir, staging, APP_ENTRIES, arch);
+    mlxFiles = stageApp(packageDir, staging, APP_ENTRIES, arch);
+    const osxSign = signing && osxSignOptions(signing.identity);
+    if (osxSign && mlxFiles.length) {
+      osxSign.ignore = skipMLXData;
+      osxSign.continueOnError = false;
+    }
+    // Only ship libraries produced by this build's SDK and ggml revision.
+    for (const file of MINICPM_METAL_LIBRARIES) rmSync(join(staging, "build", file), { force: true });
+    buildMiniCPM(packageDir, arch, join(staging, "build"));
     if (betaVersion) {
       const file = join(staging, "package.json");
       const manifest = readJson(file);
@@ -77,6 +88,12 @@ export async function packageMacApp({ packageDir, arch, out, signing, betaVersio
           const helpers = join(buildPath, "..", "..", "Helpers");
           mkdirSync(helpers, { recursive: true });
           renameSync(join(buildPath, "build", "key-helper"), join(helpers, "key-helper"));
+          renameSync(join(buildPath, "build", "minicpm-helper"), join(helpers, "minicpm-helper"));
+          // ggml looks up compiled kernels in the app's Resources directory.
+          for (const file of MINICPM_METAL_LIBRARIES) {
+            const path = join(buildPath, "build", file);
+            if (existsSync(path)) renameSync(path, join(buildPath, "..", file));
+          }
         },
       ],
       // 原版 Electron 刚解开、还没改名和签名时，把用不到的界面语言删掉（slim.mjs）；之后整个应用一起签
@@ -86,7 +103,7 @@ export async function packageMacApp({ packageDir, arch, out, signing, betaVersio
         // 不写 LSUIElement：程序坞里显示不显示由设置 dockIcon 管（默认显示，app/main.mjs 启动时按它藏）
         NSMicrophoneUsageDescription: "听写需要用麦克风录下你说的话。",
       },
-      ...(signing && { osxSign: osxSignOptions(signing.identity) }),
+      ...(signing && { osxSign }),
       // 公证要传到苹果那边排队，一般几分钟；交上去的是打好的应用，回来后钉上票据
       ...(signing?.notaryProfile && { osxNotarize: { keychainProfile: signing.notaryProfile } }),
     });
@@ -100,6 +117,7 @@ export async function packageMacApp({ packageDir, arch, out, signing, betaVersio
     // 这里签的是不带身份的本机签名：只能在这台机器上用，重新打包后系统会当成另一个应用，三项权限要重新给。
     run("codesign", ["--force", "--deep", "--sign", "-", appPath]);
   }
+  if (mlxFiles.length) verifyMLX(join(appPath, "Contents", "Resources", "app"), mlxFiles, Boolean(signing));
   run("codesign", ["--verify", "--deep", "--strict", appPath]);
   if (signing?.notaryProfile) {
     // 公证过、钉了票据的，系统的放行检查（Gatekeeper）离线也认

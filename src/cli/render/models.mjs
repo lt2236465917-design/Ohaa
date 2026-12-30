@@ -7,6 +7,7 @@ import { displayWidth, INDENT, padEnd, paint } from "./text.mjs";
 
 /** 一家的 key 在哪，写成什么 */
 const KEY_STATES = {
+  none: (t) => t("minicpm.noKey"),
   stored: (t) => t("cli.models.keyStored"),
   env: (t, provider) => t("cli.models.keyEnv", { variable: provider.keyEnv }),
 };

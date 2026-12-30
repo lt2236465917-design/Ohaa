@@ -285,7 +285,7 @@ test("问不到最新版本、问到的不像版本号、指定的版本不存�
   assertRefused(install({ env: { OHAA_VERSION: "../../etc" } }), /OHAA_VERSION doesn't look like a version/);
 });
 
-test("安装脚本里查的几家，和程序里登记的模型厂商是同一份", async () => {
+test("安装脚本的连通性检查覆盖程序里登记的云端语音模型厂商", async () => {
   const { PROVIDERS } = await import("../../src/server/providers/index.mjs");
   const listed = readFileSync(INSTALLER, "utf8")
     .match(/^MODEL_HOSTS=\((.*)\)$/m)[1]
@@ -293,7 +293,7 @@ test("安装脚本里查的几家，和程序里登记的模型厂商是同一�
   const names = listed.filter((_, index) => index % 2 === 0).map((quoted) => quoted.slice(1, -1));
   assert.deepEqual(
     names,
-    PROVIDERS.map(({ name }) => name),
+    PROVIDERS.filter(({ keyEnv }) => keyEnv !== null).map(({ name }) => name),
   );
 });
 

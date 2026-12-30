@@ -62,6 +62,9 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
     : summary?.degraded
       ? t.text(summary.degraded)
       : null;
+  const plan = plaza?.plans?.find((item) => item.active);
+  const mode = plan ? t(`plans.${plan.id}.title`) : modeName(plaza.mode);
+  const label = plan?.mlx ? `${mode} · ${t(`plans.tiers.${plan.tier}`)}` : mode;
   const models = way?.hops.map((hop) => hop.name).join(" → ");
   const status = ready ? (summary.degraded ? "manualPaste" : "ready") : needsFix ? "notReady" : "checking";
   const StatusIcon = needsFix ? CircleAlert : AudioLines;
@@ -104,7 +107,7 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
           onClick={() => onNavigate("models")}
         >
           <span className="min-w-0">
-            <span className="block text-sm font-medium">{modeName(plaza.mode)}</span>
+            <span className="block text-sm font-medium">{label}</span>
             {models ? (
               <span className="mt-0.5 block text-xs text-balance text-muted-foreground wrap-anywhere">{models}</span>
             ) : null}
@@ -112,6 +115,11 @@ export function DictationStatus({ setup, onNavigate, onSettings, onEngine, onFix
           <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
         </button>
       </div>
+      {ready && setup.key?.localFallback && (
+        <p role="status" className="mt-2 text-sm text-muted-foreground">
+          {t("setup.hybridFallback", { reason: t.text(setup.key.problem) })}
+        </p>
+      )}
       {issue && (
         <div className="setup-issue">
           <span className="min-w-0 flex-1">{issue}</span>

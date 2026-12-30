@@ -1,10 +1,10 @@
 import { execFile, spawn } from "node:child_process";
 
-/** 跑一条命令，交出标准输出。失败时抛出的错误上带着它在标准错误里说的（said） */
-export function run(command, args, { env } = {}) {
+/** 默认交出标准输出。写入文件的命令可以改收诊断信息。失败时错误上的 said 保留标准错误。 */
+export function run(command, args, { env, captureStderr = false } = {}) {
   return new Promise((resolve, reject) => {
     execFile(command, args, { encoding: "utf8", env, windowsHide: true }, (error, stdout, stderr) => {
-      if (!error) return resolve(stdout);
+      if (!error) return resolve(captureStderr ? stderr.trim() : stdout);
       error.said = stderr.trim() || error.message;
       reject(error);
     });

@@ -133,8 +133,10 @@ await fixture("journey", async ({ page, button, shot }) => {
   await search.fill("citrus");
   assert.equal(await terms.count(), 1);
   await page.keyboard.press("Control+2");
+  await button("划词翻译").click();
   await button("测试连接").first().click();
   await button("测试中").waitFor();
+  await button("语音输入").click();
   await page.locator(".mode-card").nth(1).click();
   await page.waitForTimeout(480);
   assert.equal(await button("测试通过").count(), 0);
@@ -178,7 +180,10 @@ await fixture("blocked", async ({ page, button, shot }) => {
   await page.getByText("听写尚未就绪").waitFor();
   await shot("home");
   await button("配置密钥").click();
-  await page.getByRole("dialog").locator('input[type="password"]').waitFor();
+  await page
+    .getByRole("dialog")
+    .getByLabel(/Gemini API 密钥$/)
+    .waitFor();
 });
 
 await fixture("retry", async ({ page, button }) => {

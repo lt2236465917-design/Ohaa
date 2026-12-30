@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { closeSync, existsSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, tmpdir, totalmem } from "node:os";
 import { basename, dirname, extname, join } from "node:path";
 import {
   app,
@@ -39,10 +39,13 @@ import { alsoLogTo, log } from "../log.mjs";
 import { chipOf, downloadSize, MODELS, makerOf, measuredOn, SOURCES, tagsOn } from "../models/catalog.mjs";
 import { sizeText } from "../models/describe.mjs";
 import { createLocalModels, freeBytesAt } from "../models/library.mjs";
-import { presetsFor } from "../models/presets.mjs";
+import { miniComponents } from "../models/minicpm.mjs";
+import { mapVoicePlans, voicePlansFor } from "../models/presets.mjs";
 import { createMove, settleMove } from "../move/index.mjs";
 import { CHAT_VENDORS, formatChatChoice } from "../server/chat/vendors.mjs";
-import { describeRoute, keyVendorOf, MODES, taskProblem, usesLocalModel } from "../server/modes.mjs";
+import { miniCPMTimeout, useMiniCPM } from "../server/minicpm.mjs";
+import { resolveMLXPython } from "../server/mlx/runtime.mjs";
+import { describeRoute, keyVendorOf, keyVendorsOf, MODES, taskProblem, usesLocalModel } from "../server/modes.mjs";
 import { formatModelChoice, PROVIDERS } from "../server/providers/index.mjs";
 import { OUTPUT_SCRIPTS } from "../server/tasks/dictate/index.mjs";
 import { screenReference } from "../server/tasks/dictate/window-context.mjs";
@@ -89,6 +92,7 @@ import { createCardWindow } from "./lookup/card-window.mjs";
 import { createLookup } from "./lookup/controller.mjs";
 import { createLookupEngine } from "./lookup/engine.mjs";
 import { createLookupSetup } from "./lookup/setup.mjs";
+import { createMiniCPM } from "./minicpm.mjs";
 import { describePlaza, loadPriceBook } from "./model-plaza.mjs";
 import { createModeSwitch } from "./modes.mjs";
 import { MOVE_TO, startMoveWindow } from "./move-window.mjs";
@@ -234,6 +238,11 @@ const LOOKUP_CUSTOM_KEY_ENV = "OHAA_LOOKUP_CUSTOM_API_KEY";
 const HOMEPAGE = "https://github.com/lt2236465917-design/Ohaa";
 /** 这台机器是哪类芯片：本地模型的实测按它挑（models/catalog.mjs 的 CHIPS） */
 const CHIP = chipOf();
+const VOICE_PLANS = voicePlansFor(
+  CHIP,
+  totalmem(),
+  CHIP === "apple-silicon" && Boolean(resolveMLXPython({ home: PATHS?.home })),
+);
 /** 主窗口的大小：1080×750，最小 840×620 */
 const HUB_SIZE = { width: 1080, height: 750, minWidth: 840, minHeight: 620 };
 /**
@@ -447,6 +456,25 @@ async function main() {
   if (!process.env.OHAA_E2E_OUT) await migrateLegacyData({ paths: PATHS, log });
   // 0.7.0 及以前 App 另存的那份 key 搬进 App 和命令行共用的文件
   adoptAppKeys({ paths: PATHS, log });
+  // Seed only a clean desktop profile. Old implicit Gemini users, CLI
+  // overrides and existing files must keep their original data destination.
+  if (
+    !LAUNCHED_BY_CLI &&
+    !EXTERNAL_SERVER_URL &&
+    !process.env.OHAA_E2E_OUT &&
+    !existsSync(PATHS.settingsFile) &&
+    !existsSync(PATHS.historyDb) &&
+    !existsSync(PATHS.modelsDir) &&
+    !existsSync(PATHS.vocabularyFile) &&
+    !Object.values(SETTINGS).some((setting) => setting.source === "env") &&
+    !VENDORS.some(({ id, keyEnv }) => keyEnv && (process.env[keyEnv] || existsSync(keyFile(PATHS, id))))
+  ) {
+    const hybrid = VOICE_PLANS.find(({ id }) => id === "hybrid");
+    saveSettings(PATHS.settingsFile, { mode: hybrid.mode, ...hybrid.settings });
+    SETTINGS = resolveSettings({ file: PATHS.settingsFile, env: process.env });
+    ROUTE = routeOf(SETTINGS);
+    PROVIDER = keyVendorOf(ROUTE);
+  }
 
   const startedAt = new Date().toISOString();
   const history = openHistory(PATHS.historyDb);
@@ -459,7 +487,7 @@ async function main() {
   const prices = await loadPriceBook();
   // 每家一把 key，各存一个文件。正在用的那家之外的也要在：ohaa key openai、model check 要用
   const keyStores = Object.fromEntries(
-    VENDORS.map(({ id }) => [
+    VENDORS.filter(({ keyEnv }) => keyEnv !== null).map(({ id }) => [
       id,
       createKeyStore({ file: keyFile(PATHS, id), oldFile: oldAppKeyFile(PATHS, id), safeStorage }),
     ]),
@@ -477,6 +505,18 @@ async function main() {
       localModelChanged();
     },
   });
+  const miniCPM = createMiniCPM({
+    dir: join(PATHS.modelsDir, "openbmb"),
+    binary:
+      process.platform === "darwin" && app.isPackaged
+        ? join(dirname(process.resourcesPath), "Helpers", "minicpm-helper")
+        : join(app.getAppPath(), "build", WINDOWS ? "minicpm-helper.exe" : "minicpm-helper"),
+    source: SETTINGS.modelSource.value,
+    log,
+    asr: localModels,
+    onChange: () => localModelChanged(),
+  });
+  useMiniCPM(miniCPM);
   /** 用户的词典：只存在本机。内置服务每次听写读一次（命令行改了文件也读得到），词典页增删改都经这里 */
   const vocabulary = openVocabulary(PATHS.vocabularyFile);
   const corrections = openCorrections(PATHS.correctionsFile, { vocabulary, defaultEnabled: BETA_VERSION !== null });
@@ -508,7 +548,7 @@ async function main() {
     }),
     version: APP_VERSION,
     beta: BETA_VERSION !== null,
-    manualOnly: () => (service?.route ?? ROUTE).mode === "private",
+    manualOnly: () => keyVendorsOf(service?.route ?? ROUTE).every(({ keyEnv }) => keyEnv === null),
     launch: launchUpdate,
     onChange: () => setupChanged(),
     log,
@@ -532,7 +572,7 @@ async function main() {
         // 录音时的预览只有本机识别能做；关着时服务端连排都不排。换了调 service.setLivePreview
         livePreview: SETTINGS.livePreview.value === "on",
         vocabulary: vocabulary.terms,
-        // 普通包不自动增加复听；无论是否复听，整串词典都不能显示成预览或进入下一跳。
+        // 正式版仅对有序词表复述和专名冲突做一次无词表复听。预览、翻译仍直接拦截复述。
         asrPolicy: { guardEcho: true, ...(BETA_VERSION ? { retry: "echo-only", dynamic: false } : {}) },
         aliases: () => {
           const { aliases, enabled } = aliasSettings();
@@ -819,10 +859,14 @@ async function main() {
   let helperHotkeyProblems = [];
   /** 小帮手截不截得住 esc 和点击（要辅助功能权限）。截不住时悬浮条不画那两个按钮 */
   let barControls = false;
+  let termOffer = null;
   const recovery = createTranscriptRecovery();
   function setBarControls(enabled) {
     barControls = enabled;
-    if (!enabled) recovery.clear();
+    if (!enabled) {
+      recovery.clear();
+      termOffer = null;
+    }
     tellBar("bar:controls", enabled);
   }
 
@@ -932,6 +976,7 @@ async function main() {
           lookup.close("secure_input");
           recovery.clear();
           vocabularyWatch.stop();
+          termOffer = null;
           aliasOffer = null;
           if (turn) {
             turn.context = false;
@@ -1265,6 +1310,7 @@ async function main() {
     }
     turn = null;
     recovery.clear();
+    termOffer = null;
     aliasOffer = null;
   }
   function interruptCapture(notifyBar = true) {
@@ -1304,6 +1350,7 @@ async function main() {
     });
     if (WINDOWS && !secureInput && !practiceTarget) helper.trackTarget?.(audioId);
     return {
+      refineTimeoutMs: miniCPMTimeout(service?.route ?? ROUTE),
       translateTo: JSON.parse(settings["translate.to"].value),
       outputScript: settings.outputScript.value,
       dictationDigits: settings.dictationDigits.value === "on",
@@ -1366,7 +1413,11 @@ async function main() {
       }
     },
     known: (term) => alreadyKnown(vocabulary.terms(), term) || vocabulary.isDismissed(term),
-    offer: (term) => tellBar("vocab:offer", term),
+    offer: (term) => {
+      if (!barControls || secureInput || !learningEnabled()) return;
+      termOffer = { term, expires: Date.now() + 8_000 };
+      tellBar("vocab:offer", term);
+    },
     offerAlias: (alias) => {
       const { enabled, aliases } = aliasSettings();
       if (
@@ -1615,7 +1666,23 @@ async function main() {
   );
   handle("vocabulary:enable-learning", (_event, enabled) => {
     vocabulary.enableLearning(enabled);
+    termOffer = null;
     vocabularyWatch.stop();
+  });
+  // 悬浮条只处置本次提示。任意加词、指定顺序的 vocabulary:add 仍只允许主窗口调用。
+  const saveOfferedTerm = logged("confirm-term", (term) => {
+    vocabulary.add(term, "end");
+    historyChanged("vocabulary");
+    return true;
+  });
+  handle("bar:resolve-term", (_event, term, accept) => {
+    if (!termOffer || termOffer.term !== term) return false;
+    const { expires } = termOffer;
+    termOffer = null;
+    if (accept !== true || secureInput || !barControls || expires <= Date.now() || !learningEnabled()) return false;
+    if (alreadyKnown(vocabulary.terms(), term)) return true;
+    if (vocabulary.isDismissed(term)) return false;
+    return saveOfferedTerm(term);
   });
   handle(
     "vocabulary:confirm-alias",
@@ -1785,10 +1852,11 @@ async function main() {
       freeBytes,
       prices,
       routes: Object.fromEntries(MODES.map(({ id }) => [id, routeOrProblem(settings, id)])),
-      presets: presetsFor(CHIP).map((preset) => ({
+      plans: mapVoicePlans(VOICE_PLANS, (preset) => ({
         preset,
         route: routeOrProblem(settings, preset.mode, preset.settings),
       })),
+      device: miniCPM.status(),
       at: estimateTime(new Date()),
     });
   }
@@ -1892,6 +1960,26 @@ async function main() {
   handle("setup:set-polish", (_event, polish, custom) => viaModes((m) => m.setPolish(polish, custom ?? {})));
   // 本机模型：下载、取消、删除都由用户点；正在用的不能删（模式那一层管）
   handle("setup:download-model", (_event, id) => localModels.download(id));
+  handle("setup:prepare-minicpm", (_event, id, combo) => {
+    if (!combo) return miniCPM.prepare(id, null);
+    const offline = VOICE_PLANS.find((plan) => plan.id === "offline");
+    const editor = offline.editors.find((option) => option.device === id);
+    if (!editor) return { ok: false, problem: msg("minicpm.unsupported") };
+    return miniCPM.prepare(id, editor.settings.transcriber);
+  });
+  handle("setup:cancel-minicpm", () => miniCPM.cancel());
+  handle("setup:remove-minicpm", (_event, id) => {
+    const route = service?.route ?? ROUTE;
+    const lookupModel = resolveSettings({ file: PATHS.settingsFile, env: process.env })["lookup.model"].value;
+    if (
+      route.polish?.model === id ||
+      miniComponents(route.model?.model).includes(id) ||
+      lookupModel === `minicpm/${id}`
+    ) {
+      return { ok: false, problem: msg("minicpm.busy") };
+    }
+    return miniCPM.remove(id);
+  });
   handle("setup:cancel-download", (_event, id) => {
     localModels.cancel(id);
     return { ok: true };
@@ -2112,6 +2200,7 @@ async function main() {
   function reloadModelSource() {
     const { value } = resolveSettings({ file: PATHS.settingsFile, env: process.env }).modelSource;
     localModels.setSource(value);
+    miniCPM.setSource(value);
     setupChanged();
     return { modelSource: value };
   }
@@ -2329,7 +2418,7 @@ async function main() {
     if (event.sender !== onboardingWindow?.webContents) return;
     log.info("onboarding_finished", { engine });
     onboardingWindow?.close();
-    showHub(engine === true ? { route: "models", presets: true } : { route: "home", practice: practice === true });
+    showHub(engine === true ? { route: "models", engine: "voice" } : { route: "home", practice: practice === true });
   });
 
   /** 菜单栏、双击图标要打开 Ohaa 时：引导还没走完就回到引导，走完了是主窗口 */
@@ -2421,6 +2510,7 @@ async function main() {
     helper.stop();
     reader.close();
     history.close();
+    miniCPM.close();
     localModels.close();
     // 应用正在退出，这两样关不干净也不拦着；记一笔方便排查
     service?.close().catch((error) => log.warn("service_close_failed", { error: String(error) }));

@@ -1,4 +1,5 @@
 import { findModel, MODELS, makerOf } from "../models/catalog.mjs";
+import { isOmniPair } from "../models/minicpm.mjs";
 import {
   CLOUD_TRANSCRIBERS,
   cloudModelOf,
@@ -69,8 +70,11 @@ export function describeVocabularySupport() {
  * @param {object} route storage/settings.mjs 的 routeOf 拼出来的
  */
 export function vocabularyHops(route) {
-  return hopsOf(route).map((hop) => ({
-    ...hop,
-    kind: (hop.role === "transcribe" ? transcriberSupport(route.transcriber) : PROMPT_VOCABULARY)?.kind ?? null,
-  }));
+  const paired = route.mode === "native" && isOmniPair(route.model);
+  return hopsOf(route).map((hop) => {
+    // The second pass only edits the confirmed transcript.
+    if (paired && hop.role === "polish") return { ...hop, kind: null };
+    const support = hop.role === "transcribe" && !paired ? transcriberSupport(route.transcriber) : PROMPT_VOCABULARY;
+    return { ...hop, kind: support?.kind ?? null };
+  });
 }

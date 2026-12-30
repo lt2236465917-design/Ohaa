@@ -13,6 +13,7 @@
 // 加一个模型 = 在 MODELS 里加一项（它用的运行库要在 server/asr/engines/index.mjs 登记过，family 要是那个运行库认得的），
 // 再跑一次 scripts/release/sync-models.mjs 把文件传到魔搭，把它报的提交填进这一项的 mirror。标签和实测数字跑过评测再补。
 import { vocabularySupport } from "../vocabulary/support.mjs";
+import { MLX_RECOGNIZERS } from "./mlx-models.mjs";
 
 // ---------- 下载源 ----------
 
@@ -60,6 +61,11 @@ export function findSource(id) {
 export function downloadUrls(model, file, preferred = DEFAULT_SOURCE) {
   const first = findSource(preferred);
   if (!first) throw new Error(`没有 ${preferred} 这个下载源，能用的有 ${SOURCES.map(({ id }) => id).join(" / ")}`);
+  if (!model.mirror && (model.runtime || model.origin?.repo?.startsWith("openbmb/"))) {
+    const original = huggingFace(model, file);
+    const mirror = hfMirror(model, file);
+    return preferred === "cn" ? [mirror, original] : [original, mirror];
+  }
   return [first, ...SOURCES.filter((source) => source !== first)].flatMap((source) =>
     source.urls.map((urlOf) => urlOf(model, file)),
   );
@@ -395,6 +401,17 @@ export const MODELS = Object.freeze(
         },
       ],
     },
+    ...MLX_RECOGNIZERS.map((model) => ({
+      ...model,
+      engine: model.runtime,
+      family: "qwen3-asr",
+      author: `Qwen/${model.origin.repo.split("/")[1].split("-zh-TW")[0]}`,
+      license: APACHE_LICENSE,
+      vocabulary: vocabularySupport("hotwords", { maxChars: 600 }),
+      maxSeconds: 30,
+      tags: [],
+      measured: [],
+    })),
   ].map(freeze),
 );
 

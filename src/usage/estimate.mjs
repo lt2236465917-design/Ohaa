@@ -20,11 +20,13 @@ export const TYPICAL = Object.freeze({
   transcribe: Object.freeze({ inputTokens: Math.round((26.3 * 740) / 55), outputTokens: Math.round((26.3 * 94) / 55) }),
   /** 润色一次，按家（命中缓存的多少各家不一样）。input 是没命中缓存的那部分，写法同 chat/prices 的 costOf */
   polish: Object.freeze({
+    minicpm: Object.freeze({}), // 本机免费，无需估计 token
     deepseek: Object.freeze({ input: 214, cached: 1443, output: 48 }),
     bailian: Object.freeze({ input: 136, cached: 1520, output: 48 }),
   }),
   /** 原生一次，按家，写法各照那一家价目模块的 costOf（providers/prices） */
   native: Object.freeze({
+    "minicpm-o": Object.freeze({}),
     gemini: Object.freeze({ text: 1415, audio: 666, cachedText: 0, cachedAudio: 0, output: 54 }),
   }),
 });

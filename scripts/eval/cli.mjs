@@ -6,6 +6,7 @@ import { parseArgs } from "node:util";
 import { DEFAULT_TRANSCRIBER, findModel } from "../../src/models/catalog.mjs";
 import { ECHO_ONLY_RETRY } from "../../src/server/asr/candidates.mjs";
 import { toSpeech } from "../../src/server/audio/transcode.mjs";
+import { resolvePaths } from "../../src/storage/paths.mjs";
 import { normalizeAlias } from "../../src/vocabulary/aliases.mjs";
 import { studyAliases, verifyTimeline } from "./alias-study.mjs";
 import { captureEdges } from "./capture.mjs";
@@ -17,6 +18,8 @@ const {
   positionals: [action, name, other, ...extra],
   values: opts,
 } = parseArgs({
+  // Model benchmarks have their own commands and mutually exclusive options.
+  args: process.argv[2] === "bench" ? ["bench"] : process.argv.slice(2),
   allowPositionals: true,
   options: {
     help: { type: "boolean", short: "h" },
@@ -253,7 +256,7 @@ function freezeDataset(chosen, vocabulary, excluded = null, sampling = null) {
 async function checkedModel() {
   const model = findModel(opts.model ?? DEFAULT_TRANSCRIBER);
   if (!model) throw Error("未知本机模型");
-  const modelDir = join(home, "models", model.id);
+  const modelDir = join(opts.home ? join(home, "models") : resolvePaths().modelsDir, model.id);
   for (const f of Object.values(model.files)) {
     const h = createHash("sha256");
     for await (const part of fs.createReadStream(join(modelDir, f.path))) h.update(part);
@@ -315,6 +318,10 @@ async function diagnoseCapture(data) {
 
 function usage() {
   console.log(`Ohaa 本机评测　npm run eval -- <命令> [--dir 评测目录]
+
+引擎选型
+  bench check / plan / references / run / score / pair     详见 npm run eval -- bench --help
+      检查本机 MLX 和 GGUF，校对原声与成品，比较转写、离线整理和混合整理。默认不联网。
 
 日常使用
   checkup [--from 时间 --to 时间] [--seed 种子] [--limit 10] [--holdout-from 已用目录] [--test-field [--device]]
@@ -496,6 +503,10 @@ async function checkup() {
 }
 
 async function main() {
+  if (action === "bench") {
+    const { benchmark } = await import("./bench/cli.mjs");
+    return benchmark(process.argv.slice(3), { key, hash });
+  }
   if (opts.help || !action || action === "help") return usage();
   checkOptions();
   if (action === "checkup") return checkup();

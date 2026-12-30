@@ -671,7 +671,7 @@ function RerunDialog({ rerun, setup, onFix, onClose, onChange, onSubmit }) {
   const settings = rerun.options.modes[rerun.mode].settings;
   const pickedChoices = chosenSteps(rerun);
   const vocabularyChoice = showVocabularyChoice(rerun, pickedChoices);
-  const online = rerun.mode === "native" || pickedChoices.some(({ hop }) => hop.platform !== "local");
+  const online = pickedChoices.some(({ hop }) => hop.platform !== "local" && !hop.onDevice);
   const custom = pickedChoices.some(({ hop }) => hop.platform === "custom");
   const needs = pickedChoices.flatMap((choice) => choice.needs);
   const missing = needs.map((need) => needText(need, { hops: pickedChoices.map(({ hop }) => hop), platformOf }));

@@ -277,7 +277,13 @@ export function App() {
                 />
               ) : null}
               {route === "models" ? (
-                <Engine setup={setup} say={say} refresh={refreshSetup} engineCue={engineCue} />
+                <Engine
+                  setup={setup}
+                  say={say}
+                  refresh={refreshSetup}
+                  engineCue={engineCue}
+                  onPractice={() => navigate("home", { practice: true })}
+                />
               ) : null}
               {route === "history" ? (
                 <History

@@ -369,6 +369,16 @@ export default {
       "describe": "帶銀藍微光的霧面鋼灰"
     }
   },
+  "minicpm": {
+    "busy": "模型正在使用或部署中，請稍後再試",
+    "failed": "{model} 本機推理未完成，請檢查可用記憶體和模型檔案，或縮短輸入後重試",
+    "unsupported": "此版本未內建本機推理元件，需先連線相容的本機服務",
+    "noKey": "本機免費，無需金鑰",
+    "loopback": "MiniCPM 僅支援本機迴環地址",
+    "textOffline": "請在 {url} 啟動 MiniCPM5 的 llama-server",
+    "audioOffline": "請在 {url} 啟動支援 input_audio 的 MiniCPM-o 4.5 服務（llama.cpp-omni 需 OpenAI 相容介面）",
+    "rejected": "{provider} 返回 HTTP {status}，請檢查模型名和本機 OpenAI 相容介面"
+  },
   "providers": {
     "gemini": {
       "name": "Google Gemini"
@@ -390,6 +400,12 @@ export default {
     },
     "zhipu": {
       "name": "智譜"
+    },
+    "minicpm": {
+      "name": "OpenBMB MiniCPM · 本機"
+    },
+    "minicpm-o": {
+      "name": "MiniCPM-o · 本機全模態"
     },
     "minimax": {
       "name": "MiniMax"
@@ -590,7 +606,8 @@ export default {
       "checking": "API key 驗證中，稍等",
       "noMicrophone": "缺麥克風權限：{where}"
     },
-    "degraded": "未開啟輔助功能。請從歷史複製結果，剪貼簿會保留原內容。"
+    "degraded": "未開啟輔助功能。請從歷史複製結果，剪貼簿會保留原內容。",
+    "hybridFallback": "DeepSeek · {reason}。聽寫仍可用，本機整理不可用時會保留原文。"
   },
   "key": {
     "empty": "還沒有填 key",
@@ -719,6 +736,7 @@ export default {
     "helperStopped": "{hotkey} 已失效，到設定重新檢查權限",
     "secureInput": "有應用開著安全輸入，部分組合鍵暫時用不了",
     "learn": "要把「{term}」加入詞典？",
+    "learnFailed": "未能新增，請在詞典中重試",
     "recover": "{reason} · 點 ✓ 複製原文",
     "recoverResult": "{reason} · 點 ✓ 複製結果",
     "polishFailed": "整理失敗",
@@ -828,7 +846,7 @@ export default {
     },
     "search": "搜尋模型或廠商",
     "modes": {
-      "native": "雲端識別",
+      "native": "直接識別",
       "local": "混合識別",
       "private": "本地識別"
     },
@@ -847,7 +865,7 @@ export default {
     },
     "cardTitle": {
       "lookup": "劃詞翻譯用哪個模型",
-      "native": "用哪個雲端模型",
+      "native": "用哪個模型直接識別錄音",
       "step1": "第 1 步 · 轉成文字",
       "step2": "第 2 步 · 整理語句",
       "private": "用哪個本地模型"
@@ -965,6 +983,7 @@ export default {
       "deepseek": "DeepSeek",
       "kimi": "Kimi",
       "zhipu": "智譜 GLM",
+      "minicpm": "OpenBMB MiniCPM",
       "minimax": "MiniMax",
       "gemini": "Gemini",
       "openai": "OpenAI"
@@ -1080,45 +1099,88 @@ export default {
       "removed": "{model} 已刪除"
     }
   },
+  "plans": {
+    "cloud": {
+      "title": "雲端模式",
+      "description": "錄音交給千問識別和整理",
+      "cost": "無需下載 · 聯網按量計費"
+    },
+    "hybrid": {
+      "title": "混合模式",
+      "description": "本機轉文字，DeepSeek 整理",
+      "cost": "錄音留在本機 · 聯網按量計費"
+    },
+    "offline": {
+      "title": "純本地模式",
+      "description": "錄音和文字都留在電腦上",
+      "cost": "下載後可離線使用 · 無 API 費用"
+    },
+    "recommended": "推薦",
+    "current": "當前方案",
+    "preview": "方案預覽",
+    "inUse": "正在使用 {models}",
+    "editor": "本機文字整理模型",
+    "tier": "效能檔位",
+    "tiers": {
+      "light": "輕量",
+      "standard": "高效能"
+    },
+    "hybridLight": "0.6B 語音識別模型佔用記憶體較少。",
+    "hybridPro": "1.7B 語音模型優先保障識別質量。",
+    "backupASR": "1.7B 語音模型無法執行時，可用 0.6B 在本機重試一次。",
+    "installBackupASR": "安裝備用語音模型 · {size}",
+    "hybridBackup": "DeepSeek 出錯或整理超過 2 秒時，可由本機的 MiniCPM5 2B 接手。",
+    "offlineBackup": "15B 無法整理時，可由 MiniCPM5 2B 接手，文字仍留在本機。",
+    "backupReady": "備用模型已安裝",
+    "installBackup": "安裝備用模型 · {size}",
+    "borrowed": "複用本機檔案",
+    "compatibility": "當前 MLX 環境不可用，顯示相容方案。",
+    "mlxUnavailable": "本機 MLX 執行環境不可用。",
+    "mlxMissing": "本機 MLX 模型未安裝或檔案不完整。",
+    "mlxBorrowed": "模型由你自行存放，Ohaa 會保留它的檔案。",
+    "asrFallback": "所選轉文字模型暫時不可用，已臨時改用 {model}。",
+    "mlxFailed": "本機 MLX 模型無法執行，請檢查模型檔案和可用記憶體。",
+    "light": "輕量 2B",
+    "standard": "標準 15B",
+    "lightDetail": "2B 文字模型佔用記憶體較少，適合記憶體較小的電腦。",
+    "offlineDetail": "使用 15B 文字模型，建議配備 32 GB 或更大記憶體。",
+    "onCloud": {
+      "direct": "雲端識別與整理",
+      "transcribe": "雲端轉文字",
+      "polish": "雲端整理"
+    },
+    "onDevice": {
+      "direct": "本機識別與整理",
+      "transcribe": "本機轉文字",
+      "polish": "本機整理"
+    },
+    "ready": "已就緒",
+    "available": "可切換",
+    "needsKey": "需要配置 {provider} 的 API 金鑰",
+    "space": "還需下載約 {size}",
+    "received": "已下載 {received} / {total}",
+    "cost": "費用估算",
+    "use": "啟用方案",
+    "practice": "測試聽寫",
+    "check": "重新檢查",
+    "download": "下載語音識別模型",
+    "deploy": "一鍵部署並啟用",
+    "testing": "正在載入並驗證模型",
+    "external": "使用指定的本機服務"
+  },
   "presets": {
     "title": "推薦方案",
-    "trigger": "推薦方案",
-    "showDetails": "檢視詳情",
-    "hideDetails": "收起詳情",
-    "desc": "並排比較每個方案的費用和準確度，選一個一鍵啟用",
     "perMonth": "/ 月",
-    "monthly": "預計每月 {amount}",
-    "free": "免費",
-    "accuracy": "識別準確率 {percent}%",
-    "accuracyNone": "識別準確率 --%",
-    "costTip": "按每天 {daily} 次、每次約 {seconds} 秒、每月 30 天估算，採用工作日高峰價。",
-    "costUnknown": "暫無價格",
     "enable": "啟用",
     "enabling": "啟用中",
     "checkTip": "整套測試：本機模型轉一句樣例，雲端各家以這套設定發起一次最小請求",
     "enabled": "已啟用 {name}",
     "download": "下載 {size}",
     "downloading": "{model} 下載中",
-    "items": {
-      "local-deepseek": {
-        "name": "本機 + DeepSeek"
-      },
-      "native-gemini": {
-        "name": "Gemini"
-      },
-      "bailian-cloud": {
-        "name": "百鍊全雲端"
-      },
-      "private-qwen": {
-        "name": "純本機"
-      },
-      "local-deepseek-cpu": {
-        "name": "本機 + DeepSeek"
-      },
-      "private-sensevoice-cpu": {
-        "name": "純本機"
-      }
-    }
+    "monthly": "預計每月 {amount}",
+    "free": "免費",
+    "costTip": "按每天 {daily} 次、每次約 {seconds} 秒、每月 30 天估算，採用工作日高峰價。",
+    "costUnknown": "暫無價格"
   },
   "home": {
     "voiceUnavailable": "當前識別方式不支援語音翻譯",

@@ -45,7 +45,7 @@ contextBridge.exposeInMainWorld("ohaa", {
   },
   cancelDictation: (audioId) => recovery.clear(audioId),
   __copied: () => copied,
-  addTerm: async (term) => term,
+  resolveTerm: async (_term, accept) => accept,
   setBarVisible: () => {},
   captureBarInput: (regions) => {
     captured = regions ?? [];

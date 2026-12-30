@@ -1,7 +1,7 @@
 import { existsSync, statfsSync } from "node:fs";
 import { dirname } from "node:path";
 import { msg, problemOf } from "../i18n/index.mjs";
-import { downloadSize, findModel, MODELS } from "./catalog.mjs";
+import { downloadSize, MODELS } from "./catalog.mjs";
 import { sizeText } from "./describe.mjs";
 import { createModelStore } from "./store.mjs";
 
@@ -35,12 +35,14 @@ export function freeBytesAt(dir) {
  */
 export function createLocalModels({
   dir,
+  catalog = MODELS,
   source: initialSource,
   log,
   onChange = () => {},
   createStore = (options) => createModelStore(options),
   freeBytes = freeBytesAt,
 }) {
+  const findModel = (id) => catalog.find((model) => model.id === id);
   let source = initialSource;
   let store = createStore({ dir, source });
   /** 正在下的：id → { abort, received, total } */
@@ -64,6 +66,7 @@ export function createLocalModels({
     return {
       id,
       installed,
+      ...(installed && store.isBorrowed?.(model) ? { borrowed: true } : {}),
       download: job ? { received: job.received, total: job.total } : null,
       partial: installed ? 0 : downloadSize(model) - store.missingBytes(model),
       problem: problems.get(id) ?? null,
@@ -131,11 +134,38 @@ export function createLocalModels({
     dir,
 
     /** 配置表里的每个模型现在怎样，顺序同配置表 */
-    list: () => MODELS.map(({ id }) => status(id)),
+    list: () => catalog.map(({ id }) => status(id)),
 
     status,
 
     isInstalled: (id) => store.isInstalled(modelOf(id)),
+    dirOf: (id) => store.dirOf(modelOf(id)),
+
+    // Deployment joins an existing transfer, including a restart after a source change.
+    async ensure(id, signal) {
+      signal.throwIfAborted();
+      // Cancelling a plan must not cancel a download already started elsewhere.
+      const joined = downloads.has(id);
+      let cancel;
+      const stopped = new Promise((resolve) => {
+        cancel = () => {
+          if (!joined) this.cancel(id);
+          resolve();
+        };
+      });
+      signal.addEventListener("abort", cancel, { once: true });
+      try {
+        const started = await this.download(id);
+        if (!started.ok) return started;
+        while (downloads.has(id) && !signal.aborted) {
+          await Promise.race([pending.get(id).catch(() => {}), stopped]);
+        }
+        signal.throwIfAborted();
+        return this.isInstalled(id) ? { ok: true } : { ok: false, problem: problems.get(id) ?? null };
+      } finally {
+        signal.removeEventListener("abort", cancel);
+      }
+    },
 
     /**
      * 开始下载一个模型（在后台下，不等它下完）。已经下好、正在下的什么都不做。
@@ -177,6 +207,7 @@ export function createLocalModels({
      */
     remove(id) {
       const model = modelOf(id);
+      if (store.isBorrowed?.(model)) return { ok: false, problem: msg("plans.mlxBorrowed") };
       stop(id, "cancelled");
       store.remove(model);
       problems.delete(id);

@@ -37,6 +37,7 @@ function saidIn(payload) {
  * @param {string} options.apiKey
  * @param {string} options.model
  * @param {string} [options.name] 报错时怎么称呼对面
+ * @param {(text: string) => string} [options.cleanText] 只处理模型返回的成品正文
  * @param {object} [options.request] 这一家要多带的参数（比如 DeepSeek 关掉思考）
  * @param {((model: string, tokens: { input: number, cached: number, output: number }, at: Date) => number | null) | null} [options.costOf]
  *   这一家怎么算钱；不知道价时是 null，花费记成空
@@ -48,6 +49,7 @@ export function createClient({
   apiKey,
   model,
   name = baseUrl,
+  cleanText = (text) => text,
   request = {},
   costOf = null,
   now = () => new Date(),
@@ -55,8 +57,14 @@ export function createClient({
 }) {
   const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
-  async function call(path, init) {
+  async function call(path, init, skipErrorBody) {
     const response = await fetch(`${baseUrl}${path}`, { ...init, headers });
+    // 可由本机接管的听写收到错误状态码就交回，不等网关发完错误正文。
+    // 验证密钥、翻译和没有本机模型的请求仍读取完整错误信息。
+    if (!response.ok && skipErrorBody?.()) {
+      response.body?.cancel().catch(() => {});
+      throw new ChatError(name, response.status, "", false);
+    }
     // 读完整个回话再算：DeepSeek 先回头、过一会儿才回正文（实测头 60–170 ms 就到了）
     const text = await response.text();
     let payload = null;
@@ -65,7 +73,7 @@ export function createClient({
     } catch {
       // 网关、地址写错时回的常是一页 HTML：按状态码说，正文不要
     }
-    if (!response.ok) {
+    if (!response.ok || (payload?.error && skipErrorBody?.())) {
       const error = new ChatError(name, response.status, saidIn(payload), payload !== null);
       error.code = payload?.error?.code ?? null;
       throw error;
@@ -73,8 +81,12 @@ export function createClient({
     return payload;
   }
 
-  const complete = (body, signal) =>
-    call("/chat/completions", { method: "POST", body: JSON.stringify({ model, ...request, ...body }), signal });
+  const complete = (body, signal, skipErrorBody) =>
+    call(
+      "/chat/completions",
+      { method: "POST", body: JSON.stringify({ model, ...request, ...body }), signal },
+      skipErrorBody,
+    );
 
   const usageOf = (payload) => {
     const usage = payload?.usage ?? {};
@@ -110,7 +122,7 @@ export function createClient({
      * @returns {Promise<{ text: string | null, problem: object | null, usage: object }>} 模型的原文（收尾交给调用方）、
      *   用不了的原因、这一次的用量。用不了的回话（被截断、被拦下）也收了钱，所以不在这里抛错，由调用方记完账再报错
      */
-    async complete({ system, user, signal }) {
+    async complete({ system, user, signal, skipErrorBody }) {
       const payload = await complete(
         {
           messages: [
@@ -119,6 +131,7 @@ export function createClient({
           ],
         },
         signal,
+        skipErrorBody,
       );
       const choice = payload?.choices?.[0];
       const finish = choice?.finish_reason;
@@ -130,7 +143,7 @@ export function createClient({
           : finish !== "stop"
             ? msg("model.unfinished", { provider: name, reason: String(finish) })
             : null;
-      return { text: problem ? null : (choice.message.content ?? ""), problem, usage: usageOf(payload) };
+      return { text: problem ? null : cleanText(choice.message.content ?? ""), problem, usage: usageOf(payload) };
     },
 
     /** 这个地址上有哪些模型（GET /models）。给人挑模型用：大多数服务都有这个接口，没有的会抛错 */

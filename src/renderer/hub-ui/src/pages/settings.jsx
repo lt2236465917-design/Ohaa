@@ -1,5 +1,6 @@
 import { Keyboard, Languages, Settings2, ShieldCheck, SlidersHorizontal, X } from "lucide-react";
 import { useRef, useState } from "react";
+import { RemoveButton } from "@/components/remove-button";
 import { ThemeSwatches } from "@/components/theme-swatch";
 import { Button } from "@/components/ui/button";
 import { ChoiceSelect, Label, Select, SelectContent, SelectItem, SelectTrigger, Switch } from "@/components/ui/form";
@@ -14,11 +15,14 @@ import {
   TabsList,
   TabsTrigger,
 } from "@/components/ui/overlay";
+import { localItems } from "@/lib/engine-models";
 import { t } from "@/lib/i18n";
+import { fileSize } from "@/lib/setup-action";
 import { attempt, problemText } from "@/lib/talk";
 import { cn } from "@/lib/utils";
 import { HotkeyEditor } from "@/pages/hotkeys";
 import { LOCALES, SYSTEM_LOCALE } from "../../../../i18n/index.mjs";
+import { miniComponents } from "../../../../models/minicpm.mjs";
 import { describeUpdate } from "../../../hub/settings.mjs";
 import { homeText, permissionText } from "../../../shared/setup-text.mjs";
 
@@ -446,6 +450,7 @@ export function SettingsDialog({ open, pane, initialFocusId, onPane, onOpenChang
                 </Row>
               </div>
 
+              <StoredModels setup={setup} refresh={refresh} />
               <h3 className="mt-5 mb-2 text-xs font-medium text-muted-foreground">{t("preferences.groups.system")}</h3>
               <div className="settings-group">
                 {setup.dockIcon.supported ? (
@@ -586,6 +591,65 @@ export function SettingsDialog({ open, pane, initialFocusId, onPane, onOpenChang
         <DialogClose label={t("common.close")} className="top-5" />
       </DialogContent>
     </Dialog>
+  );
+}
+
+// Storage only. Older downloads can be reclaimed without reviving the model picker.
+function StoredModels({ setup, refresh }) {
+  const [error, setError] = useState(null);
+  const { plaza, lookup } = setup;
+  if (!plaza) return null;
+  const { chosen, mode, device } = plaza;
+  const used = new Set([
+    mode === "local" ? chosen.transcriber : mode === "private" ? chosen.privateTranscriber : null,
+    mode === "local" ? chosen.polish?.split("/")[1] : null,
+    ...(mode === "native" ? miniComponents(chosen.native?.split("/")[1]) : []),
+    lookup?.model?.split("/")[1],
+  ]);
+  const files = [...localItems(plaza), ...(device?.models ?? [])].filter(
+    (file) => !file.external && (file.installed || file.partial),
+  );
+  if (!files.length) return null;
+  return (
+    <details className="mt-3 text-xs">
+      <summary className="cursor-pointer text-muted-foreground">{t("plaza.files.title")}</summary>
+      <ul className="divide-y divide-border">
+        {files.map((file) => {
+          const id = file.choice ?? file.id;
+          const bytes = file.installed ? file.bytes : file.partial;
+          const size = bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : fileSize(bytes);
+          return (
+            <li key={id} className="flex flex-wrap items-center gap-2 py-2">
+              <span className="mr-auto wrap-anywhere">{file.name}</span>
+              <span className="text-muted-foreground">{size}</span>
+              {file.borrowed ? (
+                <span className="text-muted-foreground">{t("plans.borrowed")}</span>
+              ) : used.has(id) ? (
+                <span className="text-muted-foreground">{t("plaza.inUse")}</span>
+              ) : (
+                <RemoveButton
+                  disabled={!!file.download || !!device?.preparing || !setup.switchable}
+                  title={t("plaza.actions.removeModel", { model: file.name })}
+                  detail={t("plaza.remove.file", { size })}
+                  onConfirm={async () => {
+                    const result = await attempt(() =>
+                      file.choice ? window.ohaa.deleteModel(id) : window.ohaa.removeMiniCPM(id),
+                    );
+                    setError(result.ok ? null : problemText(result.problem));
+                    await refresh();
+                  }}
+                />
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      {error && (
+        <p role="alert" className="text-destructive">
+          {error}
+        </p>
+      )}
+    </details>
   );
 }
 

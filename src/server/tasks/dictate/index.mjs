@@ -1,8 +1,8 @@
 import { Converter } from "opencc-js/cn2t";
 import { formatDictationNumbers } from "./numbers.mjs";
-import { protectMeaning, textFromModelOutput } from "./output.mjs";
-import { polishInput, polishPromptWith } from "./polish-prompt.mjs";
-import { NO_SPEECH_MARK, nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
+import { protectMeaning, textFromModelOutput, toSimplified } from "./output.mjs";
+import { localPolishPrompt, polishInput, spellingPrompt } from "./polish-prompt.mjs";
+import { localAudioPrompt, NO_SPEECH_MARK, nativePromptWith, TASK_REMINDER } from "./prompt.mjs";
 import { windowHints } from "./window-context.mjs";
 
 // 语音输入：他说什么，就写成他想打出来的那段字（删口头禅、改口，分段分点）。
@@ -16,6 +16,28 @@ const CLEAR_SHORT_INPUT =
   /^(?:[+-]?\d+(?:[.,:]\d+)*(?:%|％)?|[A-Z][A-Z0-9]+|[A-Za-z]+[A-Z][A-Za-z0-9]+|[A-Z][a-z]{2,}|(?:git|npm|pnpm|node|cd|ls|pwd|exit|yes|no|ok|hello)(?: [\w./-]+){0,2}|\d{1,8}[年月日号分秒])$/u;
 const FILLER = /^(?:Uh+|Um+|Hm+|Ah+|Er+|Eh+|Oh+|Na+|Ha+|None|Null)$/i;
 const SHORT_PUNCTUATION = /[。！？!?]$/u;
+const PROMPT_MARKER = /<\/?(?:原文|成品|think)>|<\|(?:im_start|im_end|endoftext)\|>|你是语音输入法的整理引擎/iu;
+
+function hasContent(transcript) {
+  // 居中省略号和波浪号属于 Unicode 符号，单靠标点分类会把“嗯⋯”当成正文。
+  const spoken = transcript.replace(/[\p{P}\s⋯～~]/gu, "");
+  return (
+    transcript.trim() !== NO_SPEECH_MARK &&
+    !/^\/sil$/iu.test(transcript.trim()) &&
+    /[\p{L}\p{N}]/u.test(spoken) &&
+    !FILLER.test(spoken) &&
+    !/^(?:[嗯呃啊唔额額哦喔哎诶]|那个|这个|然后|就是|那個|這個|然後)+$/u.test(spoken)
+  );
+}
+
+// 15B 容易照抄繁体的句首停顿词。只统一停顿前的语气词写法，保留正文、专名和原始转写。
+function localShortInput(transcript) {
+  if (!hasContent(transcript)) return null;
+  const pause = transcript.search(/[，,、…⋯～~]/u);
+  if (pause <= 0) return transcript;
+  const prefix = transcript.slice(0, pause);
+  return hasContent(prefix) ? transcript : toSimplified(prefix) + transcript.slice(pause);
+}
 
 // 已成形的单个数字、版本号或有明确拼写依据的名称。问号、整句和词典中另有写法的交给整理。
 function literal(transcript, vocabulary, candidate) {
@@ -28,13 +50,47 @@ function literal(transcript, vocabulary, candidate) {
   return /[a-z][A-Z]/u.test(word) || (candidate?.risk === "split_compound" && candidate.selection === "second");
 }
 
+// 小模型偶尔把简短的答复当成无声，或顺手翻译一整句英语。听写时保留
+// 有实义的原文。划词和语音翻译仍使用各自的任务，不走这一步。
+function localOutput(output, transcript) {
+  const value = output.trim();
+  if (
+    value !== NO_SPEECH_MARK &&
+    /[a-z]/i.test(transcript) &&
+    !/\p{Script=Han}/u.test(transcript) &&
+    /\p{Script=Han}/u.test(value) &&
+    !/[a-z]/i.test(value)
+  )
+    return transcript;
+  if (value && value !== NO_SPEECH_MARK) return value;
+  return hasContent(transcript) ? transcript : value;
+}
+
 function finishPolish(output, transcript = "", terms = []) {
-  const text = textFromModelOutput(output, transcript);
-  if (text) return done(protectMeaning(transcript, text, terms));
   const raw = transcript.trim();
+  let content = output?.trim() ?? "";
+  // MiniCPM 可能给成品套上标签，甚至整段复述提示。仅解开单个成品外壳，
+  // 其余无法分清原文与回复时保留转写。用户亲口输入的标签照常保留。
+  if (raw && !PROMPT_MARKER.test(raw)) {
+    if (content.startsWith("<成品>")) content = content.replace(/^<成品>|<\/成品>$/gu, "").trim();
+    if (
+      PROMPT_MARKER.test(content) ||
+      (content !== NO_SPEECH_MARK && content.includes(NO_SPEECH_MARK) && !raw.includes(NO_SPEECH_MARK))
+    )
+      content = hasContent(raw) ? raw : "";
+  }
+  const text = textFromModelOutput(content, transcript);
+  if (text) return done(protectMeaning(transcript, text, terms));
   if (!raw) return { ...done(""), reason: "transcript_empty" };
   const short = raw.replace(SHORT_PUNCTUATION, "");
   if (short.length <= 32 && !FILLER.test(short) && CLEAR_SHORT_INPUT.test(short)) return done(short);
+  // 明确的词典词、完整指令或句子不能被一次空回复吞掉。模糊短音仍仅供手动恢复。
+  if (
+    hasContent(raw) &&
+    (terms.includes(short) || /[\p{L}\p{N}]{4}|^(?:请|請|不要|别|別|禁止)\p{L}/u.test(raw.replace(/\s+/gu, "")))
+  ) {
+    return done(textFromModelOutput(raw, raw));
+  }
   const reason =
     output?.trim() === NO_SPEECH_MARK ? "polisher_no_content" : output?.trim() ? "cleaned_empty" : "polisher_empty";
   return { ...done(""), reason, recovery: raw };
@@ -43,28 +99,34 @@ function finishPolish(output, transcript = "", terms = []) {
 /** 直出：录音交给听音频的模型 */
 const NATIVE = Object.freeze({
   system: (terms) => nativePromptWith(terms),
+  localSystem: localAudioPrompt,
   reminder: TASK_REMINDER,
   finish: (output) => done(textFromModelOutput(output)),
 });
 
 /** 混合的整理那一步：转出来的文字交给文字模型 */
 const POLISH = Object.freeze({
-  system: (terms) => polishPromptWith(terms),
+  system: spellingPrompt,
+  localSystem: localPolishPrompt,
+  localShortInput,
+  localOutput,
+  noSpeech: NO_SPEECH_MARK,
+  hasContent,
   input: polishInput,
   literal,
   finish: finishPolish,
 });
 
-/** 离线：转出来的文字去掉首尾空白直接交出，不经任何模型 */
+/** 本机原文、预览和故障接管共用用户选择的输出字形，保留原始标点。 */
 const TRANSCRIBE = Object.freeze({
-  finish: (transcript) => done(transcript.trim()),
+  finish: (transcript) => done(toSimplified(transcript.trim())),
 });
 
 const DICTATION = Object.freeze({ id: "dictate", native: NATIVE, polish: POLISH, transcribe: TRANSCRIBE });
 
 /**
  * 成品的中文字形（set_mode_config 的 output_script，即设置里的 outputScript），值是 opencc 的地区字形。
- * 本机模型只会写简体，提示词也要求简体，所以要繁体时在各步收尾之后统一转；英文、数字、粤语用字（嘅、佢、咗）不变
+ * 转写可能包含繁体。各步先统一到简体，再按用户选择转换；英文、数字、粤语用字（嘅、佢、咗）不变
  */
 const SCRIPTS = Object.freeze({ simplified: null, "traditional-hk": "hk", "traditional-tw": "tw" });
 

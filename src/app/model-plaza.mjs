@@ -1,5 +1,8 @@
 import { DEFAULT_TRANSCRIBER, downloadSize, findModel, MODELS, makerOf, measuredOn } from "../models/catalog.mjs";
 import { nameParts } from "../models/describe.mjs";
+import { isOmniPair, OMNI_AUDIO, OMNI_POLISH } from "../models/minicpm.mjs";
+import { isMLXASR, isMLXText } from "../models/mlx.mjs";
+import { mapVoicePlans } from "../models/presets.mjs";
 import { CLOUD_TRANSCRIBERS, cloudTranscriberOf } from "../server/asr/cloud/vendors.mjs";
 import { CHAT_VENDORS, formatChatChoice, parseChatChoice } from "../server/chat/vendors.mjs";
 import { CNY_PER_USD } from "../server/currency.mjs";
@@ -79,11 +82,12 @@ export async function loadPriceBook() {
 function cloudShelf(
   role,
   { priceOf },
-  { defaultChoice = DEFAULTS[role], tested = (_choice, model) => model.tested } = {},
+  { defaultChoice = DEFAULTS[role], tested = (_choice, model) => model.tested, mlxAvailable = false } = {},
 ) {
   const groups = new Map();
   for (const vendor of REGISTRIES[role]) {
     for (const model of vendor.models) {
+      if (!mlxAvailable && vendor.id === "minicpm" && isMLXText(model.id)) continue;
       if (!groups.has(model.maker))
         groups.set(model.maker, { id: model.maker, kind: "cloud", channels: [], rows: new Map() });
       const group = groups.get(model.maker);
@@ -137,14 +141,14 @@ function tagsOf({ isDefault, tested, issue }) {
  * 本机模型那一组：名字拆成型号和量化档，规格取这类芯片上跑得最快的那次实测
  * @param {Record<string, object>} status models/library.mjs 的 status，按 id
  */
-function localGroup({ status, chip, freeBytes }) {
+function localGroup({ status, chip, freeBytes, mlxAvailable }) {
   return {
     id: "local",
     kind: "local",
     channels: ["local"],
     freeBytes,
     chip,
-    items: MODELS.map((model) => {
+    items: MODELS.filter((model) => mlxAvailable || !isMLXASR(model.id)).map((model) => {
       const [best] = measuredOn(model, chip);
       const { base, variant } = nameParts(model.name);
       return {
@@ -172,8 +176,11 @@ function localGroup({ status, chip, freeBytes }) {
 }
 
 /** 一个平台在各排货架上各有几个模型（密钥表里写"可用 直出 4 · 转文字 4 · 整理 6 · 划词 6"） */
-function coverageOf(id) {
-  const count = (registry) => registry.find((vendor) => vendor.id === id)?.models.length ?? 0;
+function coverageOf(id, mlxAvailable) {
+  const count = (registry) => {
+    const models = registry.find((vendor) => vendor.id === id)?.models ?? [];
+    return id === "minicpm" && !mlxAvailable ? models.filter((model) => !isMLXText(model.id)).length : models.length;
+  };
   // 划词翻译那一排的型号同润色（各家的同一把 key 两边都能用）
   return {
     ...Object.fromEntries(Object.entries(REGISTRIES).map(([role, registry]) => [role, count(registry)])),
@@ -183,8 +190,15 @@ function coverageOf(id) {
 
 /** 一路上的一个云端模型：名字取清单里的，清单外的照写进设置的型号 */
 function cloudHop(role, registry, vendor, model) {
-  const listed = registry.find(({ id }) => id === vendor)?.models.find(({ id }) => id === model);
-  return { role, platform: vendor, maker: listed?.maker ?? vendor, name: listed?.name ?? model };
+  const channel = registry.find(({ id }) => id === vendor);
+  const listed = channel?.models.find(({ id }) => id === model);
+  return {
+    role,
+    platform: vendor,
+    ...(channel?.keyEnv === null ? { onDevice: true } : {}),
+    maker: listed?.maker ?? vendor,
+    name: listed?.name ?? model,
+  };
 }
 
 /** 一路上的转写：云端的按厂商/模型，否则是本机模型 */
@@ -202,7 +216,13 @@ function transcribeHop(transcriber) {
 
 /** 每种方式一路经过哪几个模型，按先后 */
 const HOPS = Object.freeze({
-  native: (route) => [cloudHop("native", PROVIDERS, route.model.provider, route.model.model)],
+  native: (route) =>
+    isOmniPair(route.model)
+      ? [
+          cloudHop("transcribe", PROVIDERS, "minicpm-o", OMNI_AUDIO),
+          cloudHop("polish", CHAT_VENDORS, "minicpm", OMNI_POLISH),
+        ]
+      : [cloudHop("native", PROVIDERS, route.model.provider, route.model.model)],
   local: (route) => [
     transcribeHop(route.transcriber),
     route.polish.vendor === "custom"
@@ -230,7 +250,8 @@ export function needsOf(route, { keys, status }) {
     needs.push({ kind: "download", model: route.transcriber });
   }
   if (route.mode === "local" && route.polish.vendor === "custom" && !route.customUrl) needs.push({ kind: "url" });
-  for (const { id } of keyVendorsOf(route)) if (!keys[id]) needs.push({ kind: "key", platform: id });
+  for (const { id, keyEnv } of keyVendorsOf(route))
+    if (keyEnv !== null && !keys[id]) needs.push({ kind: "key", platform: id });
   return needs;
 }
 
@@ -261,47 +282,66 @@ function monthlyOf(route, { costOf }, at) {
  * @param {Awaited<ReturnType<typeof loadPriceBook>>} options.prices 查价（loadPriceBook 给的）
  * @param {Record<"native" | "local" | "private", object>} options.routes 三种方式各按设置走哪条路线
  *   （storage/settings.mjs 的 routeOf）；拼不出来的写成 { problem }
- * @param {Array<{ preset: object, route: object }>} options.presets 适合这台机器的推荐组合（models/presets.mjs 的 presetsFor），
+ * @param {Array<{ preset: object, route: object }>} options.plans 适合这台机器的语音方案（models/presets.mjs 的 voicePlansFor），
  *   各带着按设置换上它那几项之后的路线；拼不出来的写成 { problem }
  * @param {Date} options.at 估月成本按哪一刻的价（usage/estimate.mjs 的 estimateTime）
  */
-export function describePlaza({ mode, chosen, keys, status, chip, freeBytes, prices, routes, presets, at }) {
+export function describePlaza({ mode, chosen, keys, status, chip, freeBytes, prices, routes, plans = [], device, at }) {
+  const mlxAvailable = chip === "apple-silicon" && device?.mlxAvailable !== false;
   const platforms = VENDORS.map(({ id, name, keyEnv, keyPage }) => ({
     id,
     name,
     keyEnv,
     hasKeyPage: Boolean(keyPage),
-    key: keys[id] ?? null,
-    coverage: coverageOf(id),
+    key: keyEnv === null ? "none" : (keys[id] ?? null),
+    coverage: coverageOf(id, mlxAvailable),
   })).sort((a, b) => {
     if (a.id === "custom" || b.id === "custom") return a.id === "custom" ? 1 : -1;
     return rank(PLATFORM_ORDER, a.id) - rank(PLATFORM_ORDER, b.id);
+  });
+  const describe = ({ preset, route }) => ({
+    id: preset.id,
+    mode: preset.mode,
+    settings: preset.settings,
+    ...(preset.tier && { tier: preset.tier }),
+    ...(preset.device && { device: preset.device }),
+    ...(preset.mlx && { mlx: true }),
+    ...(preset.fallback && { fallback: preset.fallback }),
+    ...(preset.backupASR && { backupASR: preset.backupASR }),
+    ...(chip === "apple-silicon" &&
+      !preset.mlx &&
+      preset.mode === "local" &&
+      device?.mlxAvailable === false && {
+        compatibility: true,
+      }),
+    ...wayOf(route, { keys, status }),
+    // 正在用：方式就是它，按设置走的路线也和它的一样
+    active: !route.problem && mode === preset.mode && JSON.stringify(route) === JSON.stringify(routes[preset.mode]),
+    monthly: monthlyOf(route, prices, at),
+    // A provider can have a known rate but no measured typical usage.
+    ...(route.mode === "native" && { unitPrice: prices.priceOf("native", route.model.provider, route.model.model) }),
   });
   return {
     mode,
     chosen,
     ways: Object.fromEntries(Object.entries(routes).map(([id, route]) => [id, wayOf(route, { keys, status })])),
-    presets: presets.map(({ preset, route }) => ({
-      id: preset.id,
-      mode: preset.mode,
-      settings: preset.settings,
-      ...wayOf(route, { keys, status }),
-      // 正在用：方式就是它，按设置走的路线也和它的一样
-      active: mode === preset.mode && JSON.stringify(route) === JSON.stringify(routes[preset.mode]),
-      monthly: monthlyOf(route, prices, at),
-      accuracy: preset.accuracy ?? null,
-    })),
+    plans: mapVoicePlans(plans, describe),
+    device:
+      !mlxAvailable && device?.models
+        ? { ...device, models: device.models.filter((item) => !isMLXText(item.id)) }
+        : device,
     // 月成本的口径，界面上写出来
     typical: { daily: DAILY_DICTATIONS, seconds: Math.round(TYPICAL.seconds) },
     defaults: DEFAULTS,
     platforms,
     shelves: {
       native: cloudShelf("native", prices),
-      transcribe: [localGroup({ status, chip, freeBytes }), ...cloudShelf("transcribe", prices)],
-      polish: [...cloudShelf("polish", prices), customGroup()],
+      transcribe: [localGroup({ status, chip, freeBytes, mlxAvailable }), ...cloudShelf("transcribe", prices)],
+      polish: [...cloudShelf("polish", prices, { mlxAvailable }), customGroup()],
       // 划词翻译（引擎页"划词"那一段）：型号同润色，标签按划词自己的；自定义服务那一组也是划词自己的
       lookup: [
         ...cloudShelf("polish", prices, {
+          mlxAvailable,
           defaultChoice: formatChatChoice(parseChatChoice(DEFAULT_LOOKUP)),
           tested: (choice) => LOOKUP_TESTED.includes(choice),
         }),

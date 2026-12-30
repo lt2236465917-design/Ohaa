@@ -28,7 +28,11 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { DEFAULT_SOURCE, downloadUrls, MODELS, mirrorRepo } from "../../src/models/catalog.mjs";
+import { MODELS as catalog, DEFAULT_SOURCE, downloadUrls, mirrorRepo } from "../../src/models/catalog.mjs";
+
+// Only ModelScope mirrors are managed by this release script.
+const MODELS = catalog.filter((model) => model.mirror);
+
 import { createModelStore } from "../../src/models/store.mjs";
 import { checkRemote, licenseId, noticeText, readmeText, repoFiles } from "./models-layout.mjs";
 

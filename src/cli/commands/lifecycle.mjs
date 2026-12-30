@@ -38,7 +38,7 @@ export async function start(args, io) {
     else provider = chosen.vendor;
   }
   // 数据隐私模式不用 key（provider 是 undefined 或 null）：下面一把都不问
-  const nextKey = provider ? keyPrompter(io, provider) : async () => null;
+  const nextKey = provider && provider.keyEnv !== null ? keyPrompter(io, provider) : async () => null;
   /** 问到的第一把 key。undefined：还没问过；null：问了，没填 */
   let firstKey;
   if (started === null) {

@@ -14,7 +14,9 @@ export function buildReview({
   systemPlayback = false,
   progress,
   blind = false,
+  references,
 }) {
+  if (references && (!blind || progress || systemPlayback)) throw Error("双阶段参考答案仅支持本机静态盲听");
   if (blind && (baseline || candidate || reference)) throw Error("盲听工作台不载入版本结果");
   if (Boolean(baseline) !== Boolean(candidate) || (reference && !baseline)) {
     throw Error("请为工作台同时指定旧运行和新运行");
@@ -62,6 +64,7 @@ export function buildReview({
     systemPlayback,
     progress,
     blind,
+    references,
     judgments,
     priority: [...priority],
     versions: versions.map(({ name, title, stage, hash }) => ({ name, title, stage, hash })),
@@ -77,10 +80,10 @@ export function buildReview({
     })),
   };
   return source("review.html")
-    .replace('"__DATA__"', () => JSON.stringify(payload).replaceAll("<", "\\u003c"))
     .replace(
       "__SCRIPT__",
       () =>
         `${["strict-labels.mjs", "labels.mjs", "term-alignment.mjs", "review-ui.js"].map((file) => source(file).replace(/^import .*;\n/gm, "")).join("\n")}`,
-    );
+    )
+    .replace('"__DATA__"', () => JSON.stringify(payload).replaceAll("<", "\\u003c"));
 }

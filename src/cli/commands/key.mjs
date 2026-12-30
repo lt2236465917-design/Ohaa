@@ -118,6 +118,7 @@ function switchCommand(provider, current) {
  * 看的是命令启动的那一份：装成应用的那个各存各的，从这里读不到它的状态
  */
 export function keySource(io, provider) {
+  if (provider.keyEnv === null) return "none";
   if (io.env[provider.keyEnv]?.trim()) return "env";
   if (existsSync(keyFile(io.paths, provider.id))) return "stored";
   return null;
@@ -129,6 +130,7 @@ export function keySource(io, provider) {
  * @param {object | null} status 正在运行的后台报的状态；没在运行时是 null
  */
 export function keySourceFor(io, provider, status) {
+  if (provider.keyEnv === null) return "none";
   if (status?.keys) return status.keys[provider.id] ?? null;
   return keySource(io, provider);
 }
@@ -156,6 +158,10 @@ export async function key(args, io) {
     throw new UsageError(msg("cli.key.notInline", { providers: VENDORS.map(({ id }) => id).join(" / ") }));
   }
   const provider = named ?? currentProvider(io);
+  if (provider?.keyEnv === null) {
+    io.out(io.t("minicpm.noKey"));
+    return 0;
+  }
   // 数据隐私模式不用 key，没有"正在用的那家"：要写明是哪一家
   if (provider === undefined) {
     throw new UsageError(msg("cli.key.whichVendor", { providers: VENDORS.map(({ id }) => id).join(" / ") }));

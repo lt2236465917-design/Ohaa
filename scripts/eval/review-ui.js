@@ -3,7 +3,8 @@ const data = JSON.parse($("review-data").textContent);
 const cases = new Map(data.cases.map((entry) => [entry.id, entry]));
 const priority = new Set(data.priority);
 const ordered = [...priority, ...[...cases.keys()].filter((id) => !priority.has(id))];
-const answerKey = `ohaa-${data.dataset}`;
+const references = data.references;
+const answerKey = references ? `ohaa-reference-${references.key}` : `ohaa-${data.dataset}`;
 const draftKey = `${answerKey}-workbench`;
 const containsValidAnswers = (source) =>
   source &&
@@ -24,7 +25,7 @@ function readSaved(key, fallback) {
   }
 }
 
-const previous = data.progress?.answers ?? readSaved(answerKey, {});
+const previous = data.progress?.answers ?? readSaved(answerKey, references?.answers ?? {});
 let answers = Object.fromEntries(
   Object.entries(previous ?? {}).filter(([id, answer]) => cases.has(id) && !answerIssue(answer)),
 );
@@ -41,7 +42,9 @@ const drafts = Object.fromEntries(
 let scope = priority.size && saved.scope !== "all" ? "priority" : "all";
 const queue = () => (scope === "priority" ? [...priority] : ordered);
 const expectsFinal = data.versions.some((version) => version.stage === "final");
-const frozenReference = (answer) => (expectsFinal ? answer?.intended?.v2 : answer?.v2);
+const ready = (answer) => Boolean(answer && answer.v2?.coverage !== "unclear");
+const complete = (answer) => ready(answer) && ready(answer.intended);
+const frozenReference = (answer) => (references ? complete(answer) : expectsFinal ? answer?.intended?.v2 : answer?.v2);
 const firstUnconfirmed = (ids) => ids.find((id) => !frozenReference(answers[id])) ?? ids[0];
 let id = queue().includes(saved.id) ? saved.id : firstUnconfirmed(queue());
 
@@ -103,12 +106,26 @@ function updateQueueItems() {
         : "待确认";
     item.setAttribute("aria-current", String(itemId === id));
     item.children[1].textContent = group;
-    item.children[2].textContent = label;
+    item.children[2].textContent =
+      references && !drafts[itemId]
+        ? complete(answers[itemId])
+          ? "已确认两项"
+          : ready(answers[itemId])
+            ? "待填成品"
+            : "待核原声"
+        : label;
   }
   const ids = queue();
   const confirmed = ids.filter((key) => answers[key]).length;
   const total = Object.keys(answers).length;
   $("progress").max = ids.length;
+  if (references) {
+    const spoken = ids.filter((key) => ready(answers[key])).length;
+    const final = ids.filter((key) => complete(answers[key])).length;
+    $("progress").value = final;
+    $("status").textContent = `原声 ${spoken}/${ids.length} · 成品 ${final}/${ids.length}`;
+    return;
+  }
   $("progress").value = confirmed;
   $("status").textContent =
     scope === "priority"
@@ -411,7 +428,8 @@ function showSample({ focus = false, message = "" } = {}) {
   const draft = drafts[id];
   const index = queue().indexOf(id);
   $("sample-title").textContent = `录音 ${id}`;
-  $("sample-meta").textContent = `${index + 1} / ${queue().length} · ${entry.duration.toFixed(2)} 秒`;
+  const duration = Number.isFinite(entry.duration) ? ` · ${entry.duration.toFixed(2)} 秒` : "";
+  $("sample-meta").textContent = `${index + 1} / ${queue().length}${duration}`;
   $("group").value = draft?.group ?? answer?.group ?? entry.group;
   $("answer").value = draft?.text ?? answer?.text ?? "";
   $("terms").value = draft?.termInput ?? answer?.terms.join(", ") ?? "";
@@ -663,6 +681,10 @@ async function freezeAnswer(advance) {
     showHint("请选择严格标注状态。");
     return;
   }
+  if (references && answer.intended && !ready(answer) && ready(answer.intended)) {
+    showHint("请先核对原声。听不清时请跳过，或将成品标为无法判断。");
+    return;
+  }
   const discardHistory = (value) =>
     value?.v2 ? { ...value, v2: { coverage: value.v2.coverage, occurrences: value.v2.occurrences } } : value;
   if (previous && answer.v2 && JSON.stringify(discardHistory(previous)) !== JSON.stringify(answer)) {
@@ -702,7 +724,8 @@ function downloadJson(name, value) {
   download.click();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
-$("exportBtn").onclick = () => downloadJson("ohaa-answers.json", { dataset: data.dataset, answers });
+$("exportBtn").onclick = () =>
+  downloadJson(references ? "ohaa-references.json" : "ohaa-answers.json", { dataset: data.dataset, answers });
 $("export-judgments").onclick = () =>
   downloadJson("ohaa-adjudications.json", { dataset: data.dataset, runs: judgments });
 $("export-feedback").onclick = () => {
@@ -761,6 +784,14 @@ $("restore").onchange = async () => {
 if (data.blind) {
   $("results").hidden = true;
   $("instructions").textContent = "先听录音，再按实际听到的内容填写。听不清可以跳过。";
+}
+if (references) {
+  document.title = document.querySelector("h1").textContent = "Ohaa 原声与成品参考答案";
+  $("instructions").textContent = "盲听后分别填入实际说的话和希望粘贴的文字。两者相同时也要明确填写。听不清可跳过。";
+  document.querySelector('label[for="answer"]').textContent = "原声转写";
+  $("intended").open = true;
+  $("intended-text").placeholder = "保留原意、数字和专名，补齐标点，去掉无意义的重复与语气词";
+  $("feedback").hidden = true;
 }
 buildQueue();
 showSample();

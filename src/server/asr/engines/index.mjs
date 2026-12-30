@@ -23,6 +23,7 @@ import { joinTexts, planWindows } from "../segment.mjs";
 
 // gpu：能不能用显卡跑（options.backend 认 auto、cpu…）；不能的只跑在 CPU 上，不看 backend
 export const ENGINES = Object.freeze([
+  Object.freeze({ id: "mlx-qwen3-asr", name: "MLX Qwen3-ASR", gpu: true, load: () => import("./mlx-qwen3-asr.mjs") }),
   Object.freeze({ id: "sherpa-onnx", name: "sherpa-onnx", gpu: false, load: () => import("./sherpa-onnx.mjs") }),
   Object.freeze({
     id: "transcribe-cpp",
@@ -72,7 +73,10 @@ export function windowed(transcriber, maxSeconds, support = null) {
       const parts = [];
       for (const [start, end] of planWindows(samples, SPEECH_SAMPLE_RATE, maxSeconds)) {
         signal?.throwIfAborted();
-        parts.push((await transcriber.transcribe(samples.subarray(start, end), { vocabulary: terms })).text);
+        parts.push(
+          (await transcriber.transcribe(samples.subarray(start, end), { vocabulary: terms, ...(signal && { signal }) }))
+            .text,
+        );
       }
       return { text: joinTexts(parts) };
     },

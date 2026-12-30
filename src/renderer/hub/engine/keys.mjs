@@ -247,7 +247,7 @@ export function createKeys(ctx) {
   }
 
   function render() {
-    const { platforms } = ctx.setup.plaza;
+    const platforms = ctx.setup.plaza.platforms.filter((item) => item.keyEnv !== null);
     const keyed = platforms.filter(({ key }) => key).length;
     $("keys-trigger").replaceChildren(
       svg("i-key-round"),

@@ -1,4 +1,5 @@
 import { LocalizedError, msg } from "../../i18n/index.mjs";
+import { MLX_EDITORS } from "../../models/mlx-models.mjs";
 
 // 润色这一跳（本地转写出的原文 → 成品文字）用的纯文字大模型，一家一项。每家写清：走哪种接口协议、默认地址、
 // 默认模型、为了快要多带哪些参数、怎么算钱。
@@ -149,6 +150,22 @@ export const CHAT_VENDORS = Object.freeze([
     prices: () => import("./prices/minimax.mjs"),
   }),
   Object.freeze({
+    id: "minicpm",
+    name: "OpenBMB MiniCPM",
+    keyEnv: null,
+    keyPage: null,
+    protocol: "openai-chat",
+    baseUrl: "http://127.0.0.1:11434/v1",
+    defaultModel: "minicpm5-15b-a2.5b",
+    request: Object.freeze({ chat_template_kwargs: Object.freeze({ enable_thinking: false }) }),
+    models: models([
+      { id: "minicpm5-15b-a2.5b", name: "MiniCPM5 15B-A2.5B", maker: "minicpm" },
+      { id: "minicpm5-2b", name: "MiniCPM5 2B", maker: "minicpm" },
+      ...MLX_EDITORS.map(({ id, name }) => ({ id, name, maker: "minicpm" })),
+    ]),
+    prices: () => import("./prices/minicpm.mjs"),
+  }),
+  Object.freeze({
     id: "custom",
     // 报错时说的是用户填的那个地址的主机名（chatEndpoint），这里的名字只在列清单时用
     name: "Custom",
@@ -277,8 +294,18 @@ export function normalizeBaseUrl(value) {
  * @returns {{ baseUrl: string, name: string }}
  */
 export function chatEndpoint(vendor, { customUrl = null } = {}) {
+  if (vendor.id === "minicpm")
+    return { baseUrl: loopbackUrl(process.env.OHAA_MINICPM_URL || vendor.baseUrl), name: vendor.name };
   if (vendor.baseUrl !== null) return { baseUrl: vendor.baseUrl, name: vendor.name };
   if (!customUrl) throw new LocalizedError(msg("chat.urlMissing"));
   const baseUrl = normalizeBaseUrl(customUrl);
   return { baseUrl, name: new URL(baseUrl).host };
+}
+
+/** 本机渠道仅允许回环地址，完整的 Chat Completions 路径也可以。 */
+export function loopbackUrl(value) {
+  const base = normalizeBaseUrl(value);
+  if (!["127.0.0.1", "[::1]", "localhost"].includes(new URL(base).hostname))
+    throw new LocalizedError(msg("minicpm.loopback"));
+  return base;
 }

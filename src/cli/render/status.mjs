@@ -26,7 +26,8 @@ function modelInUse(status, settings) {
 
 function keyLine(key, provider, t) {
   // 数据隐私模式不用 key
-  if (key.source === "none") return t("cli.status.keyNone");
+  if (key.source === "none" && (!provider || key.state === "ready"))
+    return t(provider?.keyEnv === null ? "minicpm.noKey" : "cli.status.keyNone");
   // 启动时够不着的话先用着，如实说还没验证
   const unverified = key.verified === false;
   const named = { variable: provider.keyEnv, provider: provider.name, problem: key.problem };
@@ -138,7 +139,11 @@ function nativeEntries(status, settings, t) {
     [t("cli.status.model"), model],
   ];
   // 报了模式的版本才写这一行
-  if (status.mode) entries.splice(1, 0, [t("cli.status.mode"), t("modes.native")]);
+  if (status.mode)
+    entries.splice(1, 0, [
+      t("cli.status.mode"),
+      t(provider.keyEnv === null ? "providers.minicpm-o.name" : "modes.native"),
+    ]);
   return entries;
 }
 

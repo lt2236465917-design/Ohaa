@@ -26,10 +26,11 @@ const problem = (fn) => {
 /** 写错时报的那句话里说到了什么 */
 const says = (fn, pattern) => assert.match(problem(fn), pattern);
 
-test("每一家说的协议都登记了；登记了地址的是 https", () => {
+test("每一家说的协议都登记了；云端地址要求 https，本机地址限定为回环", () => {
   for (const vendor of CHAT_VENDORS) {
     assert.ok(PROTOCOLS[vendor.protocol], `${vendor.id} 的协议 ${vendor.protocol} 没有登记`);
-    if (vendor.baseUrl !== null) assert.match(vendor.baseUrl, /^https:\/\//);
+    if (vendor.id === "minicpm") assert.equal(vendor.baseUrl, "http://127.0.0.1:11434/v1");
+    else if (vendor.baseUrl !== null) assert.match(vendor.baseUrl, /^https:\/\//);
     assert.match(vendor.id, /^[a-z0-9]+$/, "id 要能当 key 文件名");
   }
 });

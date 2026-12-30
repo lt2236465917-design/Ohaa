@@ -5,10 +5,10 @@ import { patchSettings, resolveSettings, routeOf } from "../storage/settings.mjs
 import { estimateTime, monthlyCost } from "./estimate.mjs";
 
 // 官网费用一段的两个方案每月多少（每天 100 次）：和模型页推荐组合同一套算法、同一份价目。
-// 付费的是本机转写加 DeepSeek 润色（local-deepseek），免费的是纯本机（private-qwen）。
+// 付费的是本机转写加 DeepSeek 润色（hybrid），免费的是纯本机（offline）。
 // 官网构建时拿不到 App 的依赖，所以先算好写进 website/src/costs.json（npm run plan-costs），测试守着两边对得上。
 
-export const PLANS = Object.freeze({ paid: "local-deepseek", free: "private-qwen" });
+export const PLANS = Object.freeze({ paid: "hybrid", free: "offline" });
 
 /**
  * @param {Date} now 按哪一天的价（estimateTime 取那天北京时间上午 10:30，工作日高峰）

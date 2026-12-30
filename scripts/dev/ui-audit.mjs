@@ -79,18 +79,15 @@ try {
   // 混合识别方式卡的新口径：转写可本机可云端，录音是否上传取决于所选转写模型
   await page.locator(".mode-card").getByText("录音留在本机 · 联网按量计费", { exact: true }).waitFor();
 
-  // 推荐方案回归：在用的方案缺 key 时（mock 用 OHAA_UI_BLOCKED_PRESET 造这个状态），
-  // 不能拿"使用中"盖住补救入口，要露出"配置密钥"，点了能进 API 密钥弹窗
-  await page.getByRole("button", { name: "推荐方案" }).click();
-  const presetsDialog = page.getByRole("dialog");
-  await presetsDialog.waitFor();
-  const geminiRow = presetsDialog.getByRole("listitem").filter({ hasText: "Gemini" });
-  await geminiRow.getByRole("button", { name: "配置密钥" }).click();
+  // A missing key must be repairable from the active plan itself.
+  assert.equal(await page.locator(".mode-card").count(), 3);
+  assert.equal(await page.locator("#engine-advanced, #engine-presets").count(), 0);
+  await page.locator(".plan-summary").getByRole("button", { name: "配置密钥" }).click();
   const keysDialog = page.getByRole("dialog");
   await keysDialog.getByText(/申请一个 API 密钥/).waitFor();
   await page.keyboard.press("Escape");
   await keysDialog.waitFor({ state: "hidden" });
-  console.log("[ui] 推荐方案：在用但缺 key 的方案露出配置密钥入口通过");
+  console.log("[ui] 当前方案缺密钥时可直接配置");
 
   // 3. 历史页
   await page.getByRole("button", { name: "历史", exact: true }).click();
@@ -224,21 +221,32 @@ try {
   console.log("[ui] 设置弹窗 5 分栏切换通过");
   await page.keyboard.press("Escape");
 
-  // 快速连续切换识别方式：普通提示同槽顶替，过渡结束后只剩最新一条
+  // Hybrid and offline tiers share their ASR. A preview must never change the active plan.
   await page.getByRole("button", { name: "引擎", exact: true }).click();
-  await page.locator("button.mode-card").first().waitFor();
-  await page.locator("button.mode-card").nth(1).click();
-  await page.getByText(/已切换至/).waitFor();
-  await page.locator("button.mode-card").nth(0).click();
-  await page.getByText(/已切换至云端识别/).waitFor();
-  await page.waitForTimeout(400);
-  const toastCount = await page.evaluate(
-    () =>
-      [...document.querySelectorAll("[data-sonner-toast]")].filter((el) => el.getBoundingClientRect().height > 0)
-        .length,
-  );
-  assert.equal(toastCount, 1, `快速切换后应只剩 1 条提示，实际 ${toastCount}`);
-  console.log("[ui] 快速切换方式后只剩最新一条提示通过");
+  const plans = page.locator("button.mode-card");
+  const summary = page.locator(".plan-summary");
+  await plans.nth(1).click();
+  await summary.getByText("DeepSeek V4.1 Flash", { exact: true }).waitFor();
+  assert.equal(await summary.locator(".engine-picker").count(), 0);
+  assert.equal(await summary.locator(".segment").count(), 2);
+  await summary.getByRole("button", { name: "轻量", exact: true }).click();
+  await summary.getByText("Maxkuo Qwen3-ASR 0.6B (MLX 8-bit)", { exact: true }).waitFor();
+  await summary.getByRole("button", { name: "高性能", exact: true }).click();
+  await summary.getByText("Maxkuo Qwen3-ASR 1.7B (MLX 8-bit)", { exact: true }).waitFor();
+  await plans.nth(2).click();
+  await summary.getByText(/MiniCPM5.?15B-A2.5B/).waitFor();
+  assert.equal(await summary.locator(".segment").count(), 2);
+  await summary.getByRole("button", { name: "轻量", exact: true }).click();
+  await summary.getByText("MiniCPM5 2B (MLX 6-bit)", { exact: true }).waitFor();
+  await summary.getByText("Maxkuo Qwen3-ASR 0.6B (MLX 8-bit)", { exact: true }).waitFor();
+  assert.equal(await summary.getByText(/32 GB|MiniCPM-o/).count(), 0);
+  await summary.getByRole("button", { name: "高性能", exact: true }).click();
+  await summary.getByText("MiniCPM5 15B-A2.5B (MLX 4-bit)", { exact: true }).waitFor();
+  await plans.first().click();
+  assert.equal(await summary.locator(".segment, .engine-picker").count(), 0);
+  await summary.getByText("当前方案", { exact: true }).waitFor();
+  await summary.getByText("Qwen3.8 Omni Flash", { exact: true }).waitFor();
+  console.log("[ui] 三个模式，混合与纯本地双档位，预览不改当前方案");
 
   assert.deepEqual(errors, [], `存在未捕获的 pageerror: ${errors.join("; ")}`);
   assert.deepEqual(consoleErrors, [], `存在 console.error: ${consoleErrors.join("; ")}`);

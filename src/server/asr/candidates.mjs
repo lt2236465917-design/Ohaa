@@ -1,11 +1,19 @@
 import { fitTerms } from "../../vocabulary/support.mjs";
 import { SPEECH_SAMPLE_RATE } from "../audio/pcm.mjs";
+import { checkedName, distinctNames, mixedName, nameConflict, restoreMixedName, spokenName } from "./name-evidence.mjs";
 
 const RETRY_MS = 1_500;
 const CHECK_MS = 500;
 const MAX_CHECK_MS = 850;
-const OPTIONAL_CHECKS = new Set(["quantity_bound", "vocabulary_fragment", "context_conflict"]);
+const OPTIONAL_CHECKS = new Set([
+  "quantity_bound",
+  "vocabulary_fragment",
+  "context_conflict",
+  "name_conflict",
+  "level_drop",
+]);
 export const ECHO_ONLY_RETRY = "echo-only";
+export const GUARDED_RETRY = "guarded";
 const tokenized = (text) =>
   text
     .normalize("NFKC")
@@ -13,22 +21,24 @@ const tokenized = (text) =>
     .match(/[a-z0-9]+|\p{Script=Han}|[\p{L}\p{N}]+/gu) ?? [];
 const NO_CONTENT = /^(?:[嗯呃额啊哦唔哎]+|uh+|um+|hm+|none|null|n\/a)[\s，。.!！？?…]*$/iu;
 
-// 词表前可能有一个语气词。检查占比足够的连续区间，保留正常速度朗读、乱序列举和普通英文。
-// 只有词序、两侧覆盖率和不合理的语速同时满足，才值得在同一份 PCM 上重新确认。
+// 模型可能从词表中间开始照抄。只看这一串占转写的比例，不能因前面还有未读的词就放过它。
+// 允许少量语气词；有正常句首时，要求更长的连续词表直接占据句尾。正常语速的列举保留。
 function orderedEcho(tokens, terms, samples) {
-  if (terms.length < 5) return false;
+  if (terms.length < 5 || tokens.length < 5) return false;
   const entries = terms.map(tokenized).filter((term) => term.length > 0);
-  const minimum = Math.max(5, Math.ceil(entries.length * 0.7));
   const coverage = Math.ceil(tokens.length * 0.85);
-  if (tokens.length < minimum || coverage > entries.reduce((n, term) => n + term.length, 0)) return false;
-  for (let start = 0; start <= entries.length - minimum; start++) {
-    for (let offset = 0; offset <= tokens.length - coverage; offset++) {
+  const half = Math.ceil(tokens.length / 2);
+  if (half > entries.reduce((n, term) => n + term.length, 0)) return false;
+  for (let start = 0; start <= entries.length - 5; start++) {
+    for (let offset = 0; offset <= tokens.length - half; offset++) {
       let cursor = offset;
       for (let i = start; i < entries.length; i++) {
         const term = entries[i];
         if (!term.every((token, j) => tokens[cursor + j] === token)) break;
         cursor += term.length;
-        if (i - start + 1 >= minimum && cursor - offset >= coverage) return implausiblyFast(samples, tokens.length);
+        const count = i - start + 1;
+        if ((count >= 5 && cursor - offset >= coverage) || (count >= 8 && cursor === tokens.length))
+          return implausiblyFast(samples, tokens.length);
       }
     }
   }
@@ -42,8 +52,58 @@ function framePower(samples, start) {
   return energy / FRAME;
 }
 
+// 停顿后说话声变轻时，后半句的英文有时会解成一个更常见的近音词。只给无词表复听
+// 调平音量，不切掉停顿，不改首轮、预览或存档。没有时间戳，文字位置只用于排除前半句。
+function levelAfterPause(samples, position, rechecking) {
+  const power = Array.from({ length: Math.floor(samples.length / FRAME) }, (_, i) => framePower(samples, i * FRAME));
+  const quantile = (values, fraction) => values.sort((a, b) => a - b)[Math.floor(values.length * fraction)];
+  const loud = quantile(power.slice(), 0.9);
+  if (loud < 0.02 ** 2) return null;
+  const threshold = loud / 16; // 比响亮段低 12 dB，忽略单帧脉冲
+  let first = -1,
+    last = -1,
+    start = 0,
+    end = 0;
+  for (let i = 0; i < power.length; i++) {
+    if (power[i] < threshold || ((power[i - 1] ?? 0) < threshold && (power[i + 1] ?? 0) < threshold)) continue;
+    if (first === -1) first = i;
+    if (last - first >= 40 && power.length - i >= 40 && i - last - 1 > end - start) {
+      start = last + 1;
+      end = i;
+    }
+    last = i;
+  }
+  // 至少停顿 300 ms。单独发起复听时，要求两侧各有一秒有效信号，避免短促
+  // 收尾触发额外推理。已有专名复听时，半秒信号即可用来估计音量。
+  if (end - start < 15 || last - end < 40 || position < (start - first) / (last - first)) return null;
+  const before = power.slice(first, start);
+  const after = power.slice(end, last + 1);
+  const minimum = rechecking ? 25 : 50;
+  if ([before, after].some((part) => part.filter((p) => p >= threshold).length < minimum)) return null;
+  const left = quantile(before, 0.75);
+  const right = quantile(after, 0.75);
+  // 至少相差 6 dB，后段也要明显高于停顿底噪。增益在停顿内渐变，留出峰值余量。
+  if (left < 4 * right || right < 0.01 ** 2 || right < 8 * quantile(power.slice(start, end), 0.5)) return null;
+  const from = start * FRAME,
+    to = end * FRAME;
+  let peak = 0;
+  for (let i = from; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  const gain = Math.min(Math.sqrt(left / right), 4, 0.98 / peak);
+  if (gain < 2) return null;
+  // 模型按固定窗口编码，热键按下后等多久开口也会改变分块。保留 800 ms 起音余量，
+  // 不足就补静音；若更早就有持续的低声信号，宁可不裁。
+  const trim = first - 40;
+  const early = trim > 0 && activity(samples.subarray(0, trim * FRAME));
+  const shift = early && early.end - early.first >= 5 * FRAME ? 0 : -trim * FRAME;
+  const adjusted = new Float32Array(samples.length + shift);
+  adjusted.set(samples.subarray(Math.max(0, -shift)), Math.max(0, shift));
+  for (let i = from; i < samples.length; i++)
+    adjusted[i + shift] *= i < to ? 1 + ((gain - 1) * (i - from)) / (to - from) : gain;
+  return adjusted;
+}
+
 // 两帧持续有能量才算有信号。保留句中的停顿，记录是否真的连读。
-function activity(samples) {
+export function activity(samples) {
   let consecutive = 0;
   let strongFrames = 0;
   let first = -1;
@@ -326,11 +386,35 @@ export async function recognizeCandidates(
       },
     };
   }
-  if (retry === ECHO_ONLY_RETRY && !first.trim()) return { text: first };
-  if (quietFiller(samples, first, terms)) return { text: "", reason: "transcript_quiet", recovery: first };
+  const guarded = retry === GUARDED_RETRY;
+  if ((guarded || retry === ECHO_ONLY_RETRY) && !first.trim()) return { text: first };
+  if (!guarded && quietFiller(samples, first, terms)) return { text: "", reason: "transcript_quiet", recovery: first };
   const fitted = fitTerms(terms, support);
-  const risk = fitted.length ? candidateRisk(samples, first, fitted, { echoOnly: retry === ECHO_ONLY_RETRY }) : null;
-  if (!risk) return { text: first };
+  const checkMixed =
+    guarded &&
+    support?.kind === "hotwords" &&
+    samples.length >= 2 * SPEECH_SAMPLE_RATE &&
+    samples.length <= 12 * SPEECH_SAMPLE_RATE;
+  if (!fitted.length && !checkMixed) return { text: first };
+  const initialRisk = guarded
+    ? orderedEcho(tokenized(first), fitted, samples) && "ordered_vocabulary_echo"
+    : candidateRisk(samples, first, fitted, { echoOnly: retry === ECHO_ONLY_RETRY });
+  const conflict =
+    guarded &&
+    fitted.length > 0 &&
+    !initialRisk &&
+    samples.length <= 12 * SPEECH_SAMPLE_RATE &&
+    (await nameConflict(first, fitted));
+  const mixed = checkMixed && !initialRisk && !conflict?.mentions && mixedName(first, vocabulary);
+  const leveled = mixed && levelAfterPause(samples, mixed.position, Boolean(conflict));
+  signal?.throwIfAborted();
+  if (!fitted.length && !leveled) return { text: first };
+  const risk = initialRisk || (conflict && "name_conflict") || (leveled && "level_drop");
+  if (!risk) {
+    const candidate = guarded ? await distinctNames(first, fitted) : { text: first };
+    signal?.throwIfAborted();
+    return candidate;
+  }
   const started = performance.now();
   // 原生识别在请求超时后仍可能占用工作进程。可选的中文核对按首轮耗时留出
   // 余量，预计连首轮都跑不完时就不排队，给后续听写让路。
@@ -370,7 +454,7 @@ export async function recognizeCandidates(
       rejectOnAbort = () => reject(secondSignal.reason);
       secondSignal.addEventListener("abort", rejectOnAbort, { once: true });
     });
-    const confirmation = risk === "split_compound" ? spellingAudio(samples) : samples;
+    const confirmation = leveled || (risk === "split_compound" ? spellingAudio(samples) : samples);
     second = (
       await Promise.race([
         transcriber.transcribe(confirmation, { signal: secondSignal, audioId, vocabulary: [] }),
@@ -386,9 +470,28 @@ export async function recognizeCandidates(
     secondSignal.removeEventListener("abort", rejectOnAbort);
   }
   signal?.throwIfAborted();
+  if (conflict || leveled) {
+    const checked = conflict && second && activity(samples) && (await checkedName(first, second, conflict, fitted));
+    signal?.throwIfAborted();
+    const base = checked?.text ?? first;
+    const text = leveled && second ? restoreMixedName(base, second, mixed) : base;
+    if (!checked && text === first) return { text, diagnostic: describe("first", true, status) };
+    return {
+      ...(checked && { ...checked, rejectedName: conflict.term, verifiedName: !checked.pronunciation }),
+      text,
+      diagnostic: describe("second", true, status),
+    };
+  }
   const selection = chooseCandidate(samples, first, second, fitted, risk);
   const diagnostic = describe(selection, true, status);
-  return selection === "withheld"
-    ? withheld(diagnostic)
-    : { text: selection === "second" ? second : first, diagnostic };
+  if (selection === "withheld") return withheld(diagnostic);
+  if (selection === "second" && risk === "ordered_vocabulary_echo") {
+    const name = first.match(/^[a-z]{3,}(?=[\s，、,])/i)?.[0];
+    if (name) {
+      const candidate = guarded ? await spokenName(second, name, fitted) : { text: second };
+      signal?.throwIfAborted();
+      return { ...candidate, diagnostic, rejectedName: name, ...(candidate.text !== second && { verifiedName: true }) };
+    }
+  }
+  return { text: selection === "second" ? second : first, diagnostic };
 }

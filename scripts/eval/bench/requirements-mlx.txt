@@ -1,0 +1,15 @@
+# 从项目根目录在 Apple Silicon 上准备评测进程。只安装运行库，权重另行手动准备。
+# uv venv --python 3.12 .tools/ohaa-mlx
+# uv pip install --python .tools/ohaa-mlx/bin/python --only-binary=:all: -r scripts/eval/bench/requirements-mlx.txt
+mlx==0.33.0
+mlx-audio==0.6.13
+mlx-qwen3-asr==0.4.4
+mlx-lm==0.32.2
+mlx-vlm==0.8.6
+transformers==5.27.1
+
+# Fun-ASR 4/8-bit 使用与 mlx-audio 同名的 Python 模块，必须分开安装。
+# Plus 的全量依赖会再次安装 mlx-audio。这里只安装从内存 PCM 转写所需的依赖。
+# uv venv --python 3.12 .tools/ohaa-mlx-plus
+# uv pip install --python .tools/ohaa-mlx-plus/bin/python --only-binary=:all: --no-deps mlx-audio-plus==0.1.8
+# uv pip install --python .tools/ohaa-mlx-plus/bin/python --only-binary=:all: mlx==0.33.0 numpy==2.6.0 transformers==4.57.6

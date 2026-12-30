@@ -7,6 +7,7 @@
 // prices 是价目模块：costOf 记账，listPrice 给模型广场标价。
 
 import { LocalizedError, msg } from "../../i18n/index.mjs";
+import { OMNI_PAIR } from "../../models/minicpm.mjs";
 
 export const PROVIDERS = Object.freeze([
   Object.freeze({
@@ -64,6 +65,17 @@ export const PROVIDERS = Object.freeze([
     ),
     load: () => import("./bailian.mjs"),
     prices: () => import("./prices/bailian.mjs"),
+  }),
+  Object.freeze({
+    id: "minicpm-o",
+    name: "MiniCPM-o 4.5",
+    keyEnv: null,
+    keyPage: null,
+    defaultModel: "minicpm-o-4.5",
+    thinkingLevels: null,
+    models: Object.freeze([Object.freeze({ id: "minicpm-o-4.5", name: "MiniCPM-o 4.5", maker: "minicpm" }), OMNI_PAIR]),
+    load: () => import("./minicpm-o.mjs"),
+    prices: () => import("./prices/minicpm-o.mjs"),
   }),
 ]);
 

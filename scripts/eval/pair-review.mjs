@@ -94,7 +94,7 @@ export function decodePairs({ dir, data, runs, review, key }) {
   return mapped;
 }
 
-export function pairReview({ dir, data, runs, key, hash, exploratory = false }) {
+export function pairReview({ dir, data, runs, key, hash, exploratory = false, nextStep }) {
   if (!exploratory && runs.some((r) => r.stage !== "final")) throw Error("历史成品请用 explore 单独做探索性盲评");
   for (const run of runs) validate(data, run, { dataset: data.dataset, answers: {} });
   for (const { id, digest } of data.cases) {
@@ -114,7 +114,7 @@ export function pairReview({ dir, data, runs, key, hash, exploratory = false }) 
   if (!existsSync(file)) writeProductReview(file, sheet, dir);
   console.log(file);
   console.log(
-    `${sheet.rows.length} 条成品，${sheet.rows.filter((r) => !r.same).length} 条两版有差异。导出后用 ${exploratory ? "explore" : "decide"} 的 --pairs 参数评分。`,
+    `${sheet.rows.length} 条成品，${sheet.rows.filter((r) => !r.same).length} 条两版有差异。${nextStep ?? `导出后用 ${exploratory ? "explore" : "decide"} 的 --pairs 参数评分。`}`,
   );
   return { study, file };
 }

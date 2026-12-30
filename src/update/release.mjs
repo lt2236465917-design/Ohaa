@@ -138,6 +138,7 @@ export function createRelease({ env }) {
           if (error.code !== "ENOENT") console.warn(`读取下载进度失败（${part}）：${error.message}`);
         }
         onProgress?.({ downloadedBytes: Math.min(bytes, entry.size), totalBytes: entry.size });
+        return bytes;
       };
       if (await matches(file, entry)) {
         onProgress?.({ downloadedBytes: entry.size, totalBytes: entry.size });
@@ -155,8 +156,9 @@ export function createRelease({ env }) {
       }
       progress();
       const timer = setInterval(progress, 250);
+      let diagnostic;
       try {
-        await run(
+        diagnostic = await run(
           "curl",
           [
             "-fsSL",
@@ -175,7 +177,7 @@ export function createRelease({ env }) {
             part,
             url,
           ],
-          { env },
+          { env, captureStderr: true },
         );
       } catch (error) {
         throw new LocalizedError(msg("update.unreachable", { url, reason: error.said ?? error.message }), {
@@ -184,7 +186,12 @@ export function createRelease({ env }) {
       } finally {
         clearInterval(timer);
       }
-      progress();
+      // 有些 curl 在 --retry 下报告传输错误却退出 0。重试成功也会留下诊断，
+      // 所以完整的包仍按大小和摘要校验，未传完的则保留断点。
+      const received = progress();
+      if (received < entry.size && (diagnostic || !existsSync(part))) {
+        throw new LocalizedError(msg("update.unreachable", { url, reason: diagnostic || "curl (0 B)" }));
+      }
       if (!(await matches(part, entry))) {
         rmSync(part, { force: true });
         throw new LocalizedError(msg("update.checksum", { object: entry.file }));

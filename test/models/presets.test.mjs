@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadPriceBook } from "../../src/app/model-plaza.mjs";
 import { findLocale } from "../../src/i18n/index.mjs";
-import { CHIPS, findModel } from "../../src/models/catalog.mjs";
-import { PRESETS, presetsFor } from "../../src/models/presets.mjs";
+import { findModel } from "../../src/models/catalog.mjs";
+import { MLX_ASR_LIGHT, MLX_ASR_PRO, MLX_TEXT_LIGHT, MLX_TEXT_PRO } from "../../src/models/mlx.mjs";
+import { PRESETS, voicePlansFor } from "../../src/models/presets.mjs";
 import { CLOUD_TRANSCRIBERS, cloudTranscriberOf } from "../../src/server/asr/cloud/vendors.mjs";
 import { CHAT_VENDORS } from "../../src/server/chat/vendors.mjs";
 import { MODES } from "../../src/server/modes.mjs";
@@ -37,7 +38,7 @@ test("id 不重复；方式是三种之一；带的设置都属于那种方式�
   }
 });
 
-test("引用的模型都在清单里、拿真 key 调过；芯片写的是认识的那几类", () => {
+test("方案引用的模型都在清单里且无未验证标记", () => {
   for (const preset of PRESETS) {
     const route = routeOfPreset(preset);
     if (route.mode === "native") {
@@ -55,47 +56,71 @@ test("引用的模型都在清单里、拿真 key 调过；芯片写的是认识
         );
       }
     }
-    for (const chip of preset.chips ?? []) {
-      assert.ok(
-        CHIPS.some(({ id }) => id === chip),
-        `${preset.id}：不认识的芯片 ${chip}`,
-      );
+  }
+});
+
+test("三种模式按内存推荐，Apple Silicon 的混合与纯本地按档位共用识别器，其他环境使用兼容方案", () => {
+  for (const chip of ["apple-silicon", "intel-mac", "windows-x64"]) {
+    const mlx = chip === "apple-silicon";
+    const plans = voicePlansFor(chip);
+    assert.deepEqual(
+      plans.map((p) => p.id),
+      ["cloud", "hybrid", "offline"],
+    );
+    const [, hybrid, offline] = plans;
+    assert.ok(findModel(hybrid.settings.transcriber));
+    assert.equal(offline.settings.transcriber, hybrid.settings.transcriber);
+    const [, smallHybrid, smaller] = voicePlansFor(chip, 16 * 2 ** 30);
+    const light = mlx ? MLX_TEXT_LIGHT : "minicpm5-2b";
+    const pro = mlx ? MLX_TEXT_PRO : "minicpm5-15b-a2.5b";
+    assert.equal(smaller.device, light);
+    assert.equal(voicePlansFor(chip, 32 * 2 ** 30)[2].device, pro);
+    assert.equal(smallHybrid.settings.transcriber, smaller.settings.transcriber);
+    if (mlx) {
+      assert.equal(smallHybrid.settings.transcriber, MLX_ASR_LIGHT);
+      assert.equal(hybrid.settings.transcriber, MLX_ASR_PRO);
+      assert.equal(offline.fallback, MLX_TEXT_LIGHT);
+      assert.equal(smaller.fallback, undefined);
+      assert.equal(voicePlansFor(chip, 16 * 2 ** 30, false)[2].device, "minicpm5-2b");
+      for (const tier of hybrid.editors) {
+        assert.equal(tier.settings.polish, "deepseek/deepseek-flash");
+        assert.equal(tier.fallback, MLX_TEXT_LIGHT);
+        assert.equal(tier.device, undefined);
+      }
+    }
+    for (const card of [offline, smaller]) {
+      assert.deepEqual(card.editors.map((item) => item.device).sort(), [light, pro].sort());
+      for (const editor of card.editors) {
+        const matching = mlx ? hybrid.editors.find((item) => item.tier === editor.tier) : hybrid;
+        assert.equal(editor.settings.transcriber, matching.settings.transcriber);
+        assert.ok(findModel(editor.settings.transcriber));
+        assert.equal(editor.settings.polish, `minicpm/${editor.device}`);
+        assert.ok(listed(CHAT_VENDORS, "minicpm", editor.device));
+      }
     }
   }
 });
 
-test("发布包覆盖的每类芯片都有用本机模型的组合（数据隐私和本机转写加润色各一个）", () => {
-  // 发布包打了这几类（scripts/release/release.mjs）；Windows ARM 没有发布包
-  for (const chip of ["apple-silicon", "intel-mac", "windows-x64"]) {
-    const ours = presetsFor(chip);
-    assert.ok(
-      ours.some(({ mode }) => mode === "private"),
-      `${chip}：没有数据隐私模式的组合`,
-    );
-    assert.ok(
-      ours.some(({ mode, settings }) => mode === "local" && findModel(settings.transcriber)),
-      `${chip}：没有本机转写加润色的组合`,
-    );
-  }
-});
-
-test("每个组合都算得出每月多少钱（没量过的家要先量一下）", async () => {
-  const { costOf } = await loadPriceBook();
+test("有典型用量的方案能算月费，千问直出只按已知单价展示", async () => {
+  const { costOf, priceOf } = await loadPriceBook();
   const at = estimateTime(new Date("2026-10-19T00:00:00Z"));
   for (const preset of PRESETS) {
     const cost = monthlyCost(routeOfPreset(preset), costOf, at);
+    if (preset.id === "cloud") {
+      const { provider, model } = routeOfPreset(preset).model;
+      const rates = priceOf("native", provider, model);
+      assert.ok(rates.input > 0 && rates.output > 0);
+      assert.equal(cost, null);
+      continue;
+    }
     assert.ok(cost !== null && cost >= 0, `${preset.id}：算不出月成本`);
   }
 });
 
-test("文案中英都有名字，没有删了组合还留着的文案", () => {
-  const ids = PRESETS.map(({ id }) => id).sort();
-  for (const locale of ["zh-CN", "en"]) {
-    const texts = findLocale(locale).messages.presets?.items ?? {};
-    for (const id of ids) {
-      assert.equal(typeof texts[id]?.name, "string", `${locale} 少了 presets.${id}.name`);
-    }
-    const extra = Object.keys(texts).filter((key) => !ids.includes(key));
-    assert.deepEqual(extra, [], `${locale} 里多出来的组合文案`);
+test("三种语言的方案卡片与可用方案一致", () => {
+  for (const locale of ["zh-CN", "zh-TW", "en"]) {
+    const texts = findLocale(locale).messages.plans;
+    const ids = Object.keys(texts).filter((key) => texts[key].title);
+    assert.deepEqual(ids.sort(), PRESETS.map(({ id }) => id).sort());
   }
 });

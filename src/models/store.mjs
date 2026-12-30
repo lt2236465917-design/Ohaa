@@ -13,6 +13,7 @@ import {
 import { open } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { DEFAULT_SOURCE, downloadSize, downloadUrls } from "./catalog.mjs";
+import { borrowedMLXPath } from "./mlx-location.mjs";
 
 // 模型仓：把配置表（catalog.mjs）里的模型下载到本机、校验、列出、删除。App、命令行、评测用的都是它。
 // 一个模型一个目录 <仓>/<模型 id>/，文件照配置表里的相对路径放。每个文件先写成 .part，sha256 对上了才改回原名；
@@ -50,7 +51,7 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
     return stat?.isFile() && stat.size === file.size;
   }
 
-  function isInstalled(model) {
+  function installedHere(model) {
     const path = join(dirOf(model), RECEIPT);
     if (!existsSync(path)) return false;
     // 收据损坏或清理工具移走了某个文件时，仍应能打开窗口并重新下载。
@@ -65,6 +66,10 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
       return false;
     }
   }
+
+  // Keep all mutations under the managed directory, even if an external model appears mid-download.
+  const borrowed = (model) => !installedHere(model) && borrowedMLXPath(model, dir);
+  const isInstalled = (model) => installedHere(model) || Boolean(borrowedMLXPath(model, dir));
 
   /** 已经在那儿、内容也对的文件不再下：断了重来时只补缺的 */
   async function alreadyThere(path, file, signal) {
@@ -203,7 +208,8 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
   }
 
   return {
-    dirOf,
+    dirOf: (model) => borrowed(model) || dirOf(model),
+    isBorrowed: (model) => Boolean(borrowed(model)),
     isInstalled,
 
     /**
@@ -214,7 +220,9 @@ export function createModelStore({ dir, fetch = globalThis.fetch, source = DEFAU
      */
     async install(model, { signal, onProgress } = {}) {
       signal?.throwIfAborted();
-      if (isInstalled(model)) return dirOf(model);
+      if (installedHere(model)) return dirOf(model);
+      const external = borrowedMLXPath(model, dir);
+      if (external) return external;
       // 收据最后写：中途失败、被打断时没有收据，下次还会接着补
       rmSync(join(dirOf(model), RECEIPT), { force: true });
       const total = downloadSize(model);

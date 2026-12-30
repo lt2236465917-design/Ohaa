@@ -43,7 +43,7 @@ MIN_MACOS_MAJOR=12
 MIN_VERSION="0.11.0"
 # 从这个版本起才认得装在默认位置以外（定位文件），见 check_version_place
 MIN_PLACE_VERSION="0.12.0"
-# 下载的包约 95 MB，解开约 390 MB；升级时旧的要等新的放好才删
+# Intel 沿用原来的预留量。Apple 芯片版还需要容纳包内的 MLX 运行环境和压缩文件。
 NEEDED_MB=1000
 # macOS 上 Unix 套接字的路径最长 103 个字节，控制通道在 <目录>/run/control.sock
 MAX_HOME_BYTES=86
@@ -146,7 +146,12 @@ check_system() {
       ;;
     *) fail "Unknown chip: $(uname -m)" "Ohaa is built for Apple silicon (arm64) and Intel (x86_64)." ;;
   esac
-  if [ "$ARCH" = "arm64" ]; then ok "Apple silicon"; else ok "Intel"; fi
+  if [ "$ARCH" = "arm64" ]; then
+    NEEDED_MB=1700
+    ok "Apple silicon"
+  else
+    ok "Intel"
+  fi
 
   local tool missing=""
   for tool in curl tar shasum mktemp awk od sed df; do

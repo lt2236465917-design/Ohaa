@@ -23,7 +23,7 @@ const MISSING = { state: "missing", source: null, problem: null };
  *             none（路线不用 key：数据隐私模式）
  *   problem   给用户看的一句原因：一句还没定语言的话（msg），模型回的原话是一段字，由显示它的那一端翻
  *   cause     只在 rejected 时有：key（这把 key 不对）/ other（那一家拒绝了请求，多半是模型名或思考档位）
- *   verified  只在 ready 时有：false 表示启动时够不着那一家（没网，或者它一时不可用），先用着，还没验证
+ *   verified  只在 ready 时有：false 表示还没验证通过。混合听写可以先用本机，问题仍保留在 problem
  *   vendor    只在缺的、读不出的、没通过的是路线里另一家（不是 provider）的 key 时有：{ id, name }。
  *             那一家的 key 存好了，整条路线就重新验一遍（settle）
  *
@@ -106,9 +106,46 @@ export function createKeyManager({
     return become({ state: "rejected", source, problem, cause, ...(vendor ? { vendor } : {}) });
   }
 
+  // 随这一次启用的路线走。自检不占用换密钥的队列，也不重装转写器或打断已经开始的录音。
+  function hybridStartup(source, version) {
+    let state = { state: "ready", source, verified: false, background: true, problem: null };
+    let usedLocal = false;
+    const active = () => version === routeVersion && current === state;
+    function restored() {
+      if (state.verified || !active()) return;
+      state = { state: "ready", source, verified: true, problem: null };
+      log.info("key_ready", { provider: provider.id, source, verified: true });
+      become(state);
+    }
+    return {
+      async check() {
+        become(state);
+        try {
+          await service.verify();
+        } catch (error) {
+          if (!active()) return;
+          const { cause, problem } = described(error, inUse.apiKey);
+          log.warn("hybrid_check_failed", { provider: provider.id, cause });
+          state = { state: "ready", source, verified: false, localFallback: true, cause, problem };
+          become(state);
+          return;
+        }
+        restored();
+      },
+      localReason() {
+        // 自检期间直接在本机整理。已知失败时先保障第一句，之后由正常听写请求确认恢复，不另发计费探测。
+        if (!active() || state.verified || (!state.background && usedLocal)) return null;
+        usedLocal = true;
+        return state.background ? "checking" : "startup_error";
+      },
+      restored,
+    };
+  }
+
   /** 按 id 找到那一家和它的 key 存放处。不认识就抛错 */
   function lookup(id) {
     const found = findVendor(id);
+    if (found?.keyEnv === null) throw new LocalizedError(msg("minicpm.noKey"));
     if (!found || !keyStores[found.id]) throw new LocalizedError(msg("key.unknownProvider", { id }));
     return { found, store: keyStores[found.id] };
   }
@@ -167,14 +204,25 @@ export function createKeyManager({
         }
         return { cause, problem };
       }
-      become({ state: "checking", source, problem: null });
+      const startup = atStartup && service.canStartHybrid ? hybridStartup(source, version) : null;
+      const keepActive = !atStartup && (previous.background || previous.localFallback);
+      if (!keepActive) become({ state: "checking", source, problem: null });
       try {
-        const { verified, stale: outdated } = await service.useKey(apiKey, {
+        const {
+          verified,
+          stale: outdated,
+          background,
+        } = await service.useKey(apiKey, {
           allowUnverified: atStartup,
+          ...(startup && { startup }),
           ...(Object.keys(others.keys).length > 0 ? { keys: others.keys } : {}),
         });
         if (outdated || version !== routeVersion) return stale();
         inUse = { apiKey, source };
+        if (background) {
+          void startup.check().catch((error) => log.error("hybrid_check_failed", { cause: error?.name }));
+          return null;
+        }
         log.info("key_ready", { provider: provider.id, source, verified });
         become({ state: "ready", source, problem: null, verified });
         return null;
@@ -188,7 +236,7 @@ export function createKeyManager({
             source,
             cause,
           });
-          become(previous);
+          if (!keepActive) become(previous);
         }
         return { cause, problem };
       }
@@ -298,6 +346,7 @@ export function createKeyManager({
 
   /** 那一家这次该用哪把 key：环境变量优先（从终端临时给一把时用），其次是存着的。读不出来会抛错 */
   function keyFor(found, store) {
+    if (found.keyEnv === null) return { apiKey: "local", source: "none" };
     const fromEnv = env[found.keyEnv]?.trim();
     if (fromEnv) return { apiKey: fromEnv, source: "env" };
     const stored = store.load();
@@ -482,7 +531,8 @@ export function createKeyManager({
       }
       let target;
       try {
-        target = lookup(keyVendorOf(route).id);
+        const primary = keyVendorOf(route);
+        target = primary.keyEnv === null ? { found: primary } : lookup(primary.id);
       } catch (error) {
         return { ok: false, cause: "other", problem: problemOf(error) };
       }
@@ -500,6 +550,7 @@ export function createKeyManager({
       }
       const shape = apiKeyProblem(key.apiKey);
       if (shape) return { ok: false, cause: "key", problem: shape };
+      const checked = current;
       const others = othersFor(route, found.id);
       if (others.failure) {
         const { vendor, cause } = others.failure;
@@ -523,6 +574,17 @@ export function createKeyManager({
       }
       const ms = Math.round(performance.now() - startedAt);
       log.info("model_checked", { provider: found.id, source: key.source, ms });
+      // 用户主动测试当前的 DeepSeek 成功，也能立即解除启动兜底。其他方案的测试不能改变它。
+      if (
+        current === checked &&
+        (checked.background || checked.localFallback) &&
+        key === inUse &&
+        route.mode === "local" &&
+        route.polish.vendor === "deepseek" &&
+        route.polish.model === service.route.polish.model
+      ) {
+        become({ state: "ready", source: key.source, verified: true, problem: null });
+      }
       return { ok: true, source: key.source, ms };
     },
 
@@ -533,6 +595,8 @@ export function createKeyManager({
      * @returns {{ apiKey: string, source: "env" | "stored" } | null} 没有是 null；不认识的厂商、存着的解不开会抛错
      */
     keyOf(id) {
+      const vendor = findVendor(id);
+      if (vendor?.keyEnv === null) return keyFor(vendor);
       const { found, store } = lookup(id);
       if (found.id === provider?.id && inUse) return inUse;
       return keyFor(found, store);
@@ -555,6 +619,7 @@ export function createKeyManager({
     /** 启动时够不着那一家、还没验证的那把，再验一次。别的情况什么都不做 */
     async reverify() {
       const checked = current;
+      if (checked.background || checked.localFallback) return;
       if (reverifying || checked.state !== "ready" || checked.verified !== false) return;
       reverifying = true;
       try {

@@ -14,7 +14,7 @@ import { NO_SPEECH_MARK } from "./prompt.mjs";
 // 下面几样都是模型偶尔写坏的地方，提示词里说了也压不住，所以在代码里兜底。
 // 数字来自同一批 60 条真实录音跑 12 遍，共 720 条成品。
 
-const toSimplified = Converter({ from: "t", to: "cn" });
+export const toSimplified = Converter({ from: "t", to: "cn" });
 const INTERNAL_PREFIX = /^(get_prompt)[ \t]*\r?\n\s*/i;
 const KNOWN_LEAK = /^(me|the|thought|get_prompt|any|особен)(?:\.?(?=\p{Script=Han})|[ \t]*\r?\n\s*)/iu;
 
@@ -194,6 +194,21 @@ function lostNegation(a, b) {
   }
   if (action.length >= 5 && a.endsWith(action) && b === a.slice(0, match.index) + action.slice(0, -1)) return true;
   return b.includes(action) || (verb.length >= 2 && plain(b).includes(verb));
+}
+
+// “不是”只有在明确改口时才能消掉。只比较同一短句的谓语，允许补上
+// “这/那”或语气助词，排除“是不是”“不是……而是……”和双重否定。
+function lostNegativeCopula(a, b) {
+  const i = a.indexOf("不是");
+  if (i < 0 || a[i - 1] === "是" || /[,。!?;吗么]|而是|说错|更正/u.test(a + b)) return false;
+  const before = a.slice(0, i);
+  const after = a.slice(i + 2);
+  if (!after || /[不没无未勿别禁]/u.test(before + after + b)) return false;
+  const plain = (s) => s.replace(/的?[吧呢]$/u, "");
+  const predicate = plain(after);
+  if (!predicate || !b.startsWith(before)) return false;
+  const reply = b.slice(i);
+  return plain(reply) === predicate || (!before && plain(reply.replace(/^[这那]个?/u, "")) === predicate);
 }
 
 function flippedNegation(a, b, original) {
@@ -611,6 +626,19 @@ function changedWording(a, b, terms) {
       return true;
   }
   if (!terms.length || REVISION.test(a)) return false;
+  // 已按用户词典说出的专名被整段换掉时，前后文都应能对齐。
+  // 例如 Ohaa 被换为“其他软件”会改变英文词数，不能只比较两侧英文单词。
+  for (const term of terms) {
+    const name = toSimplified(term).normalize("NFKC").toLowerCase().replace(/\s+/gu, "");
+    if (!/[a-z]{3}|\p{Script=Han}{3}|[a-z][+#\d]/u.test(name) || b.includes(name)) continue;
+    const start = a.indexOf(name);
+    if (start < 0) continue;
+    const left = a.slice(0, start);
+    const right = a.slice(start + name.length);
+    if (/[a-z\d]$/u.test(left) && /^[a-z\d]/u.test(name)) continue;
+    if (/[a-z\d]$/u.test(name) && /^[a-z\d]/u.test(right)) continue;
+    if (b.startsWith(left) && b.endsWith(right) && b.length >= left.length + right.length) return true;
+  }
   if (terms.some((name) => a.includes(name) && nearPhrase(name, b))) return true;
   if (!/[a-z]/u.test(a)) return false;
   const names = new Set(
@@ -647,6 +675,16 @@ function sameLead(prior, reply, tail) {
     a.length === b.length &&
     a.at(-1) === b.at(-1) &&
     nearPhrase(a, b)
+  );
+}
+
+// 只在前一句完整保留、后一条独立操作却整体消失时触发。
+// “先保存，然后再保存”是重复，不能因此把口吃重新加回来。
+function droppedAction(tail, reply) {
+  const action = tail.replace(/^(?:然后|最后|接着|同时|之后|并且|并|还要)?(?:请|务必|记得)?(?:再|也)?/u, "");
+  if (!action || reply.includes(action)) return false;
+  return /^(?:发给|转发|发送|抄送|提交|发布|上传|下载|备份|保存|另存|复制|粘贴|删除|撤销|取消|关闭|打开|安装|卸载|重启|执行|运行|付款|支付|转账|同步|导出|导入|通知|提醒|给[\p{L}\d]{2})/u.test(
+    action,
   );
 }
 
@@ -706,18 +744,43 @@ function lostFinalNumber(a, b) {
   return /^\d+$/u.test(value) && /^\d+$/u.test(replacement) && replacement !== value;
 }
 
+// 句子其他部分完全吻合时，防止中间的数量、版本号或命令被整个删去。
+// 重复口吃、改口及正常单位换算仍由原有规则判断。
+function lostInlineFact(a, b, terms) {
+  if (a.length <= b.length || REVISION.test(a) || CONVERSION.test(a)) return false;
+  let i = 0;
+  while (i < b.length && a[i] === b[i]) i++;
+  const end = i + a.length - b.length;
+  if (a.slice(end) !== b.slice(i)) return false;
+  const missing = a.slice(i, end).replace(/^[,。;]|[,。;]$/gu, "");
+  if (!missing || b.includes(missing)) return false;
+  if (terms.some((term) => term.length >= 2 && term.normalize("NFKC").toLowerCase().replace(/\s+/gu, "") === missing))
+    return true;
+  if (
+    /^(?:git(?:add|commit|push|pull|fetch|merge|rebase|status|reset|checkout)|(?:npm|pnpm|yarn)(?:install|test|build|run[a-z\d:._-]+))$/u.test(
+      missing,
+    )
+  )
+    return true;
+  if (/\d/u.test(a[i - 1] ?? "") || /\d/u.test(a[end] ?? "")) return false;
+  return /^v?[+-]?\d+(?:\.\d+)*(?:元|日元|英镑|小时|分钟|秒|[年月日天次周页个张份条题%]|[kmgt]b|kg|ms|usd|eur)?$/u.test(
+    missing,
+  );
+}
+
 export function protectMeaning(transcript, polished, terms = []) {
-  const raw = transcript.trim().replace(/。$/u, "");
+  const raw = toSimplified(transcript.trim().replace(/。$/u, ""));
   if (!raw || raw === polished) return polished;
   const period = checkPeriodBoundary(raw, polished);
   if (period !== null) return period;
   const a = compact(rangeForComparison(raw));
   const b = compact(rangeForComparison(polished));
   if (!b || a === b || a.replace(NUMBER, amount) === b.replace(NUMBER, amount)) return polished;
-  if (substitutedName(a, b, terms)) return transcript.trim();
+  if (substitutedName(a, b, terms)) return toSimplified(transcript.trim());
   if (changedField(raw, polished) || (!REVISION.test(a) && droppedProhibition(a, b))) return raw;
-  if (lostFinalNumber(a, b)) return raw;
+  if (lostFinalNumber(a, b) || lostInlineFact(a, b, terms)) return raw;
   if (changedQuantity(a, b) || changedWording(a, b, terms) || changedDocumentCount(a, b)) return raw;
+  if (lostNegativeCopula(a, b) || lostNegativeCopula(b, a)) return raw;
   if (!REVISION.test(a) && (lostNegation(a, b) || lostNegation(b, a))) return raw;
   if (flippedNegation(a, b, a.length > b.length ? raw : polished)) return raw;
   if (/\d/u.test(a)) {
@@ -730,14 +793,16 @@ export function protectMeaning(transcript, polished, terms = []) {
   }
   // 最后一个独立分句整段消失，且带有指令或具体数字。普通收尾和口吃重复仍交给整理。
   if (REVISION.test(raw) && droppedCorrection(a, b, raw)) return raw;
-  const last = raw.match(/^(.+)[。！？!?，,]\s*([^。！？!?，,]+)$/su);
+  const last = raw.match(/^(.+)[。！？!?，,；;]\s*([^。！？!?，,；;]+)$/su);
   const tail = last && compact(last[2]);
   if (
     last &&
     sameLead(last[1], b, tail) &&
     !REVISION.test(last[2]) &&
     !(/\d/u.test(b) && /^not\s+[+-]?\d+(?:\.\d+)?%?\.?$/iu.test(last[2])) &&
-    (/\d/u.test(tail) || /不要|禁止|不能|不许|^别(?!人|的)|切勿|请勿|\b(?:not|never)\b/iu.test(last[2])) &&
+    (/\d/u.test(tail) ||
+      droppedAction(tail, b) ||
+      /不要|禁止|不能|不许|^别(?!人|的)|切勿|请勿|\b(?:not|never)\b/iu.test(last[2])) &&
     !b.includes(tail)
   )
     return raw;

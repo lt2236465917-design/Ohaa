@@ -5,6 +5,8 @@ import { execFileSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { buildHub } from "../dev/build-hub.mjs";
+import { MINICPM_METAL_LIBRARIES } from "./minicpm.mjs";
+import { signStagedMLX, stageMLX } from "./mlx.mjs";
 import { pruneDevFiles } from "./slim.mjs";
 
 const NPM_FLAGS = ["--omit=dev", "--ignore-scripts", "--no-audit", "--no-fund"];
@@ -89,7 +91,14 @@ export function findCopyleft(nodeModulesDir) {
 
 /** build 里编好的小帮手按系统分（src/cli/native-helper.mjs），给哪个系统打包就只带那一个 */
 export const HELPER_FILES = {
-  darwin: ["key-helper", "key-helper.source-sha256"],
+  darwin: [
+    "key-helper",
+    "key-helper.source-sha256",
+    "minicpm-helper",
+    ...MINICPM_METAL_LIBRARIES,
+    "llama-LICENSE",
+    "omni-LICENSE",
+  ],
   win32: ["key-helper.exe", "key-helper.exe.source-sha256"],
 };
 
@@ -104,8 +113,12 @@ export function stageApp(packageDir, stagingDir, entries, arch, platform = "darw
   // 主窗口是编好的页面。先编，再把 src 拷进安装包，否则窗口打开是空的。
   buildHub(packageDir);
   for (const entry of ["package.json", "package-lock.json", ...entries]) {
-    cpSync(join(packageDir, entry), join(stagingDir, entry), { recursive: true });
+    cpSync(join(packageDir, entry), join(stagingDir, entry), {
+      recursive: true,
+      filter: (file) => file !== join(packageDir, "build", "mlx-runtime"),
+    });
   }
+  const hasMLX = stageMLX(packageDir, stagingDir, arch, platform);
   // 别的系统的小帮手不带
   for (const [system, files] of Object.entries(HELPER_FILES)) {
     if (system === platform) continue;
@@ -130,4 +143,5 @@ export function stageApp(packageDir, stagingDir, entries, arch, platform = "darw
     const listed = copyleft.map(({ name, license }) => `${name}（${license}）`).join("、");
     throw new Error(`程序里有许可证和 MIT 不兼容、或者没写许可证的包，先确认再发：${listed}`);
   }
+  return hasMLX ? signStagedMLX(stagingDir) : [];
 }

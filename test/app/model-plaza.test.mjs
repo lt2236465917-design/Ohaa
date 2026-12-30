@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { DEFAULTS, describePlaza, loadPriceBook } from "../../src/app/model-plaza.mjs";
-import { presetsFor } from "../../src/models/presets.mjs";
+import { MLX_ASR_LIGHT, MLX_ASR_PRO, MLX_TEXT_LIGHT, MLX_TEXT_PRO } from "../../src/models/mlx.mjs";
+import { mapVoicePlans, voicePlansFor } from "../../src/models/presets.mjs";
 import { CLOUD_TRANSCRIBERS } from "../../src/server/asr/cloud/vendors.mjs";
 import { CHAT_VENDORS } from "../../src/server/chat/vendors.mjs";
 import { CNY_PER_USD } from "../../src/server/currency.mjs";
@@ -18,7 +19,7 @@ const view = async (overrides = {}) =>
     freeBytes: 446e9,
     prices: await loadPriceBook(),
     routes: routesWith({}),
-    presets: [],
+    plans: [],
     at: new Date("2026-10-19T02:30:00Z"),
     ...overrides,
   });
@@ -33,8 +34,8 @@ function routesWith(changes) {
 }
 
 /** 适合这类芯片的推荐组合，各按设置换上它那几项之后的路线（同主进程） */
-const presetsWith = (changes, chip) =>
-  presetsFor(chip).map((preset) => ({
+const plansWith = (changes, chip) =>
+  mapVoicePlans(voicePlansFor(chip), (preset) => ({
     preset,
     route: routeOf(settingsWith({ ...changes, ...preset.settings }), preset.mode),
   }));
@@ -205,20 +206,42 @@ test("某种方式的设置拼不出路线：照实交出原因，不编", async
 });
 
 test("推荐组合：按推荐的先后列适合这台机器的，各写一路经过的模型、还差什么、每月多少钱；正在用的那个标出来", async () => {
-  const current = { transcriber: "qwen3-asr-0.6b-q8", polish: "deepseek/deepseek-flash" };
-  const { presets } = await view({
+  const current = { transcriber: MLX_ASR_LIGHT, polish: "deepseek/deepseek-flash" };
+  const { plans } = await view({
     mode: "local",
+    status: { [MLX_ASR_LIGHT]: { installed: true }, [MLX_ASR_PRO]: { installed: true } },
     routes: routesWith(current),
-    presets: presetsWith(current, "apple-silicon"),
+    plans: plansWith(current, "apple-silicon"),
     keys: { deepseek: "stored" },
   });
   assert.deepEqual(
-    presets.map(({ id }) => id),
-    ["local-deepseek", "native-gemini", "bailian-cloud", "private-qwen"],
+    plans.map(({ id }) => id),
+    ["cloud", "hybrid", "offline"],
   );
-  const [local, native, bailian, privately] = presets;
+  const [native, local, offline] = plans;
+  assert.deepEqual(offline.monthly, { usd: 0, cny: 0 });
+  assert.deepEqual(offline.needs, []);
+  assert.ok(offline.hops[1].onDevice);
+  assert.equal(offline.device, MLX_TEXT_PRO);
+  assert.deepEqual(
+    offline.editors.map((item) => item.hops[1].name),
+    ["MiniCPM5 15B-A2.5B (MLX 4-bit)", "MiniCPM5 2B (MLX 6-bit)"],
+  );
+  assert.ok(offline.editors.every((item) => item.monthly.usd === 0 && item.needs.length === 0));
+  assert.deepEqual(
+    offline.hops.map(({ platform }) => platform),
+    ["local", "minicpm"],
+  );
+  assert.equal(offline.active, false);
 
   assert.equal(local.active, true);
+  assert.equal(local.tier, "light");
+  assert.equal(local.fallback, MLX_TEXT_LIGHT);
+  assert.deepEqual(
+    local.editors.map((item) => item.active),
+    [false, true],
+  );
+  assert.equal(local.settings.transcriber, MLX_ASR_LIGHT);
   assert.deepEqual(local.needs, []);
   assert.deepEqual(
     local.hops.map(({ role, platform }) => [role, platform]),
@@ -231,18 +254,24 @@ test("推荐组合：按推荐的先后列适合这台机器的，各写一路�
   assert.equal(local.monthly.cny, local.monthly.usd * CNY_PER_USD);
 
   assert.equal(native.active, false);
-  assert.deepEqual(native.needs, [{ kind: "key", platform: "gemini" }]);
-  assert.deepEqual(native.settings, { model: "gemini/gemini-3.6-flash" });
-  assert.deepEqual(bailian.needs, [{ kind: "key", platform: "bailian" }], "一把百炼的 key 管两跳");
-
-  assert.equal(privately.monthly.usd, 0);
-  assert.equal(privately.active, false, "数据隐私没在用");
+  assert.deepEqual(native.needs, [{ kind: "key", platform: "bailian" }]);
+  assert.deepEqual(native.settings, { model: "bailian/qwen3.8-omni-flash" });
+  assert.equal(native.monthly, null);
+  assert.deepEqual(native.unitPrice, (await loadPriceBook()).priceOf("native", "bailian", "qwen3.8-omni-flash"));
 });
 
 test("推荐组合按芯片挑：Intel 的 Mac 上换成 CPU 版的本机模型", async () => {
-  const { presets } = await view({ presets: presetsWith({}, "intel-mac") });
-  assert.deepEqual(
-    presets.map(({ id }) => id),
-    ["native-gemini", "bailian-cloud", "local-deepseek-cpu", "private-sensevoice-cpu"],
+  const { plans, shelves } = await view({ chip: "intel-mac", plans: plansWith({}, "intel-mac") });
+  assert.equal(
+    shelves.transcribe[0].items.some((item) => item.choice === MLX_ASR_PRO),
+    false,
   );
+  assert.equal(
+    group(shelves.polish, "minicpm").items.some((item) => item.name.includes("MLX")),
+    false,
+  );
+  assert.equal(plans.length, 3);
+  for (const plan of plans.filter(({ mode }) => mode === "local")) {
+    assert.equal(plan.settings.transcriber, "sensevoice-small-int8");
+  }
 });

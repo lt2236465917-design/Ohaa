@@ -90,7 +90,12 @@ export function summarizeSetup({
     ready: blocker === null && permissions.listen === true && dictateUsable,
     missing,
     blocker,
-    degraded: permissions.trusted === false ? msg("setup.degraded") : null,
+    degraded:
+      permissions.trusted === false
+        ? msg("setup.degraded")
+        : localModel?.actual
+          ? msg("plans.asrFallback", { model: findModel(localModel.actual)?.name ?? localModel.actual })
+          : null,
   };
 }
 

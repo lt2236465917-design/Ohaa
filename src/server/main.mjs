@@ -1,10 +1,14 @@
+import { join } from "node:path";
+import { createMiniCPM } from "../app/minicpm.mjs";
 import { log } from "../log.mjs";
 import { findModel } from "../models/catalog.mjs";
+import { isMLXASR, isMLXText } from "../models/mlx.mjs";
 import { createModelStore } from "../models/store.mjs";
 import { resolvePaths } from "../storage/paths.mjs";
 import { openVocabulary } from "../storage/vocabulary.mjs";
 import { startTranscriber } from "./asr/start.mjs";
 import { loadConfig } from "./config.mjs";
+import { useMiniCPM } from "./minicpm.mjs";
 import { createModeRefiner, describeRoute, usesLocalModel } from "./modes.mjs";
 import { findProvider } from "./providers/index.mjs";
 import { startServer, WS_PATH } from "./server.mjs";
@@ -17,7 +21,7 @@ let vocabulary;
 try {
   config = loadConfig(process.env);
   const paths = resolvePaths(process.env);
-  if (usesLocalModel(config.route)) modelsDir = paths.modelsDir;
+  if (usesLocalModel(config.route) || isMLXText(config.route.polish?.model)) modelsDir = paths.modelsDir;
   vocabulary = openVocabulary(paths.vocabularyFile);
 } catch (error) {
   // 配置写错是使用上的问题，给一句人话就够了，不需要调用栈
@@ -39,7 +43,8 @@ function progressLogger(modelId) {
 
 // 本地转写链路先把模型准备好，装进转写进程。单独启动服务端是开发时用的：用的人明说了要 local，没下载过就直接下
 // （App 里不这样，下不下由用户点）
-if (usesLocalModel(route)) {
+// MLX 档位只读取已经备好的本机文件，缺失时允许使用已安装的轻量模型。
+if (usesLocalModel(route) && !isMLXASR(route.transcriber)) {
   const store = createModelStore({ dir: modelsDir, source: config.modelSource });
   const model = findModel(route.transcriber);
   if (!store.isInstalled(model)) {
@@ -47,8 +52,13 @@ if (usesLocalModel(route)) {
     await store.install(model, { onProgress: progressLogger(model.id) });
   }
 }
+const editor =
+  isMLXASR(route.transcriber) || isMLXText(route.polish?.model)
+    ? createMiniCPM({ dir: join(modelsDir, "openbmb"), source: config.modelSource, log })
+    : null;
+if (editor) useMiniCPM(editor);
 const transcriber = usesLocalModel(route)
-  ? await startTranscriber({ modelId: route.transcriber, modelsDir, log })
+  ? await startTranscriber({ modelId: route.transcriber, modelsDir, log, allowFallback: true })
   : null;
 const refiner = await createModeRefiner({ route, keys, transcriber, log });
 
@@ -59,7 +69,7 @@ try {
   if (error.code !== "EADDRINUSE") throw error;
   // 最常见的原因是已经开着一个了，给一句人话，不甩调用栈
   console.error(`端口 ${config.port} 已经被占用：服务端可能已经在运行。要另开一个就用 PORT 换端口。`);
-  transcriber?.dispose();
+  await Promise.all([transcriber?.dispose(), editor?.close()]);
   process.exit(1);
 }
 log.info("listening", {
@@ -82,8 +92,7 @@ refiner.warmUp().then(
 for (const signal of ["SIGINT", "SIGTERM"]) {
   process.once(signal, async () => {
     log.info("shutting_down", { signal });
-    transcriber?.dispose();
-    await server.close();
+    await Promise.all([transcriber?.dispose(), editor?.close(), server.close()]);
     process.exit(0);
   });
 }

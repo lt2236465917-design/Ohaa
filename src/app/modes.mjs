@@ -208,7 +208,7 @@ export function createModeSwitch({ service, keys, models, settingsFile, env, log
       return serial(async () => {
         const model = findModel(id);
         if (!model) return { ok: false, problem: msg("localModels.unknown", { id }) };
-        if (usesLocalModel(service.route) && service.route.transcriber === id) {
+        if (usesLocalModel(service.route) && (service.route.transcriber === id || service.localModel?.actual === id)) {
           return { ok: false, problem: msg("localModels.inUse", { model: model.name }) };
         }
         return models.remove(id);

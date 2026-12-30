@@ -239,13 +239,19 @@ test("下载源：默认国内源（魔搭）在前，原始地址垫后；选�
   assert.throws(() => downloadUrls(model, file, "ftp"), /ftp.*cn \/ original/);
 });
 
-test("每个模型都钉在魔搭的一次提交上（sync-models.mjs 传完报出来的），原始地址也钉在一次提交上", () => {
+test("每个模型钉在原仓版本，已镜像的模型另钉魔搭版本，MLX 只用同版本原站和 HF 镜像", () => {
   for (const model of MODELS) {
+    assert.match(model.origin.revision, /^[0-9a-f]{40}$/, model.id);
+    if (model.engine === "mlx-qwen3-asr") {
+      const [file] = Object.values(model.files);
+      const tail = `${model.origin.repo}/resolve/${model.origin.revision}/${file.path}`;
+      assert.deepEqual(downloadUrls(model, file), [`https://hf-mirror.com/${tail}`, `https://huggingface.co/${tail}`]);
+      continue;
+    }
     assert.match(
       model.mirror.revision,
       /^[0-9a-f]{40}$/,
       `${model.id} 的 mirror.revision 还没填：跑 sync-models 传到魔搭`,
     );
-    assert.match(model.origin.revision, /^[0-9a-f]{40}$/, model.id);
   }
 });

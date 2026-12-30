@@ -495,12 +495,12 @@ test("第一次用：先问 key，再启动；存好了直接能用；key 不出
 
 test("第一次用：按模式分组问用哪一家，选 DeepSeek 就进 local 模式、问 DeepSeek 的 key", async () => {
   const daemon = fakeDaemon({ afterStart: { ...NO_KEY, provider: "deepseek", mode: "local" } });
-  const { ohaa, questions, asked, output } = harness({ daemon, answers: ["4"], secrets: ["sk-ds"] });
+  const { ohaa, questions, asked, output } = harness({ daemon, answers: ["5"], secrets: ["sk-ds"] });
   const code = await ohaa();
   assert.equal(code, 0, output.out + output.err);
   assert.match(
     questions[0],
-    /native（云端识别）模式[\s\S]*1.*Gemini[\s\S]*2.*OpenAI[\s\S]*3.*Bailian[\s\S]*local（混合识别）模式.*850 MB[\s\S]*4.*DeepSeek[\s\S]*5.*Bailian/,
+    /native（云端识别）模式[\s\S]*1.*Gemini[\s\S]*2.*OpenAI[\s\S]*3.*Bailian[\s\S]*4.*MiniCPM-o[\s\S]*local（混合识别）模式.*850 MB[\s\S]*5.*DeepSeek[\s\S]*6.*Bailian/,
   );
   assert.match(questions[0], /custom\/<模型名> --url/);
   assert.deepEqual([saved("mode"), saved("polish")], ["local", "deepseek/deepseek-flash"]);
@@ -2751,6 +2751,19 @@ test("在 native 模式时换 local 的两跳：不能换，说先切到 local�
   assert.match(list.output.out, /现在是 native 模式，用不上.*ohaa mode local/);
 });
 
+test("MiniCPM 的三种组合可以直接切换，不询问或保存密钥", async () => {
+  haveModel();
+  const { ohaa, asked, daemon } = harness({ interactive: false });
+  for (const model of ["minicpm5-15b-a2.5b", "minicpm5-2b"]) {
+    assert.equal(await ohaa("mode", "local", "--polish", `minicpm/${model}`), 0);
+    assert.equal(saved("polish"), `minicpm/${model}`);
+  }
+  assert.equal(await ohaa("mode", "native", "--model", "minicpm-o"), 0);
+  assert.equal(saved("model"), "minicpm-o/minicpm-o-4.5");
+  assert.deepEqual(asked, []);
+  assert.deepEqual(daemon.calls, []);
+});
+
 test("mode local 连带第二跳：没有 DeepSeek 的 key 也能直接用自定义服务进 local", async () => {
   haveModel();
   const daemon = fakeDaemon({ running: READY });
@@ -2794,7 +2807,7 @@ test("transcriber：列出本机转写模型（第一跳），大小、下载过
   assert.match(output.out, /local 的第一步、private 的模型/);
   assert.match(output.out, /● qwen3-asr-0\.6b-q8\s+Qwen3-ASR 0\.6B \(Q8_0\)\s+850 MB\s+还没下载/);
   assert.match(output.out, /sensevoice-small-q8\s+SenseVoice Small \(Q8_0\)\s+253 MB\s+已下载/);
-  assert.match(output.out, /本机已下载 1 \/ 4 个，共 253 MB · 磁盘剩余 /);
+  assert.match(output.out, /本机已下载 1 \/ 6 个，共 253 MB · 磁盘剩余 /);
   assert.match(output.out, /换一个：ohaa transcriber sensevoice-small-q8/);
   assert.match(output.out, /下载：ohaa transcriber download qwen3-asr-0\.6b-q8 · 停下：cancel · 删除：delete/);
 
